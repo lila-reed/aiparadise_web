@@ -130,7 +130,7 @@ export class ChatCompletion {
 
   /** 将模型默认值与单次请求参数合并为实际发送的请求。 */
   protected buildRequest(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): ChatCompletionRequest {
-    return { model: options.model ?? this.config.model ?? 'gpt-4o-mini', ...options, messages } as ChatCompletionRequest;
+    return { ...options, model: options.model ?? this.config.model ?? 'gpt-4o-mini', messages } as ChatCompletionRequest;
   }
 
   /** 发送请求并返回完整的服务响应。 */

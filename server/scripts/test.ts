@@ -31,7 +31,7 @@ const baseConfig = {
 const checks: Array<[string, () => Promise<void>]> = [
   ['公共聊天工厂真实请求', async () => {
     const client = createChatClient({ provider: 'completions', ...baseConfig });
-    const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 32 });
+    const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 128 });
     assert.ok(text.trim().length > 0, '模型应返回非空文本');
     console.log('DeepSeek 回复：', text.trim());
   }],
@@ -95,10 +95,17 @@ const checks: Array<[string, () => Promise<void>]> = [
   }],
 ];
 
-let failed = 0;
-for (const [name, check] of checks) {
-  try { await check(); console.log(`✓ ${name}`); }
-  catch (error) { failed++; console.error(`✗ ${name}:`, error); }
+async function main(): Promise<void> {
+  let failed = 0;
+  for (const [name, check] of checks) {
+    try { await check(); console.log(`✓ ${name}`); }
+    catch (error) { failed++; console.error(`✗ ${name}:`, error); }
+  }
+  if (failed) throw new Error(`${failed}/${checks.length} 项 Mastra 接口验证失败`);
+  console.log(`全部 ${checks.length} 项 Mastra 接口验证通过。`);
 }
-if (failed) throw new Error(`${failed}/${checks.length} 项 Mastra 接口验证失败`);
-console.log(`全部 ${checks.length} 项 Mastra 接口验证通过。`);
+
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

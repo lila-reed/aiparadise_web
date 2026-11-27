@@ -5,7 +5,7 @@ $npmPath = Join-Path $nodeHome '/npm.ps1'
 $modulesPath = Join-Path $nodeHome '/node_modules/'
 
 $packages = @(
-    'process'
+    'process',
     'brew',
     'math',
     'tsx',
@@ -18,7 +18,8 @@ $packages = @(
     'run',
     #'dev',
     'build',
-    '@types/node'
+    'sqlite',
+    '@types/node',
     '@openai/codex',
     '@openai/codex-sdk',
     '@openai/agents',

@@ -1,5 +1,8 @@
 {
   "devDependencies": {
     "@types/node": "^26.6.11"
+  },
+  "dependencies": {
+    "sqlite": "^5.1.1"
   }
 }

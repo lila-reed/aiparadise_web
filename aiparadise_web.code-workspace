@@ -6,7 +6,8 @@
 	],
 	"settings": {
 		"terminal.integrated.env.windows": {
-			"PATH": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${env:PATH}"
+			"PATH": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${env:PATH}",
+			"DEEPSEEK_API_KEY": "sk-ef9fee1d82b944b1ba55aee3ae964a81"
 		},
 		"tasks": {
 			"version": "2.0.0",

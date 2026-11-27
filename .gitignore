@@ -46,18 +46,29 @@ jspm_packages/
 /tools/node-v26.13.1-win-x64/tsx
 /tools/node-v26.13.1-win-x64/tsx.cmd
 /tools/node-v26.13.1-win-x64/tsx.ps1
+/tools/node-v26.13.1-win-x64/npx
+/tools/node-v26.13.1-win-x64/npx.cmd
+/tools/node-v26.13.1-win-x64/npx.ps1
 /tools/node-v26.13.1-win-x64/vue
 /tools/node-v26.13.1-win-x64/vue.cmd
 /tools/node-v26.13.1-win-x64/vue.ps1
+/tools/node-v26.13.1-win-x64/uuid
+/tools/node-v26.13.1-win-x64/uuid.cmd
+/tools/node-v26.13.1-win-x64/uuid.ps1
 /tools/node-v26.13.1-win-x64/codex
 /tools/node-v26.13.1-win-x64/codex.cmd
 /tools/node-v26.13.1-win-x64/codex.ps1
 /tools/node-v26.13.1-win-x64/anthropic-ai-sdk
 /tools/node-v26.13.1-win-x64/anthropic-ai-sdk.cmd
 /tools/node-v26.13.1-win-x64/anthropic-ai-sdk.ps1
+/tools/node-v26.13.1-win-x64/adk
+/tools/node-v26.13.1-win-x64/adk.cmd
+/tools/node-v26.13.1-win-x64/adk.ps1
 
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/
+
+__pycache__/
 
 # TypeScript cache
 *.tsbuildinfo

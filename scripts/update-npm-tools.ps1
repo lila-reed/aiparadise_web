@@ -15,16 +15,32 @@ $packages = @(
     'brew',
     'math',
     'tsx',
+    'glob',
+    'uuid',
+    'ssh2',
     '@openai/codex',
     '@openai/codex-sdk',
     '@openai/agents',
     '@anthropic-ai/sdk',
     '@anthropic-ai/claude-agent-sdk'
+    'protobufjs',
+    '@google/genai'
+    '@google/adk'
+    '@google/adk-devtools'
+    '@strands-agents/sdk'
+    '@langchain/core'
+    '@langchain/langgraph'
+    '@mastra/core'
+    'ai'
+    'llamaindex'
+    '@llamaindex/workflow'
 )
 
 $env:PATH = "$nodeHome;$env:PATH"
 $failedPackages = [System.Collections.Generic.List[string]]::new()
 
+
+Write-Host "-------------------------------"
 foreach ($package in $packages) {
     Write-Host "Checking $package..."
     & $nodeExe $npmCli install --global --prefix $nodeHome $package
@@ -32,7 +48,12 @@ foreach ($package in $packages) {
         Write-Warning "npm failed to install/update $package (exit code $LASTEXITCODE)."
         $failedPackages.Add($package)
     }
+    Write-Host "-------------------------------"
 }
+
+#& $nodeExe $npmCli install-scripts ls
+#& $nodeExe $npmCli install-scripts approve --all
+Write-Host "-------------------------------"
 
 if ($failedPackages.Count -gt 0) {
     throw "Failed to install/update: $($failedPackages -join ', ')"

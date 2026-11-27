@@ -40,6 +40,22 @@ build/Release
 # Dependency directories
 jspm_packages/
 
+# Ignore bundled Node dependencies except npm itself
+/tools/node-v26.13.1-win-x64/node_modules/*
+!/tools/node-v26.13.1-win-x64/node_modules/npm/
+/tools/node-v26.13.1-win-x64/tsx
+/tools/node-v26.13.1-win-x64/tsx.cmd
+/tools/node-v26.13.1-win-x64/tsx.ps1
+/tools/node-v26.13.1-win-x64/vue
+/tools/node-v26.13.1-win-x64/vue.cmd
+/tools/node-v26.13.1-win-x64/vue.ps1
+/tools/node-v26.13.1-win-x64/codex
+/tools/node-v26.13.1-win-x64/codex.cmd
+/tools/node-v26.13.1-win-x64/codex.ps1
+/tools/node-v26.13.1-win-x64/anthropic-ai-sdk
+/tools/node-v26.13.1-win-x64/anthropic-ai-sdk.cmd
+/tools/node-v26.13.1-win-x64/anthropic-ai-sdk.ps1
+
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/
 

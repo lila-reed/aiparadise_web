@@ -64,7 +64,7 @@ foreach ($package in $packages) {
     } else {
         Write-Host "$($package[0]) is not installed, installing..."
         #& npm install -g $package[0] $package[1]
-        & npm install $package[0]
+        & npm install $package[0] $package[1]
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "npm failed to install/update $package[0] (exit code $LASTEXITCODE)."
             $failedPackages.Add($package[0])
@@ -72,6 +72,9 @@ foreach ($package in $packages) {
     }
     Write-Host "-------------------------------"
 }
+
+& npm install-scripts ls
+& npm install-scripts approve --all
 
 & npm i --save-dev @types/node
 

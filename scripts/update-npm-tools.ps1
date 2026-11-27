@@ -29,7 +29,7 @@ $packages = @(
     @('@google/genai','--allow-scripts=protobufjs'),
     @('@google/adk','--allow-scripts=@google/genai,@google/genai,protobufjs,ssh2,cpu-features'),
     @('@google/adk-devtools','--allow-scripts=esbuild,@google/genai,@google/genai,protobufjs,ssh2,cpu-features'),
-    @('@strands-agents/sdk',''),
+    #@('@strands-agents/sdk',''),
     @('@langchain/core',''),
     @('@langchain/langgraph',''),
     @('elysia',''),

@@ -60,9 +60,11 @@ foreach ($package in $packages) {
     if (Test-Path -LiteralPath $checkingPath -PathType Container) {
         Write-Host "$($package[0]) is installed, upgrading..."
         #& npm upgrade -g $package[0] $package[1]
+        & npm upgrade $package[0]
     } else {
         Write-Host "$($package[0]) is not installed, installing..."
-        & npm install -g $package[0] $package[1]
+        #& npm install -g $package[0] $package[1]
+        & npm install $package[0]
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "npm failed to install/update $package[0] (exit code $LASTEXITCODE)."
             $failedPackages.Add($package[0])

@@ -1,0 +1,49 @@
+import { chatCompletion } from './common.js';
+import type { ClassifierConfig } from './classifier.config.js';
+
+/** 文本分类结果，包含命中的类别和模型给出的理由。 */
+interface ClassificationResult {
+  /** 命中的类别，必定来自配置中的 categories。 */
+  category: string;
+
+  /** 模型选择该类别的简要理由。 */
+  explanation: string;
+}
+
+/**
+ * 使用配置中的类别对输入分类，并返回类别及简短说明。
+ * 例如类别为 `['question', 'other']` 时，结果只会采用其中一个类别。
+ */
+async function classify(config: ClassifierConfig, input: string): Promise<ClassificationResult> {
+  if (!config.categories.length) throw new Error('At least one category is required');
+  const text = await chatCompletion(config, [
+    {
+      role: 'system',
+      content: [
+        config.instructions,
+        'Return only JSON with category and explanation.',
+        `Allowed categories: ${config.categories.join(', ')}`,
+      ].join(' '),
+    },
+    { role: 'user', content: input },
+  ]);
+  const parsed = JSON.parse(text) as { category?: string; explanation?: string };
+  if (!parsed.category || !config.categories.includes(parsed.category)) {
+    throw new Error('Classifier returned an unknown category');
+  }
+  return { category: parsed.category, explanation: parsed.explanation ?? '' };
+}
+
+/** 创建原生 Mastra Classifier；decisionModel 由宿主的模型 provider 提供。 */
+async function createMastraClassifier(config: ClassifierConfig, decisionModel: unknown) {
+  const { Classifier } = await import('@mastra/core/classifier');
+  const criteria = Object.fromEntries(config.categories.map(category => [category, category]));
+  return new Classifier({
+    id: 'configured-classifier',
+    model: decisionModel as never,
+    questions: { category: { type: 'choice', instructions: config.instructions, criteria } },
+  } as never);
+}
+
+export { classify, createMastraClassifier };
+export type { ClassificationResult };

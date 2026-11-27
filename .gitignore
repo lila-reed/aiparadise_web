@@ -40,6 +40,8 @@ build/Release
 # Dependency directories
 jspm_packages/
 
+/node_modules/
+
 # Ignore bundled Node dependencies except npm itself
 /tools/node-v26.13.1-win-x64/node_modules/*
 !/tools/node-v26.13.1-win-x64/node_modules/npm/
@@ -55,6 +57,12 @@ jspm_packages/
 /tools/node-v26.13.1-win-x64/uuid
 /tools/node-v26.13.1-win-x64/uuid.cmd
 /tools/node-v26.13.1-win-x64/uuid.ps1
+/tools/node-v26.13.1-win-x64/vite
+/tools/node-v26.13.1-win-x64/vite.cmd
+/tools/node-v26.13.1-win-x64/vite.ps1
+/tools/node-v26.13.1-win-x64/vitest
+/tools/node-v26.13.1-win-x64/vitest.cmd
+/tools/node-v26.13.1-win-x64/vitest.ps1
 /tools/node-v26.13.1-win-x64/codex
 /tools/node-v26.13.1-win-x64/codex.cmd
 /tools/node-v26.13.1-win-x64/codex.ps1
@@ -64,6 +72,12 @@ jspm_packages/
 /tools/node-v26.13.1-win-x64/adk
 /tools/node-v26.13.1-win-x64/adk.cmd
 /tools/node-v26.13.1-win-x64/adk.ps1
+/tools/node-v26.13.1-win-x64/mastra
+/tools/node-v26.13.1-win-x64/mastra.cmd
+/tools/node-v26.13.1-win-x64/mastra.ps1
+/tools/node-v26.13.1-win-x64/mastra-mcp
+/tools/node-v26.13.1-win-x64/mastra-mcp.cmd
+/tools/node-v26.13.1-win-x64/mastra-mcp.ps1
 
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/

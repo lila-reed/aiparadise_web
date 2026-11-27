@@ -1,0 +1,27 @@
+{
+	"folders": [
+		{
+			"path": "."
+		}
+	],
+	"settings": {
+		"terminal.integrated.env.windows": {
+			"PATH": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${env:PATH}"
+		}
+	},
+	"launch": {
+		"version": "0.2.0",
+		"configurations": [
+			{
+				"name": "Server",
+				"program": "${workspaceFolder}/server/scripts/main.js",
+				"request": "launch",
+				"runtimeExecutable": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64\\node.exe",
+				"skipFiles": [
+					"<node_internals>/**"
+				],
+				"type": "node"
+			}
+		]
+	}
+}

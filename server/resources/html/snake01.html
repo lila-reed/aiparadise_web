@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>贪吃蛇 · 双人对战</title>
+    <link rel="stylesheet" href="../css/snake01.css">
+    <script type="module" src="../scripts/browser/games/snake01/snake01.js"></script>
+  </head>
+  <body>
+    <main class="game-page">
+      <header class="page-header">
+        <p class="eyebrow">Snake01 · 双人模式</p>
+        <h1>贪吃蛇</h1>
+        <p>两名玩家同时行动，吃豆子增长，避开墙壁和彼此的身体。</p>
+      </header>
+
+      <div class="game-layout">
+        <section class="board-panel" aria-label="游戏区域">
+          <p id="game-status" class="game-status" role="status" aria-live="polite">
+            正在准备游戏…
+          </p>
+          <div
+            id="game-board"
+            class="game-board"
+            role="grid"
+            aria-label="9 乘 9 贪吃蛇棋盘"
+          ></div>
+          <div class="button-row">
+            <button id="start-game" class="button button-primary" type="button">
+              开始游戏
+            </button>
+            <button id="pause-game" class="button button-primary" type="button" disabled>
+              暂停游戏
+            </button>
+            <button id="restart-game" class="button button-secondary" type="button">
+              重新开始
+            </button>
+          </div>
+          <div class="settings-row">
+            <label for="turn-speed">每回合时限</label>
+            <select id="turn-speed">
+              <option value="5000">很慢 · 5 秒</option>
+              <option value="3000">慢速 · 3 秒</option>
+              <option value="1000" selected>正常 · 1 秒</option>
+              <option value="500">较快 · 0.5 秒</option>
+              <option value="200">快速 · 0.2 秒</option>
+            </select>
+            <span>调整两名玩家的移动间隔</span>
+          </div>
+        </section>
+
+        <aside class="info-panel" aria-label="游戏信息">
+          <section class="summary-card" aria-label="对局统计">
+            <div class="summary-item">
+              <span>回合</span>
+              <strong id="turn-count">0</strong>
+            </div>
+            <div class="summary-item">
+              <span>吃豆总数</span>
+              <strong id="beans-eaten">0</strong>
+            </div>
+          </section>
+
+          <section class="player-card player-one">
+            <h2>
+              <span class="player-name">
+                <span class="player-color-swatch" aria-hidden="true"></span>
+                玩家 1
+              </span>
+              <span class="player-controls">W A S D</span>
+            </h2>
+            <p class="player-status" id="player-1-status">存活</p>
+            <dl>
+              <div><dt>长度</dt><dd id="player-1-length">1</dd></div>
+              <div><dt>吃豆</dt><dd id="player-1-beans">0</dd></div>
+              <div><dt>存活回合</dt><dd id="player-1-turns">0</dd></div>
+              <div><dt>淘汰对手</dt><dd id="player-1-eliminations">0</dd></div>
+            </dl>
+          </section>
+
+          <section class="player-card player-two">
+            <h2>
+              <span class="player-name">
+                <span class="player-color-swatch" aria-hidden="true"></span>
+                玩家 2
+              </span>
+              <span class="player-controls">方向键</span>
+            </h2>
+            <p class="player-status" id="player-2-status">存活</p>
+            <dl>
+              <div><dt>长度</dt><dd id="player-2-length">1</dd></div>
+              <div><dt>吃豆</dt><dd id="player-2-beans">0</dd></div>
+              <div><dt>存活回合</dt><dd id="player-2-turns">0</dd></div>
+              <div><dt>淘汰对手</dt><dd id="player-2-eliminations">0</dd></div>
+            </dl>
+          </section>
+
+          <p class="help-text">
+            每回合移动一格。棋盘最外圈是墙；相撞时，长度唯一最长的蛇可以存活。
+          </p>
+        </aside>
+      </div>
+
+      <noscript>请启用 JavaScript 后开始游戏。</noscript>
+    </main>
+  </body>
+</html>

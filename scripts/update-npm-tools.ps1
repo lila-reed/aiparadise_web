@@ -2,7 +2,8 @@
 
 $nodeHome = Join-Path $PSScriptRoot '../tools/node-v26.13.1-win-x64'
 $npmPath = Join-Path $nodeHome '/npm.ps1'
-$modulesPath = Join-Path $nodeHome '/node_modules/'
+#$modulesPath = Join-Path $nodeHome '/node_modules/'
+$modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
     @('process',''),
@@ -55,7 +56,7 @@ Get-ChildItem -Path $npmPath -Recurse | Unblock-File
 
 Write-Host "-------------------------------"
 foreach ($package in $packages) {
-    Write-Host "Checking $package[0]..."
+    Write-Host "Checking $($package[0])..."
     $checkingPath = Join-Path $modulesPath $package[0]
     if (Test-Path -LiteralPath $checkingPath -PathType Container) {
         Write-Host "$($package[0]) is installed, upgrading..."

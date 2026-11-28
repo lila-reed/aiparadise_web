@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
-import type { LoginManager, HTTPResponse } from './LoginManager.js';
-import type { SqliteManager } from '../sqlite/SqliteManager.js';
+import type { LoginManager, HTTPResponse } from './login_manager.js';
+import type { SqliteManager } from '../sqlite/sqlite_manager.js';
 
 /** 处理不直接涉及单个用户账户的管理员操作。 */
 class AdminOperationManager {

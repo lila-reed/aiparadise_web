@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { SqliteManager, UserRole } from '../sqlite/SqliteManager.js';
-import type { UploadManager } from '../utility/UploadManager.js';
+import { SqliteManager, UserRole } from '../sqlite/sqlite_manager.js';
+import type { UploadManager } from '../utility/upload_manager.js';
 
 /** 登录请求 JSON 的数据结构。 */
 interface LoginRequestBody {

@@ -7,6 +7,8 @@ $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
     @('process',''),
+    @('pm2',''),
+    @('winston',''),
     @('brew',''),
     @('math',''),
     @('tsx','--allow-scripts=esbuild'),
@@ -61,7 +63,7 @@ foreach ($package in $packages) {
     if (Test-Path -LiteralPath $checkingPath -PathType Container) {
         Write-Host "$($package[0]) is installed, upgrading..."
         #& npm upgrade -g $package[0] $package[1]
-        & npm upgrade $package[0]
+        #& npm upgrade $package[0]
     } else {
         Write-Host "$($package[0]) is not installed, installing..."
         #& npm install -g $package[0] $package[1]

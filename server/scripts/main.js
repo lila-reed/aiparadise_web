@@ -5,19 +5,29 @@ const authConfig = require('../config/auth.json');
 const mainConfig = require('../config/main.json');
 require('tsx/cjs');
 
-const { LoginManager } = require('./login/LoginManager.ts');
-const { AdminOperationManager } = require('./login/AdminOperationManager.ts');
-const { SqliteManager } = require('./sqlite/SqliteManager.ts');
-const { UploadManager } = require('./utility/UploadManager.ts');
-const { ShutdownLifecycleManager } = require('./utility/ShutdownLifecycleManager.ts');
+const { LoginManager } = require('./login/login_manager.ts');
+const { AdminOperationManager } = require('./login/admin_operation_manager.ts');
+const { SqliteManager } = require('./sqlite/sqlite_manager.ts');
+const { UploadManager } = require('./utility/upload_manager.ts');
+const { ShutdownLifecycleManager } = require('./utility/shutdown_lifecycle_manager.ts');
+const { LogManager } = require('./utility/log_manager.ts');
+
+const LOG_SOURCE_FILE = 'main.js';
 
 const resourceRoot = path.resolve(__dirname, mainConfig.resourceRoot);
 const databaseRoot = path.resolve(__dirname, mainConfig.databaseRoot);
 const databasePath = path.join(databaseRoot, mainConfig.databaseFileName);
 const uploadRoot = path.resolve(__dirname, mainConfig.uploadRoot);
+const logManager = new LogManager({
+  directory: path.resolve(__dirname, mainConfig.logRoot),
+  fileName: mainConfig.logFileName,
+  maxFileSizeBytes: mainConfig.logMaxFileSizeBytes,
+});
+
 const HTTP_METHOD_GET = 'GET';
 const HTTP_METHOD_HEAD = 'HEAD';
 const HTTP_METHOD_PATCH = 'PATCH';
+
 const HTTP_HEADER_ALLOW = 'Allow';
 const HTTP_HEADER_CONTENT_LENGTH = 'Content-Length';
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
@@ -25,10 +35,13 @@ const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
 const HTTP_HEADER_LOCATION = 'Location';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
+
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
 const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';
+
 const URL_SCHEME_HTTP = 'http://';
 const LOCALHOST_FALLBACK = 'localhost';
+
 const NULL_CHARACTER = String.fromCharCode(0);
 
 function isWithinRoot(filePath, rootPath) {
@@ -48,7 +61,7 @@ function parseRequestUrl(request) {
   return new URL(request.url, `${URL_SCHEME_HTTP}${requestHost}`);
 }
 
-async function serveResource(request, response, realResourceRoot) {
+async function serveResource(request, response, realResourceRoot, logManager) {
   let pathname;
   try {
     pathname = decodeURIComponent(parseRequestUrl(request).pathname);
@@ -121,7 +134,7 @@ async function serveResource(request, response, realResourceRoot) {
 
   const fileStream = fs.createReadStream(requestedPath);
   fileStream.on('error', (error) => {
-    console.error(`Failed to stream ${requestedPath}:`, error);
+    logManager.error(LOG_SOURCE_FILE, 'Failed to stream resource file', { filePath: requestedPath, error });
     response.destroy(error);
   });
   fileStream.pipe(response);
@@ -154,18 +167,20 @@ async function serveUploadedFile(request, response, uploadManager, uploadRoot, r
 }
 
 async function startServer() {
+  await logManager.initialize();
+  logManager.info(LOG_SOURCE_FILE, 'Starting HTTP server');
   await fs.promises.mkdir(databaseRoot, { recursive: true });
   const databaseAlreadyExists = fs.existsSync(databasePath);
-  const sqliteManager = new SqliteManager(databasePath);
+  const sqliteManager = new SqliteManager(databasePath, logManager);
   sqliteManager.initialize();
   if (!databaseAlreadyExists) {
-    console.log(`Created and initialized SQLite database at ${databasePath}`);
+    logManager.info(LOG_SOURCE_FILE, 'Created and initialized SQLite database', { databasePath });
   }
   await fs.promises.mkdir(uploadRoot, { recursive: true });
   const uploadManager = new UploadManager(uploadRoot);
-  const loginManager = new LoginManager(sqliteManager, authConfig, uploadManager);
+  const loginManager = new LoginManager(sqliteManager, authConfig, uploadManager, logManager);
   loginManager.initialize();
-  const adminOperationManager = new AdminOperationManager(sqliteManager);
+  const adminOperationManager = new AdminOperationManager(sqliteManager, logManager);
   const shutdownLifecycleManager = new ShutdownLifecycleManager();
 
   const port = process.env.PORT === undefined ? mainConfig.port : Number(process.env.PORT);
@@ -197,7 +212,7 @@ async function startServer() {
         }
         return loginManager.handleLogoutRequest(request);
       }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
-        console.error('Failed to handle login request:', error);
+        logManager.error(LOG_SOURCE_FILE, 'Failed to handle login request', { error, method: request.method, url: request.url });
         if (!response.headersSent) {
           response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
         } else {
@@ -213,7 +228,7 @@ async function startServer() {
         return;
       }
       loginManager.handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        console.error('Failed to handle manager login:', error);
+        logManager.error(LOG_SOURCE_FILE, 'Failed to handle manager login', { error, method: request.method, url: request.url });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
       return;
@@ -229,7 +244,7 @@ async function startServer() {
       if (shutdownResponse.statusCode === authConfig.successStatusCode) {
         server.close(() => {
           shutdownLifecycleManager.notifyShutdown().catch((error) => {
-            console.error('Shutdown lifecycle failed:', error);
+            logManager.error(LOG_SOURCE_FILE, 'Shutdown lifecycle failed', { error });
             process.exitCode = 1;
           });
         });
@@ -250,7 +265,7 @@ async function startServer() {
         return;
       }
       Promise.resolve(profileResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        console.error('Failed to handle profile request:', error);
+        logManager.error(LOG_SOURCE_FILE, 'Failed to handle profile request', { error, method: request.method, url: request.url });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
       return;
@@ -303,9 +318,9 @@ async function startServer() {
 
     const resourceResponse = requestPath.startsWith(mainConfig.uploadUrlPrefix)
       ? serveUploadedFile(request, response, uploadManager, uploadRoot, requestPath)
-      : serveResource(request, response, realResourceRoot);
+      : serveResource(request, response, realResourceRoot, logManager);
     resourceResponse.catch((error) => {
-      console.error('Failed to handle request:', error);
+      logManager.error(LOG_SOURCE_FILE, 'Failed to handle request', { error, method: request.method, url: request.url });
       if (!response.headersSent) {
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       } else {
@@ -315,16 +330,16 @@ async function startServer() {
   });
 
   server.on('error', (error) => {
-    console.error('HTTP server failed:', error);
+    logManager.error(LOG_SOURCE_FILE, 'HTTP server failed', { error });
     process.exitCode = 1;
   });
   server.listen(port, '0.0.0.0', () => {
     const address = server.address();
-    console.log(`HTTP server listening on http://localhost:${address.port}`);
+    logManager.info(LOG_SOURCE_FILE, 'HTTP server listening', { address: `http://localhost:${address.port}` });
   });
 }
 
 startServer().catch((error) => {
-  console.error('Failed to start HTTP server:', error);
+  logManager.error(LOG_SOURCE_FILE, 'Failed to start HTTP server', { error });
   process.exitCode = 1;
 });

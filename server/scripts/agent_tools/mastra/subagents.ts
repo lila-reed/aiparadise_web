@@ -2,7 +2,10 @@ import { chatCompletion } from './common.js';
 import type { SubagentsConfig } from './subagents.config.js';
 import type { ModelConnectionConfig } from './common.js';
 
-type SubagentsRunConfig = ModelConnectionConfig & Pick<SubagentsConfig, 'agents' | 'synthesisInstructions'>;
+type SubagentsRunConfig = ModelConnectionConfig & {
+  agents: Array<{ id: string; instructions: string }>;
+  synthesisInstructions: string;
+};
 
 /** 专家 Agent 的执行结果及最终汇总文本。 */
 interface SubagentResult {
@@ -18,9 +21,12 @@ async function delegateToSubagents(
   config: SubagentsRunConfig,
   task: string,
 ): Promise<SubagentResult> {
-  const agents = config.agents.length
-    ? config.agents
-    : [{ id: 'generalist', instructions: 'Analyze the task and provide a useful finding.' }];
+  if (!config.agents?.length) throw new Error('At least one subagent is required');
+  for (const agent of config.agents) {
+    if (!agent.instructions) throw new Error(`Subagent ${agent.id || '(unknown)'} instructions are required`);
+  }
+  if (!config.synthesisInstructions) throw new Error('Subagent synthesisInstructions is required');
+  const agents = config.agents;
 
   const results = await Promise.all(agents.map(agent => chatCompletion(config, [
     { role: 'system', content: agent.instructions },
@@ -36,22 +42,27 @@ async function delegateToSubagents(
 }
 
 /** 创建注册了专家 Agent 的原生 Mastra supervisor。 */
-async function createMastraSupervisor(config: SubagentsConfig) {
+async function createMastraSupervisor(config: SubagentsConfig, options: Record<string, unknown> = {}) {
   const { Agent } = await import('@mastra/core/agent');
+  if (!config.supervisorAgent) throw new Error('Subagents supervisorAgent is required');
+  if (!config.supervisorAgent.id || !config.supervisorAgent.name || !config.supervisorAgent.instructions || !config.supervisorAgent.model) {
+    throw new Error('Supervisor Agent id, name, instructions and model are required');
+  }
+  if (!config.agents?.length) throw new Error('At least one subagent is required');
+  for (const agent of config.agents) {
+    if (!agent.id || !agent.name || !agent.instructions || !agent.model) {
+      throw new Error('Every subagent must provide id, name, instructions and model');
+    }
+  }
   const agents = Object.fromEntries(config.agents.map(agent => [
     agent.id,
     new Agent({
-      id: agent.id,
-      name: agent.id,
-      instructions: agent.instructions,
-      model: config.mastraModel,
+      ...agent,
     }),
   ]));
   return new Agent({
-    id: config.supervisorId,
-    name: config.supervisorName,
-    instructions: config.supervisorInstructions,
-    model: config.mastraModel,
+    ...options,
+    ...config.supervisorAgent,
     agents,
   });
 }

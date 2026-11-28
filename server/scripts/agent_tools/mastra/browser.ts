@@ -6,7 +6,8 @@ async function browse(config: BrowserConfig, url: string): Promise<BrowserPage> 
   const parsed = new URL(url);
   if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Browser URL must use HTTP or HTTPS');
   if (!config.runtime) throw new Error('Configure a Mastra browser runtime adapter before browsing');
-  if (config.allowedHosts.length && !config.allowedHosts.includes(parsed.hostname)) {
+  if (!config.allowedHosts?.length) throw new Error('At least one allowed browser host is required');
+  if (!config.allowedHosts.includes(parsed.hostname)) {
     throw new Error(`Host is not allowed: ${parsed.hostname}`);
   }
   return config.runtime.open(parsed.toString());

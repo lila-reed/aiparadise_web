@@ -27,7 +27,7 @@ class BrowserConfig {
   runtime?: BrowserRuntime;
 
   /** 非空时只允许访问列表中的 hostname。 */
-  allowedHosts: string[] = [];
+  allowedHosts!: string[];
 }
 
 export { BrowserConfig };

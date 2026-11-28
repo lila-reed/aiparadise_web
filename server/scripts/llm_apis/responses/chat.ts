@@ -104,22 +104,24 @@ class Responses extends ChatClient<ResponsesConfig> {
 
   /** 生成请求地址；派生类可重写以适配其他服务商。 */
   protected endpoint(): string {
-    return this.endpointUrl(this.config.responsesUrl, this.config.baseUrl ?? LLM_CONSTANTS.default.openAiBaseUrl, LLM_CONSTANTS.endpoint.responses);
+    return this.endpointUrl(this.config.responsesUrl, this.config.baseUrl, LLM_CONSTANTS.endpoint.responses);
   }
 
   /** 合并默认模型与单次请求参数。 */
   protected buildRequest(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> = {}): ResponsesRequest {
+    const model = options.model ?? this.config.model;
+    if (!model?.trim()) throw new Error('Responses model is required');
     return {
       ...this.config.defaultRequest,
       ...options,
-      model: options.model ?? this.config.model ?? LLM_CONSTANTS.default.responsesModel,
+      model,
       input,
     } as ResponsesRequest;
   }
 
   /** 发送请求并返回完整的 Responses API 响应。 */
   async create(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> = {}): Promise<ResponsesResult> {
-    const apiKey = this.resolveApiKey(LLM_CONSTANTS.default.openAiApiKeyEnv);
+    const apiKey = this.resolveApiKey();
     return this.postJson<ResponsesResult>(this.endpoint(), {
       [LLM_CONSTANTS.http.authorizationHeader]: `${LLM_CONSTANTS.http.bearerPrefix}${apiKey}`,
       [LLM_CONSTANTS.http.contentTypeHeader]: LLM_CONSTANTS.http.contentTypeJson,

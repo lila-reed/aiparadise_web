@@ -9,7 +9,7 @@ class ObservabilityConfig extends BaseToolConfig {
   }
 
   /** 被跟踪模型调用使用的系统指令。 */
-  instructions = 'Answer the supplied request.';
+  instructions!: string;
 
   /** 调用结束时接收名称、耗时和成功状态的回调。 */
   onTrace?: (event: { name: string; durationMs: number; ok: boolean }) => void;

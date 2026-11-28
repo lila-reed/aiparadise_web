@@ -1,41 +1,47 @@
 import { createChatClient } from '../../llm_apis/chat.js';
 import type { ChatClientConfig, UnifiedMessage } from '../../llm_apis/chat.js';
-import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
 
 interface ModelConnectionConfig {
-  provider?: ChatClientConfig['provider'];
-  baseUrl?: string;
+  provider: ChatClientConfig['provider'];
+  baseUrl: string;
   chatUrl?: string;
-  model?: string;
-  apiKeyEnv?: string;
+  responsesUrl?: string;
+  messagesUrl?: string;
+  model: string;
+  apiKeyEnv: string;
   apiKey?: string;
   headers?: Record<string, string>;
   fetch?: typeof fetch;
   temperature?: number;
+  anthropicVersion?: string;
+  apiKeyHeader?: string;
+  apiKeyPrefix?: string;
+  defaultRequest?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
 /** 供 Mastra 脚本调用的兼容封装，通过公共工厂创建对应客户端。 */
 async function chatCompletion(config: ModelConnectionConfig, messages: UnifiedMessage[]): Promise<string> {
-  const provider = config.provider ?? LLM_CONSTANTS.provider.completions;
+  if (!config.provider) throw new Error('Mastra model provider is required');
+  if (!config.baseUrl) throw new Error('Mastra model baseUrl is required');
+  if (!config.model) throw new Error('Mastra model is required');
+  if (!config.apiKey && !config.apiKeyEnv) throw new Error('Mastra model apiKeyEnv or apiKey is required');
+  if (config.temperature !== undefined && !Number.isFinite(config.temperature)) {
+    throw new TypeError('Mastra model temperature must be a finite number');
+  }
   const client = createChatClient({
     ...config,
-    provider,
-    baseUrl: config.baseUrl ?? process.env.DEEPSEEK_BASE_URL ?? LLM_CONSTANTS.default.deepseekBaseUrl,
-    model: config.model ?? process.env.DEEPSEEK_MODEL ?? LLM_CONSTANTS.default.deepseekModel,
-    apiKeyEnv: config.apiKeyEnv ?? LLM_CONSTANTS.default.deepseekApiKeyEnv,
-    temperature: config.temperature ?? 0,
   } as ChatClientConfig);
-  return client.complete(messages, { temperature: config.temperature ?? 0, maxOutputTokens: 256 });
+  return client.complete(messages, config.temperature === undefined ? undefined : { temperature: config.temperature });
 }
 
 class BaseToolConfig implements ModelConnectionConfig {
   [key: string]: unknown;
-  baseUrl = LLM_CONSTANTS.default.deepseekBaseUrl;
-  model = LLM_CONSTANTS.default.deepseekModel;
-  apiKeyEnv = LLM_CONSTANTS.default.deepseekApiKeyEnv;
-  temperature = 0;
-  provider: ChatClientConfig['provider'] = LLM_CONSTANTS.provider.completions;
+  baseUrl!: string;
+  model!: string;
+  apiKeyEnv!: string;
+  provider!: ChatClientConfig['provider'];
+  temperature?: number;
 }
 
 export { BaseToolConfig, chatCompletion };

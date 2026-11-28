@@ -76,15 +76,21 @@ abstract class ChatClient<TConfig extends SharedChatConfig = SharedChatConfig> {
   abstract complete(messages: UnifiedMessage[], options?: UnifiedOptions): Promise<string>;
 
   /** 优先使用完整 URL，否则将基础地址与协议路径拼接。 */
-  protected endpointUrl(overrideUrl: string | undefined, baseUrl: string, suffix: string): string {
-    if (overrideUrl) return overrideUrl;
+  protected endpointUrl(overrideUrl: string | undefined, baseUrl: string | undefined, suffix: string): string {
+    if (overrideUrl !== undefined) {
+      if (!overrideUrl.trim()) throw new Error('Configured endpoint URL must not be empty');
+      return overrideUrl;
+    }
+    if (!baseUrl?.trim()) throw new Error('A full endpoint URL or baseUrl is required');
     return `${baseUrl.replace(/\/+$/, '')}${suffix}`;
   }
 
-  /** 从显式配置或环境变量解析密钥；缺失时给出对应环境变量名。 */
-  protected resolveApiKey(defaultEnv: string): string {
-    const keyEnv = this.config.apiKeyEnv ?? defaultEnv;
-    const apiKey = this.config.apiKey ?? process.env[keyEnv];
+  /** 从显式配置或明确指定的环境变量读取密钥。 */
+  protected resolveApiKey(): string {
+    if (this.config.apiKey) return this.config.apiKey;
+    const keyEnv = this.config.apiKeyEnv;
+    if (!keyEnv?.trim()) throw new Error('apiKeyEnv or apiKey is required');
+    const apiKey = process.env[keyEnv];
     if (!apiKey) throw new Error(`${LLM_CONSTANTS.error.missingApiKey} ${keyEnv}`);
     return apiKey;
   }

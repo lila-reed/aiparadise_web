@@ -1,4 +1,5 @@
 import { BaseToolConfig } from './common.js';
+import type { InlineSkillInput } from '@mastra/core/skills';
 
 /** Skills 配置，包含技能指令及基础 Agent 指令。 */
 class SkillsConfig extends BaseToolConfig {
@@ -9,10 +10,10 @@ class SkillsConfig extends BaseToolConfig {
   }
 
   /** 可供 Agent 选择的技能，每项由名称和使用说明组成。 */
-  skills: Array<{ name: string; instructions: string }> = [];
+  skills!: InlineSkillInput[];
 
   /** 除技能说明外始终生效的基础指令。 */
-  baseInstructions = 'Follow the relevant skill instructions.';
+  baseInstructions!: string;
 }
 
 export { SkillsConfig };

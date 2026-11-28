@@ -15,7 +15,8 @@ interface ClassificationResult {
  * 例如类别为 `['question', 'other']` 时，结果只会采用其中一个类别。
  */
 async function classify(config: ClassifierConfig, input: string): Promise<ClassificationResult> {
-  if (!config.categories.length) throw new Error('At least one category is required');
+  if (!config.instructions) throw new Error('Classifier instructions are required');
+  if (!config.categories?.length) throw new Error('At least one category is required');
   const text = await chatCompletion(config, [
     {
       role: 'system',
@@ -31,18 +32,25 @@ async function classify(config: ClassifierConfig, input: string): Promise<Classi
   if (!parsed.category || !config.categories.includes(parsed.category)) {
     throw new Error('Classifier returned an unknown category');
   }
-  return { category: parsed.category, explanation: parsed.explanation ?? '' };
+  if (typeof parsed.explanation !== 'string') throw new Error('Classifier returned no explanation');
+  return { category: parsed.category, explanation: parsed.explanation };
 }
 
 /** 创建原生 Mastra Classifier；decisionModel 由宿主的模型 provider 提供。 */
-async function createMastraClassifier(config: ClassifierConfig, decisionModel: unknown) {
+async function createMastraClassifier(
+  config: ClassifierConfig,
+  options: Record<string, unknown> = {},
+) {
   const { Classifier } = await import('@mastra/core/classifier');
+  if (!config.id) throw new Error('Classifier id is required');
+  if (!config.decisionModel) throw new Error('Mastra Classifier requires decisionModel in ClassifierConfig');
   const criteria = Object.fromEntries(config.categories.map(category => [category, category]));
   return new Classifier({
-    id: 'configured-classifier',
-    model: decisionModel as never,
-    questions: { category: { type: 'choice', instructions: config.instructions, criteria } },
-  } as never);
+    ...options,
+    ...config,
+    model: config.decisionModel,
+    questions: config.questions ?? { category: { type: 'choice', instructions: config.instructions, criteria } },
+  });
 }
 
 export { classify, createMastraClassifier };

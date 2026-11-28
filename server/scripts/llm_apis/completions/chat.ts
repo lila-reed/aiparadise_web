@@ -122,23 +122,25 @@ class ChatCompletion extends ChatClient<ChatCompletionConfig> {
 
   /** 生成完整请求地址；派生类可为其他服务商重写此方法。 */
   protected endpoint(): string {
-    return this.endpointUrl(this.config.chatUrl, this.config.baseUrl ?? LLM_CONSTANTS.default.openAiBaseUrl, LLM_CONSTANTS.endpoint.chatCompletions);
+    return this.endpointUrl(this.config.chatUrl, this.config.baseUrl, LLM_CONSTANTS.endpoint.chatCompletions);
   }
 
   /** 将模型默认值与单次请求参数合并为实际发送的请求。 */
   protected buildRequest(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): ChatCompletionRequest {
+    const model = options.model ?? this.config.model;
+    if (!model?.trim()) throw new Error('Chat Completions model is required');
     return {
       ...this.config.defaultRequest,
       ...(this.config.temperature === undefined ? {} : { temperature: this.config.temperature }),
       ...options,
-      model: options.model ?? this.config.model ?? LLM_CONSTANTS.default.chatCompletionsModel,
+      model,
       messages,
     } as ChatCompletionRequest;
   }
 
   /** 发送请求并返回完整的服务响应。 */
   async create(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): Promise<ChatCompletionResponse> {
-    const apiKey = this.resolveApiKey(LLM_CONSTANTS.default.openAiApiKeyEnv);
+    const apiKey = this.resolveApiKey();
     return this.postJson<ChatCompletionResponse>(this.endpoint(), {
       [LLM_CONSTANTS.http.authorizationHeader]: `${LLM_CONSTANTS.http.bearerPrefix}${apiKey}`,
       [LLM_CONSTANTS.http.contentTypeHeader]: LLM_CONSTANTS.http.contentTypeJson,

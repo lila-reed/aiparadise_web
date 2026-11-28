@@ -33,21 +33,6 @@ const LLM_CONSTANTS = {
     anthropicMessages: '/v1/messages',
     deepseekAnthropic: '/anthropic',
   },
-  /** 未显式配置时使用的服务地址、模型、凭据变量和版本号。 */
-  default: {
-    deepseekBaseUrl: 'https://api.deepseek.com',
-    deepseekModel: 'deepseek-flash',
-    deepseekApiKeyEnv: 'DEEPSEEK_API_KEY',
-    openAiBaseUrl: 'https://api.openai.com/v1',
-    anthropicBaseUrl: 'https://api.anthropic.com',
-    chatCompletionsModel: 'gpt-4o-mini',
-    responsesModel: 'gpt-4o-mini',
-    anthropicModel: 'claude-sonnet-4-5',
-    anthropicMaxTokens: 1024,
-    openAiApiKeyEnv: 'OPENAI_API_KEY',
-    anthropicApiKeyEnv: 'ANTHROPIC_API_KEY',
-    anthropicVersion: '2023-06-01',
-  },
   /** 服务响应中用来区分文本输出条目的 type 值。 */
   response: {
     message: 'message',

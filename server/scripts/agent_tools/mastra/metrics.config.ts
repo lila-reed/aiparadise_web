@@ -6,10 +6,10 @@ class MetricsConfig {
   }
 
   /** 指标名称的业务命名空间。 */
-  namespace = 'mastra';
+  namespace!: string;
 
   /** 拼接在指标名称前的前缀。 */
-  prefix = '';
+  prefix!: string;
 }
 
 export { MetricsConfig };

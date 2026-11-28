@@ -12,6 +12,7 @@ interface EvaluationResult {
 
 /** 按评分标准评估一条输出，返回 0 到 1 的分数及评分理由。 */
 async function evaluateResponse(config: EvalsConfig, input: string, output: string): Promise<EvaluationResult> {
+  if (!config.criteria) throw new Error('Evaluation criteria are required');
   const text = await chatCompletion(config, [
     {
       role: 'system',
@@ -28,17 +29,15 @@ async function evaluateResponse(config: EvalsConfig, input: string, output: stri
     throw new Error('Evaluator returned an invalid score');
   }
 
-  return { score: value.score, reason: value.reason ?? '' };
+  if (typeof value.reason !== 'string') throw new Error('Evaluator returned no reason');
+  return { score: value.score, reason: value.reason };
 }
 
 /** 创建原生 Mastra scorer，用于检查 Agent 是否生成了非空结果。 */
-async function createMastraPresenceScorer() {
+async function createMastraPresenceScorer(config: EvalsConfig, options: Record<string, unknown> = {}) {
   const { createScorer } = await import('@mastra/core/evals');
-  return createScorer({
-    id: 'response-presence',
-    description: 'Checks whether the agent produced output.',
-    type: 'agent',
-  }).generateScore(({ run }) => run.output.length > 0 ? 1 : 0);
+  if (!config.id || !config.description || !config.type) throw new Error('Scorer id, description and type are required');
+  return createScorer({ ...options, ...config }).generateScore(({ run }) => run.output.length > 0 ? 1 : 0);
 }
 
 export { createMastraPresenceScorer, evaluateResponse };

@@ -83,7 +83,10 @@ class LLMProviderConfig {
   createClient(protocol: LLMProtocol, model = this.definition.default_model): ChatClient {
     const url = this.definition.client_urls[protocol];
     if (!url) throw new Error(`服务商 ${this.id} 未配置 ${protocol} 协议 URL`);
-    if (model && !this.definition.models.includes(model)) {
+    if (!this.definition.base_url) throw new Error(`服务商 ${this.id} 未配置 base_url`);
+    if (!this.definition.api_key_env) throw new Error(`服务商 ${this.id} 未配置 api_key_env`);
+    if (!model) throw new Error(`服务商 ${this.id} 未配置 default_model，且未传入 model`);
+    if (!this.definition.models.includes(model)) {
       throw new Error(`模型 ${model} 不在服务商 ${this.id} 的 models 列表中`);
     }
 

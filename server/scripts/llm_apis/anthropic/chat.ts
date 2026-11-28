@@ -110,26 +110,33 @@ class AnthropicChat extends ChatClient<AnthropicConfig> {
 
   /** 生成完整请求地址；派生类可重写以适配其他服务商。 */
   protected endpoint(): string {
-    return this.endpointUrl(this.config.messagesUrl, this.config.baseUrl ?? LLM_CONSTANTS.default.anthropicBaseUrl, LLM_CONSTANTS.endpoint.anthropicMessages);
+    return this.endpointUrl(this.config.messagesUrl, this.config.baseUrl, LLM_CONSTANTS.endpoint.anthropicMessages);
   }
 
   /** 合并默认模型参数与单次请求选项。 */
   protected buildRequest(messages: AnthropicMessage[], options: Partial<AnthropicRequest> = {}): AnthropicRequest {
+    const model = options.model ?? this.config.model;
+    const maxTokens: unknown = options.max_tokens ?? this.config.defaultRequest?.max_tokens ?? this.config.max_tokens;
+    if (!model?.trim()) throw new Error('Anthropic model is required');
+    if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1) {
+      throw new Error('Anthropic max_tokens must be a positive integer');
+    }
     return {
       ...this.config.defaultRequest,
       ...options,
-      model: options.model ?? this.config.model ?? LLM_CONSTANTS.default.anthropicModel,
-      max_tokens: options.max_tokens ?? this.config.defaultRequest?.max_tokens ?? this.config.max_tokens ?? LLM_CONSTANTS.default.anthropicMaxTokens,
+      model,
+      max_tokens: maxTokens,
       messages,
     } as AnthropicRequest;
   }
 
   /** 发送请求并返回完整 Anthropic 消息响应。 */
   async create(messages: AnthropicMessage[], options: Partial<AnthropicRequest> = {}): Promise<AnthropicResponse> {
-    const apiKey = this.resolveApiKey(LLM_CONSTANTS.default.anthropicApiKeyEnv);
+    const apiKey = this.resolveApiKey();
+    if (!this.config.anthropicVersion?.trim()) throw new Error('Anthropic anthropicVersion is required');
     return this.postJson<AnthropicResponse>(this.endpoint(), {
       [this.config.apiKeyHeader ?? LLM_CONSTANTS.http.anthropicApiKeyHeader]: `${this.config.apiKeyPrefix ?? ''}${apiKey}`,
-      [LLM_CONSTANTS.http.anthropicVersionHeader]: this.config.anthropicVersion ?? LLM_CONSTANTS.default.anthropicVersion,
+      [LLM_CONSTANTS.http.anthropicVersionHeader]: this.config.anthropicVersion,
       [LLM_CONSTANTS.http.anthropicContentTypeHeader]: LLM_CONSTANTS.http.contentTypeJson,
       ...this.config.headers,
     }, this.buildRequest(messages, options), LLM_CONSTANTS.error.anthropicMessages);

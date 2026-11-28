@@ -11,10 +11,13 @@ class Metrics {
   private counters = new Map<string, number>();
 
   /** 创建计数器集合，并应用配置中的命名空间与前缀。 */
-  constructor(private readonly config: MetricsConfig) {}
+  constructor(private readonly config: MetricsConfig) {
+    if (!config.namespace) throw new Error('Metrics namespace is required');
+    if (config.prefix === undefined) throw new Error('Metrics prefix is required');
+  }
 
   /** 将指定指标累加给定数值，并返回累加后的结果。 */
-  increment(name: string, value = 1): number {
+  increment(name: string, value: number): number {
     if (!Number.isFinite(value)) throw new Error('Metric increment must be finite');
     const key = `${this.config.namespace}.${this.config.prefix}${name}`;
     const next = (this.counters.get(key) ?? 0) + value;
@@ -32,8 +35,9 @@ function emitMastraMetric(
   name: string,
   value: number,
   tags?: Record<string, string>,
+  options: Record<string, unknown> = {},
 ) {
-  return context.emit(name, value, { attributes: tags });
+  return context.emit(name, value, { ...options, ...(tags ? { attributes: tags } : {}) });
 }
 
 export { emitMastraMetric, Metrics };

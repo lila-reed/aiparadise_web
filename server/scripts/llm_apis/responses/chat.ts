@@ -1,8 +1,12 @@
+import { ChatClient } from '../client.js';
+import type { SharedChatConfig, UnifiedMessage, UnifiedOptions } from '../client.js';
+import { LLM_CONSTANTS } from '../constants.js';
+
 /** Responses API 中可传入的对话角色。 */
-export type ResponseRole = 'system' | 'developer' | 'user' | 'assistant';
+type ResponseRole = UnifiedMessage['role'];
 
 /** 简单文本消息输入；复杂内容可直接使用 ResponsesInputItem。 */
-export interface ResponseMessage {
+interface ResponseMessage {
   /** 消息角色。 */
   role: ResponseRole;
   /** 消息文本内容。 */
@@ -10,11 +14,11 @@ export interface ResponseMessage {
 }
 
 /** Responses API 支持的常见输入条目；索引签名保留多模态及服务商扩展能力。 */
-export interface ResponsesInputItem {
+interface ResponsesInputItem {
   /** 条目类型，例如 `message`、`function_call` 或 `function_call_output`。 */
   type?: string;
   /** 消息发送者角色。 */
-  role?: ResponseRole | 'tool';
+  role?: ResponseRole | typeof LLM_CONSTANTS.role.tool;
   /** 文本或结构化内容；具体格式由条目类型决定。 */
   content?: string | Array<Record<string, unknown>>;
   /** 函数调用 ID，用于关联函数调用及其结果。 */
@@ -23,13 +27,14 @@ export interface ResponsesInputItem {
   name?: string;
   /** 函数参数或执行结果。 */
   arguments?: string;
+  /** 函数或工具执行后返回的文本结果。 */
   output?: string;
   /** 其他 Responses API 输入字段。 */
   [key: string]: unknown;
 }
 
 /** Responses API 的常用请求参数。 */
-export interface ResponsesRequest {
+interface ResponsesRequest {
   /** 要调用的模型名称。 */
   model: string;
   /** 本轮输入；可用文本消息数组，也可传入结构化条目。 */
@@ -51,11 +56,11 @@ export interface ResponsesRequest {
   /** 输出格式约束，例如文本或 JSON 模式。 */
   text?: { format?: Record<string, unknown>; [key: string]: unknown };
   /** 推理模型的推理强度设置。 */
-  reasoning?: { effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'; [key: string]: unknown };
+  reasoning?: { effort?: typeof LLM_CONSTANTS.reasoningEffort[keyof typeof LLM_CONSTANTS.reasoningEffort]; [key: string]: unknown };
   /** 可供模型调用的工具，例如函数工具。 */
   tools?: Array<Record<string, unknown>>;
   /** 工具选择策略，例如 `auto`、`none`、`required` 或指定工具。 */
-  tool_choice?: 'auto' | 'none' | 'required' | Record<string, unknown>;
+  tool_choice?: typeof LLM_CONSTANTS.toolChoice[keyof typeof LLM_CONSTANTS.toolChoice] | Record<string, unknown>;
   /** 是否允许模型在一轮中并行调用多个工具。 */
   parallel_tool_calls?: boolean;
   /** 服务商支持的其他请求字段。 */
@@ -63,7 +68,7 @@ export interface ResponsesRequest {
 }
 
 /** Responses API 返回的完整响应；输出条目保留原始结构供调用方处理。 */
-export interface ResponsesResult {
+interface ResponsesResult {
   /** 响应唯一标识，可用于后续续接对话。 */
   id: string;
   /** 响应对象类型，通常为 `response`。 */
@@ -83,71 +88,70 @@ export interface ResponsesResult {
 }
 
 /** Responses 客户端配置；结构与 ChatCompletionConfig 接近，便于统一调用。 */
-export interface ResponsesConfig {
-  /** API 根地址；默认地址会追加 `/responses`。 */
-  baseUrl?: string;
+interface ResponsesConfig extends SharedChatConfig {
   /** 完整 Responses 请求地址，优先于 baseUrl。 */
   responsesUrl?: string;
-  /** 默认模型名称。 */
-  model?: string;
-  /** 保存 API Key 的环境变量名称。 */
-  apiKeyEnv?: string;
-  /** 显式 API Key；部署时建议使用环境变量。 */
-  apiKey?: string;
-  /** 额外 HTTP 请求头。 */
-  headers?: Record<string, string>;
-  /** 可注入 Fetch 实现，便于测试和自定义运行环境。 */
-  fetch?: typeof fetch;
+  /** 合并到每次请求中的协议原生默认参数；单次请求参数优先级更高。 */
+  defaultRequest?: Partial<Omit<ResponsesRequest, 'model' | 'input'>>;
   /** 服务商特有的配置扩展字段。 */
   [key: string]: unknown;
 }
 
 /** 无状态 Responses API 客户端；可传入完整 input，也可通过响应 ID 续接上下文。 */
-export class Responses {
-  protected readonly config: ResponsesConfig;
-
+class Responses extends ChatClient<ResponsesConfig> {
   /** 配置请求地址、凭据和模型默认值。 */
-  constructor(config: ResponsesConfig = {}) { this.config = config; }
+  constructor(config: ResponsesConfig = {}) { super(config); }
 
   /** 生成请求地址；派生类可重写以适配其他服务商。 */
   protected endpoint(): string {
-    if (this.config.responsesUrl) return this.config.responsesUrl;
-    return `${(this.config.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '')}/responses`;
+    return this.endpointUrl(this.config.responsesUrl, this.config.baseUrl ?? LLM_CONSTANTS.default.openAiBaseUrl, LLM_CONSTANTS.endpoint.responses);
   }
 
   /** 合并默认模型与单次请求参数。 */
   protected buildRequest(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> = {}): ResponsesRequest {
-    return { model: options.model ?? this.config.model ?? 'gpt-4o-mini', ...options, input } as ResponsesRequest;
+    return {
+      ...this.config.defaultRequest,
+      ...options,
+      model: options.model ?? this.config.model ?? LLM_CONSTANTS.default.responsesModel,
+      input,
+    } as ResponsesRequest;
   }
 
   /** 发送请求并返回完整的 Responses API 响应。 */
   async create(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> = {}): Promise<ResponsesResult> {
-    const keyEnv = this.config.apiKeyEnv ?? 'OPENAI_API_KEY';
-    const apiKey = this.config.apiKey ?? process.env[keyEnv];
-    if (!apiKey) throw new Error(`Missing API key in environment variable ${keyEnv}`);
-    const response = await (this.config.fetch ?? fetch)(this.endpoint(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...this.config.headers },
-      body: JSON.stringify(this.buildRequest(input, options)),
-    });
-    if (!response.ok) throw new Error(`Responses API returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    return await response.json() as ResponsesResult;
+    const apiKey = this.resolveApiKey(LLM_CONSTANTS.default.openAiApiKeyEnv);
+    return this.postJson<ResponsesResult>(this.endpoint(), {
+      [LLM_CONSTANTS.http.authorizationHeader]: `${LLM_CONSTANTS.http.bearerPrefix}${apiKey}`,
+      [LLM_CONSTANTS.http.contentTypeHeader]: LLM_CONSTANTS.http.contentTypeJson,
+      ...this.config.headers,
+    }, this.buildRequest(input, options), LLM_CONSTANTS.error.responses);
   }
 
   /** 发起请求并提取助手的纯文本回复，兼容标准输出条目和 output_text 字段。 */
-  async complete(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> = {}): Promise<string> {
-    const result = await this.create(input, options);
+  async complete(input: ResponsesRequest['input'], options?: Partial<ResponsesRequest>): Promise<string>;
+  async complete(messages: UnifiedMessage[], options?: UnifiedOptions): Promise<string>;
+  async complete(input: ResponsesRequest['input'], options: Partial<ResponsesRequest> | UnifiedOptions = {}): Promise<string> {
+    const { maxOutputTokens, topP, ...nativeOptions } = options as Partial<ResponsesRequest> & UnifiedOptions;
+    const requestOptions: Partial<ResponsesRequest> = {
+      ...nativeOptions,
+      ...(maxOutputTokens === undefined ? {} : { max_output_tokens: maxOutputTokens }),
+      ...(topP === undefined ? {} : { top_p: topP }),
+    };
+    const result = await this.create(input, requestOptions);
     if (typeof result.output_text === 'string') return result.output_text;
     const texts: string[] = [];
     for (const item of result.output ?? []) {
-      if (item.type !== 'message' || !Array.isArray(item.content)) continue;
+      if (item.type !== LLM_CONSTANTS.response.message || !Array.isArray(item.content)) continue;
       for (const part of item.content) {
-        if (part && typeof part === 'object' && (part.type === 'output_text' || part.type === 'text') && typeof part.text === 'string') {
+        if (part && typeof part === 'object' && (part.type === LLM_CONSTANTS.response.outputText || part.type === LLM_CONSTANTS.response.text) && typeof part.text === 'string') {
           texts.push(part.text);
         }
       }
     }
-    if (!texts.length) throw new Error('Responses API response did not contain text content');
+    if (!texts.length) throw new Error(`${LLM_CONSTANTS.error.responses} ${LLM_CONSTANTS.error.missingText}`);
     return texts.join('');
   }
 }
+
+export { Responses };
+export type { ResponseRole, ResponseMessage, ResponsesInputItem, ResponsesRequest, ResponsesResult, ResponsesConfig };

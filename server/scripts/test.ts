@@ -15,25 +15,32 @@ import { requestConnection } from './agent_tools/mastra/connections.js';
 import { executeInSandbox } from './agent_tools/mastra/sandbox.js';
 import { createSignal, sendMastraSignal } from './agent_tools/mastra/signals.js';
 import { emitMastraMetric, Metrics } from './agent_tools/mastra/metrics.js';
-import { createChatClient } from './llm_apis/chat.js';
+import { LLMConfig } from './llm_apis/config.js';
+import type { LLMProviderConfig } from './llm_apis/config.js';
+import { LLM_CONSTANTS } from './llm_apis/constants.js';
 import type { BaseToolConfig } from './agent_tools/mastra/common.js';
 
-const apiKey = process.env.DEEPSEEK_API_KEY;
-if (!apiKey) throw new Error('请先在环境变量 DEEPSEEK_API_KEY 中设置 DeepSeek API Key；测试文件不会保存密钥。');
-
-const baseConfig = {
-  baseUrl: process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',
-  model: process.env.DEEPSEEK_MODEL ?? 'deepseek-flash',
-  apiKeyEnv: 'DEEPSEEK_API_KEY',
-  temperature: 0,
-} as BaseToolConfig;
+let deepseekConfig!: LLMProviderConfig;
+let baseConfig!: BaseToolConfig;
 
 const checks: Array<[string, () => Promise<void>]> = [
-  ['公共聊天工厂真实请求', async () => {
-    const client = createChatClient({ provider: 'completions', ...baseConfig });
+  ['DeepSeek Chat Completions 协议真实请求', async () => {
+    const client = deepseekConfig.createClient('completions', process.env.DEEPSEEK_MODEL ?? deepseekConfig.definition.default_model);
     const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 128 });
     assert.ok(text.trim().length > 0, '模型应返回非空文本');
-    console.log('DeepSeek 回复：', text.trim());
+    console.log('DeepSeek Chat Completions 回复：', text.trim());
+  }],
+  ['DeepSeek Responses 协议真实请求', async () => {
+    const client = deepseekConfig.createClient('responses', process.env.DEEPSEEK_MODEL ?? deepseekConfig.definition.default_model);
+    const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 128 });
+    assert.ok(text.trim().length > 0, '模型应返回非空文本');
+    console.log('DeepSeek Responses 回复：', text.trim());
+  }],
+  ['DeepSeek Anthropic Messages 协议真实请求', async () => {
+    const client = deepseekConfig.createClient('anthropic', process.env.DEEPSEEK_MODEL ?? deepseekConfig.definition.default_model);
+    const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 128 });
+    assert.ok(text.trim().length > 0, '模型应返回非空文本');
+    console.log('DeepSeek Anthropic Messages 回复：', text.trim());
   }],
   ['Agent', async () => assert.ok((await runAgent({ ...baseConfig, instructions: '简短回答。' }, '回复 OK')).length)],
   ['Classifier', async () => {
@@ -96,6 +103,17 @@ const checks: Array<[string, () => Promise<void>]> = [
 ];
 
 async function main(): Promise<void> {
+  deepseekConfig = (await LLMConfig.load()).getProvider('deepseek');
+  baseConfig = {
+    provider: LLM_CONSTANTS.provider.completions,
+    baseUrl: process.env.DEEPSEEK_BASE_URL ?? deepseekConfig.definition.base_url,
+    model: process.env.DEEPSEEK_MODEL ?? deepseekConfig.definition.default_model,
+    apiKeyEnv: deepseekConfig.definition.api_key_env,
+    temperature: 0,
+  } as BaseToolConfig;
+  if (!process.env[deepseekConfig.definition.api_key_env]) {
+    throw new Error(`请先在环境变量 ${deepseekConfig.definition.api_key_env} 中设置 DeepSeek API Key；测试文件不会保存密钥。`);
+  }
   let failed = 0;
   for (const [name, check] of checks) {
     try { await check(); console.log(`✓ ${name}`); }

@@ -81,4 +81,7 @@ foreach ($package in $packages) {
 
 if ($failedPackages.Count -gt 0) {
     throw "Failed to install/update: $($failedPackages -join ', ')"
+} else {
+    exit
 }
+

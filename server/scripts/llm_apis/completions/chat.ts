@@ -1,8 +1,18 @@
+import { ChatClient } from '../client.js';
+import type { SharedChatConfig, UnifiedMessage, UnifiedOptions } from '../client.js';
+import { LLM_CONSTANTS } from '../constants.js';
+
 /** 对话消息角色；`tool` 和 `function` 表示工具或函数的执行结果。 */
-export type ChatRole = 'system' | 'developer' | 'user' | 'assistant' | 'tool' | 'function';
+type ChatRole =
+  | typeof LLM_CONSTANTS.role.system
+  | typeof LLM_CONSTANTS.role.developer
+  | typeof LLM_CONSTANTS.role.user
+  | typeof LLM_CONSTANTS.role.assistant
+  | typeof LLM_CONSTANTS.role.tool
+  | typeof LLM_CONSTANTS.role.function;
 
 /** 单条输入消息；每次请求的完整历史由调用方传入。 */
-export interface ChatMessage {
+interface ChatMessage {
   /** 消息发送者或结果类型。 */
   role: ChatRole;
   /** 文本内容；助手仅返回工具调用时可以为 `null`。 */
@@ -15,7 +25,7 @@ export interface ChatMessage {
   [key: string]: unknown;
 }
 
-export interface ChatCompletionRequest {
+interface ChatCompletionRequest {
   /** 服务提供商识别的模型名称。 */
   model: string;
   /** 按顺序排列的提示消息，包含调用方提供的对话历史。 */
@@ -23,7 +33,7 @@ export interface ChatCompletionRequest {
   /** 根据词元出现频率施加惩罚，通常取值范围为 -2 到 2。 */
   frequency_penalty?: number;
   /** 选择旧版函数调用方式，或由模型决定（`auto` / `none`）。 */
-  function_call?: 'none' | 'auto' | { name: string };
+  function_call?: typeof LLM_CONSTANTS.completionFunctionCall[keyof typeof LLM_CONSTANTS.completionFunctionCall] | { name: string };
   /** 旧版函数定义；新集成建议使用 `tools`。 */
   functions?: Array<Record<string, unknown>>;
   /** 按词元 ID 设置的采样偏置。 */
@@ -41,7 +51,7 @@ export interface ChatCompletionRequest {
   /** 根据词元是否出现过施加惩罚，通常取值范围为 -2 到 2。 */
   presence_penalty?: number;
   /** 限定输出格式；`json_schema` 可包含服务提供商定义的格式字段。 */
-  response_format?: { type: 'text' | 'json_object' | 'json_schema'; [key: string]: unknown };
+  response_format?: { type: typeof LLM_CONSTANTS.outputFormat[keyof typeof LLM_CONSTANTS.outputFormat]; [key: string]: unknown };
   /** 采样随机种子提示；不能保证输出完全一致。 */
   seed?: number;
   /** 服务等级；仅在服务提供商支持时生效。 */
@@ -55,7 +65,7 @@ export interface ChatCompletionRequest {
   /** 采样随机程度，通常取值范围为 0 到 2。 */
   temperature?: number;
   /** 工具选择方式：禁用、自动选择、必须调用或指定某个工具。 */
-  tool_choice?: 'none' | 'auto' | 'required' | Record<string, unknown>;
+  tool_choice?: typeof LLM_CONSTANTS.toolChoice[keyof typeof LLM_CONSTANTS.toolChoice] | Record<string, unknown>;
   /** 可供模型调用的工具，通常为函数定义。 */
   tools?: Array<Record<string, unknown>>;
   /** 核采样阈值，通常取值范围为 0 到 1。 */
@@ -68,7 +78,7 @@ export interface ChatCompletionRequest {
   [key: string]: unknown;
 }
 
-export interface ChatCompletionResponse {
+interface ChatCompletionResponse {
   /** 本次回复的唯一标识。 */
   id: string;
   /** 响应对象类型，通常为 `chat.completion`。 */
@@ -94,63 +104,64 @@ export interface ChatCompletionResponse {
   [key: string]: unknown;
 }
 
-export interface ChatCompletionConfig {
-  /** 服务 API 根地址；默认会在末尾追加 `/chat/completions`。 */
-  baseUrl?: string;
+interface ChatCompletionConfig extends SharedChatConfig {
   /** 完整请求地址；用于自定义默认地址拼接规则。 */
   chatUrl?: string;
-  /** 默认模型名称，可在单次请求中覆盖。 */
-  model?: string;
-  /** 保存 API Key 的环境变量名称。 */
-  apiKeyEnv?: string;
-  /** 显式指定的 API Key；部署时建议通过环境变量提供。 */
-  apiKey?: string;
-  /** 额外 HTTP 请求头，用于服务商特有的认证或选项。 */
-  headers?: Record<string, string>;
-  /** 可注入的 Fetch 实现，便于测试或适配自定义运行环境。 */
-  fetch?: typeof fetch;
   /** 默认采样温度。 */
   temperature?: number;
+  /** 合并到每次请求中的协议原生默认参数；单次请求参数优先级更高。 */
+  defaultRequest?: Partial<Omit<ChatCompletionRequest, 'model' | 'messages'>>;
   /** 服务提供商特有的配置扩展字段。 */
   [key: string]: unknown;
 }
 
 /** 无状态的 Chat Completions 客户端；每次调用都由调用方传入对话历史。 */
-export class ChatCompletion {
-  protected readonly config: ChatCompletionConfig;
+class ChatCompletion extends ChatClient<ChatCompletionConfig> {
   /** 配置请求地址、凭据、默认参数及服务商特有行为。 */
-  constructor(config: ChatCompletionConfig = {}) { this.config = config; }
+  constructor(config: ChatCompletionConfig = {}) { super(config); }
 
   /** 生成完整请求地址；派生类可为其他服务商重写此方法。 */
   protected endpoint(): string {
-    if (this.config.chatUrl) return this.config.chatUrl;
-    const base = (this.config.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '');
-    return `${base}/chat/completions`;
+    return this.endpointUrl(this.config.chatUrl, this.config.baseUrl ?? LLM_CONSTANTS.default.openAiBaseUrl, LLM_CONSTANTS.endpoint.chatCompletions);
   }
 
   /** 将模型默认值与单次请求参数合并为实际发送的请求。 */
   protected buildRequest(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): ChatCompletionRequest {
-    return { ...options, model: options.model ?? this.config.model ?? 'gpt-4o-mini', messages } as ChatCompletionRequest;
+    return {
+      ...this.config.defaultRequest,
+      ...(this.config.temperature === undefined ? {} : { temperature: this.config.temperature }),
+      ...options,
+      model: options.model ?? this.config.model ?? LLM_CONSTANTS.default.chatCompletionsModel,
+      messages,
+    } as ChatCompletionRequest;
   }
 
   /** 发送请求并返回完整的服务响应。 */
   async create(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): Promise<ChatCompletionResponse> {
-    const apiKey = this.config.apiKey ?? process.env[this.config.apiKeyEnv ?? 'OPENAI_API_KEY'];
-    if (!apiKey) throw new Error(`Missing API key in environment variable ${this.config.apiKeyEnv ?? 'OPENAI_API_KEY'}`);
-    const response = await (this.config.fetch ?? fetch)(this.endpoint(), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...this.config.headers },
-      body: JSON.stringify(this.buildRequest(messages, options)),
-    });
-    if (!response.ok) throw new Error(`Chat Completions API returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    return await response.json() as ChatCompletionResponse;
+    const apiKey = this.resolveApiKey(LLM_CONSTANTS.default.openAiApiKeyEnv);
+    return this.postJson<ChatCompletionResponse>(this.endpoint(), {
+      [LLM_CONSTANTS.http.authorizationHeader]: `${LLM_CONSTANTS.http.bearerPrefix}${apiKey}`,
+      [LLM_CONSTANTS.http.contentTypeHeader]: LLM_CONSTANTS.http.contentTypeJson,
+      ...this.config.headers,
+    }, this.buildRequest(messages, options), LLM_CONSTANTS.error.chatCompletions);
   }
 
   /** 发送请求并返回第一个候选回复中的文本内容。 */
-  async complete(messages: ChatMessage[], options: Partial<ChatCompletionRequest> = {}): Promise<string> {
-    const response = await this.create(messages, options);
+  async complete(messages: ChatMessage[], options?: Partial<ChatCompletionRequest>): Promise<string>;
+  async complete(messages: UnifiedMessage[], options?: UnifiedOptions): Promise<string>;
+  async complete(messages: ChatMessage[] | UnifiedMessage[], options: Partial<ChatCompletionRequest> | UnifiedOptions = {}): Promise<string> {
+    const { maxOutputTokens, topP, ...nativeOptions } = options as Partial<ChatCompletionRequest> & UnifiedOptions;
+    const requestOptions: Partial<ChatCompletionRequest> = {
+      ...nativeOptions,
+      ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
+      ...(topP === undefined ? {} : { top_p: topP }),
+    };
+    const response = await this.create(messages as ChatMessage[], requestOptions);
     const content = response.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') throw new Error('Chat Completions response did not contain text content');
+    if (typeof content !== 'string') throw new Error(`${LLM_CONSTANTS.error.chatCompletions} ${LLM_CONSTANTS.error.missingText}`);
     return content;
   }
 }
+
+export { ChatCompletion };
+export type { ChatRole, ChatMessage, ChatCompletionRequest, ChatCompletionResponse, ChatCompletionConfig };

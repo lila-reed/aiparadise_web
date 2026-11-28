@@ -1,8 +1,11 @@
 import { chatCompletion } from './common.js';
 import type { AgentsConfig } from './agents.config.js';
+import type { ModelConnectionConfig } from './common.js';
+
+type AgentRunConfig = ModelConnectionConfig & Pick<AgentsConfig, 'instructions'>;
 
 /** 使用兼容 OpenAI Completions 的模型，根据 Agent 配置生成回复。 */
-async function runAgent(config: AgentsConfig, prompt: string): Promise<string> {
+async function runAgent(config: AgentRunConfig, prompt: string): Promise<string> {
   return chatCompletion(config, [
     { role: 'system', content: config.instructions },
     { role: 'user', content: prompt },

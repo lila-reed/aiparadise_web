@@ -1,10 +1,13 @@
 import { chatCompletion } from './common.js';
 import type { WorkflowsConfig } from './workflows.config.js';
+import type { ModelConnectionConfig } from './common.js';
 import { createStep, createWorkflow } from '@mastra/core/workflows';
 import { z } from 'zod';
 
+type WorkflowRunConfig = ModelConnectionConfig & Pick<WorkflowsConfig, 'instructions' | 'steps'>;
+
 /** 按配置顺序执行各工作步骤，返回每一步的模型输出。 */
-async function runWorkflow(config: WorkflowsConfig, input: string): Promise<string[]> {
+async function runWorkflow(config: WorkflowRunConfig, input: string): Promise<string[]> {
   const steps = config.steps.length ? config.steps : ['Respond to the input'];
   const output: string[] = [];
   let current = input;

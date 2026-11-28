@@ -1,0 +1,246 @@
+[
+    {
+        "id": "openai-chatgpt",
+        "name": "OpenAI ChatGPT",
+        "base_url": "https://api.openai.com/v1",
+        "api_key_env": "OPENAI_API_KEY",
+        "default_model": "gpt-6.2-astra",
+        "client_urls": {
+            "completions": "https://api.openai.com/v1/chat/completions",
+            "responses": "https://api.openai.com/v1/responses",
+            "anthropic": ""
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "default_request": {}
+            }
+        },
+        "models": [
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna"
+        ]
+    },
+    {
+        "id": "anthropic-claude",
+        "name": "Anthropic Claude",
+        "base_url": "https://api.anthropic.com",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "default_model": "claude-fable-5-2",
+        "client_urls": {
+            "completions": "",
+            "responses": "",
+            "anthropic": "https://api.anthropic.com/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {}
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {}
+            },
+            "anthropic": {
+                "headers": {},
+                "anthropic_version": "2026-10-21",
+                "default_request": {
+                    "max_tokens": 4096
+                }
+            }
+        },
+        "models": [
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5"
+        ]
+    },
+    {
+        "id": "grok-xai",
+        "name": "xAI Grok",
+        "base_url": "https://api.x.ai/v1",
+        "api_key_env": "XAI_API_KEY",
+        "default_model": "grok-4.20-0309-reasoning",
+        "documentation_url": "https://docs.x.ai/developers/models",
+        "notes": "Grok reasoning models 建议优先使用 Responses 协议；Chat Completions 为旧版接口。xAI 已弃用 Anthropic 兼容接口。",
+        "client_urls": {
+            "completions": "https://api.x.ai/v1/chat/completions",
+            "responses": "https://api.x.ai/v1/responses",
+            "anthropic": ""
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7,
+                    "top_p": 0.95
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7,
+                    "top_p": 0.95
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "default_request": {}
+            }
+        },
+        "models": [
+            "grok-4.20-0309-reasoning",
+            "grok-4.20-0309-non-reasoning",
+            "grok-4.20-multi-agent-0309",
+            "grok-4.7",
+            "grok-4.6"
+        ]
+    },
+    {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        "api_key_env": "DEEPSEEK_API_KEY",
+        "default_model": "deepseek-flash",
+        "documentation_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+        "client_urls": {
+            "completions": "https://api.deepseek.com/chat/completions",
+            "responses": "https://api.deepseek.com/responses",
+            "anthropic": "https://api.deepseek.com/anthropic/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "anthropic_version": "2023-06-01",
+                "default_request": {
+                    "max_tokens": 1024,
+                    "temperature": 0.7
+                }
+            }
+        },
+        "models": [
+            "deepseek-flash",
+            "deepseek-v4-pro"
+        ]
+    },
+    {
+        "id": "glm-zai",
+        "name": "Z.AI GLM",
+        "base_url": "https://api.z.ai",
+        "api_key_env": "ZAI_API_KEY",
+        "default_model": "glm-5.3",
+        "documentation_url": "https://docs.z.ai/guides/llm/glm-5.3",
+        "notes": "GLM Coding Plan 订阅（包括已过期订阅）目前仅能使用 Chat Completions 兼容协议；具体可用协议也受账号套餐限制。",
+        "client_urls": {
+            "completions": "https://api.z.ai/api/coding/paas/v4/chat/completions",
+            "responses": "https://api.z.ai/api/v1/responses",
+            "anthropic": "https://api.z.ai/api/anthropic/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 1.0,
+                    "thinking": {
+                        "type": "enabled"
+                    },
+                    "reasoning_effort": "max"
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 1.0,
+                    "reasoning": {
+                        "effort": "high"
+                    }
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "anthropic_version": "2023-06-01",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 1.0,
+                    "thinking": {
+                        "type": "enabled"
+                    }
+                }
+            }
+        },
+        "models": [
+            "glm-5.3",
+            "glm-5.2",
+            "glm-4.7",
+            "glm-4.6"
+        ]
+    },
+    {
+        "id": "kimi-moonshot",
+        "name": "Moonshot Kimi",
+        "base_url": "https://api.moonshot.ai/v1",
+        "api_key_env": "MOONSHOT_API_KEY",
+        "default_model": "kimi-k3.1-pro",
+        "documentation_url": "https://platform.kimi.ai/docs/models",
+        "client_urls": {
+            "completions": "https://api.moonshot.ai/v1/chat/completions",
+            "responses": "https://api.moonshot.ai/v1/responses",
+            "anthropic": "https://api.moonshot.ai/anthropic/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "api_key_header": "Authorization",
+                "api_key_prefix": "Bearer ",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 0.7
+                }
+            }
+        },
+        "models": [
+            "kimi-k3.1-pro",
+            "kimi-k3.1-pro-highspeed",
+            "kimi-k3"
+        ]
+    }
+]

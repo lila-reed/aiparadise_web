@@ -1,5 +1,8 @@
 import { chatCompletion } from './common.js';
 import type { SubagentsConfig } from './subagents.config.js';
+import type { ModelConnectionConfig } from './common.js';
+
+type SubagentsRunConfig = ModelConnectionConfig & Pick<SubagentsConfig, 'agents' | 'synthesisInstructions'>;
 
 /** 专家 Agent 的执行结果及最终汇总文本。 */
 interface SubagentResult {
@@ -12,7 +15,7 @@ interface SubagentResult {
 
 /** 将任务并行交给配置的专家模型，并额外生成汇总结果。 */
 async function delegateToSubagents(
-  config: SubagentsConfig,
+  config: SubagentsRunConfig,
   task: string,
 ): Promise<SubagentResult> {
   const agents = config.agents.length

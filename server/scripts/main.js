@@ -1,22 +1,35 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const authConfig = require('../config/auth.json');
+const mainConfig = require('../config/main.json');
+require('tsx/cjs');
 
-const resourceRoot = path.resolve(__dirname, '..', 'resources');
-const contentTypes = {
-  '.css': 'text/css; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.ico': 'image/x-icon',
-  '.jpeg': 'image/jpeg',
-  '.jpg': 'image/jpeg',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.txt': 'text/plain; charset=utf-8',
-  '.webp': 'image/webp',
-};
+const { LoginManager } = require('./login/LoginManager.ts');
+const { AdminOperationManager } = require('./login/AdminOperationManager.ts');
+const { SqliteManager } = require('./sqlite/SqliteManager.ts');
+const { UploadManager } = require('./utility/UploadManager.ts');
+const { ShutdownLifecycleManager } = require('./utility/ShutdownLifecycleManager.ts');
+
+const resourceRoot = path.resolve(__dirname, mainConfig.resourceRoot);
+const databaseRoot = path.resolve(__dirname, mainConfig.databaseRoot);
+const databasePath = path.join(databaseRoot, mainConfig.databaseFileName);
+const uploadRoot = path.resolve(__dirname, mainConfig.uploadRoot);
+const HTTP_METHOD_GET = 'GET';
+const HTTP_METHOD_HEAD = 'HEAD';
+const HTTP_METHOD_PATCH = 'PATCH';
+const HTTP_HEADER_ALLOW = 'Allow';
+const HTTP_HEADER_CONTENT_LENGTH = 'Content-Length';
+const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
+const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
+const HTTP_HEADER_LOCATION = 'Location';
+const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
+const HTTP_HEADER_ACCEPT = 'accept';
+const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
+const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';
+const URL_SCHEME_HTTP = 'http://';
+const LOCALHOST_FALLBACK = 'localhost';
+const NULL_CHARACTER = String.fromCharCode(0);
 
 function isWithinRoot(filePath, rootPath) {
   const relativePath = path.relative(rootPath, filePath);
@@ -26,74 +39,82 @@ function isWithinRoot(filePath, rootPath) {
       !path.isAbsolute(relativePath));
 }
 
+function sendLoginResponse(response, loginResponse) {
+  response.writeHead(loginResponse.statusCode, loginResponse.headers).end(loginResponse.body);
+}
+
+function parseRequestUrl(request) {
+  const requestHost = request.headers.host || LOCALHOST_FALLBACK;
+  return new URL(request.url, `${URL_SCHEME_HTTP}${requestHost}`);
+}
+
 async function serveResource(request, response, realResourceRoot) {
   let pathname;
   try {
-    pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    pathname = decodeURIComponent(parseRequestUrl(request).pathname);
   } catch {
-    response.writeHead(400).end('Bad Request');
+    response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
     return;
   }
 
-  if (pathname.includes('\0')) {
-    response.writeHead(400).end('Bad Request');
+  if (pathname.includes(NULL_CHARACTER)) {
+    response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
     return;
   }
 
   let requestedPath = path.resolve(realResourceRoot, `.${pathname}`);
   if (!isWithinRoot(requestedPath, realResourceRoot)) {
-    response.writeHead(403).end('Forbidden');
+    response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
     return;
   }
 
   try {
     requestedPath = await fs.promises.realpath(requestedPath);
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-      response.writeHead(404).end('Not Found');
+    if (error.code === FILE_SYSTEM_ERROR_NOT_FOUND || error.code === FILE_SYSTEM_ERROR_NOT_DIRECTORY) {
+      response.writeHead(mainConfig.notFoundStatusCode).end(mainConfig.notFoundError);
       return;
     }
     throw error;
   }
 
   if (!isWithinRoot(requestedPath, realResourceRoot)) {
-    response.writeHead(403).end('Forbidden');
+    response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
     return;
   }
 
   let stats = await fs.promises.stat(requestedPath);
   if (stats.isDirectory()) {
-    requestedPath = path.join(requestedPath, 'index.html');
+    requestedPath = path.join(requestedPath, mainConfig.directoryIndexFileName);
     try {
       requestedPath = await fs.promises.realpath(requestedPath);
     } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-        response.writeHead(404).end('Not Found');
+      if (error.code === FILE_SYSTEM_ERROR_NOT_FOUND || error.code === FILE_SYSTEM_ERROR_NOT_DIRECTORY) {
+      response.writeHead(mainConfig.notFoundStatusCode).end(mainConfig.notFoundError);
         return;
       }
       throw error;
     }
 
     if (!isWithinRoot(requestedPath, realResourceRoot)) {
-      response.writeHead(403).end('Forbidden');
+      response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
       return;
     }
     stats = await fs.promises.stat(requestedPath);
   }
 
   if (!stats.isFile()) {
-    response.writeHead(404).end('Not Found');
+    response.writeHead(mainConfig.notFoundStatusCode).end(mainConfig.notFoundError);
     return;
   }
 
-  response.writeHead(200, {
-    'Content-Length': stats.size,
-    'Content-Type': contentTypes[path.extname(requestedPath).toLowerCase()] ||
-      'application/octet-stream',
-    'Last-Modified': stats.mtime.toUTCString(),
+  response.writeHead(mainConfig.successStatusCode, {
+    [HTTP_HEADER_CONTENT_LENGTH]: stats.size,
+    [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[path.extname(requestedPath).toLowerCase()] || mainConfig.defaultContentType,
+    [HTTP_HEADER_LAST_MODIFIED]: stats.mtime.toUTCString(),
   });
 
-  if (request.method === 'HEAD') {
+  if (request.method === HTTP_METHOD_HEAD) {
     response.end();
     return;
   }
@@ -106,23 +127,187 @@ async function serveResource(request, response, realResourceRoot) {
   fileStream.pipe(response);
 }
 
+async function serveUploadedFile(request, response, uploadManager, uploadRoot, requestPath) {
+  const filePath = uploadManager.resolvePublicPath(requestPath);
+  if (filePath === undefined) {
+    response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
+    return;
+  }
+  let realFilePath;
+  try {
+    realFilePath = await fs.promises.realpath(filePath);
+  } catch {
+    response.writeHead(mainConfig.notFoundStatusCode).end(mainConfig.notFoundError);
+    return;
+  }
+  if (!isWithinRoot(realFilePath, uploadRoot)) {
+    response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
+    return;
+  }
+  const stats = await fs.promises.stat(realFilePath);
+  response.writeHead(mainConfig.successStatusCode, {
+    [HTTP_HEADER_CONTENT_LENGTH]: stats.size,
+    [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[path.extname(realFilePath).toLowerCase()] || mainConfig.defaultContentType,
+  });
+  if (request.method === HTTP_METHOD_HEAD) response.end();
+  else fs.createReadStream(realFilePath).pipe(response);
+}
+
 async function startServer() {
-  const port = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
+  await fs.promises.mkdir(databaseRoot, { recursive: true });
+  const databaseAlreadyExists = fs.existsSync(databasePath);
+  const sqliteManager = new SqliteManager(databasePath);
+  sqliteManager.initialize();
+  if (!databaseAlreadyExists) {
+    console.log(`Created and initialized SQLite database at ${databasePath}`);
+  }
+  await fs.promises.mkdir(uploadRoot, { recursive: true });
+  const uploadManager = new UploadManager(uploadRoot);
+  const loginManager = new LoginManager(sqliteManager, authConfig, uploadManager);
+  loginManager.initialize();
+  const adminOperationManager = new AdminOperationManager(sqliteManager);
+  const shutdownLifecycleManager = new ShutdownLifecycleManager();
+
+  const port = process.env.PORT === undefined ? mainConfig.port : Number(process.env.PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error('PORT must be an integer between 0 and 65535');
+    throw new Error(mainConfig.invalidPortError);
   }
 
   const realResourceRoot = await fs.promises.realpath(resourceRoot);
   const server = http.createServer((request, response) => {
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      response.writeHead(405, { Allow: 'GET, HEAD' }).end('Method Not Allowed');
+    let requestPath;
+    try {
+      requestPath = parseRequestUrl(request).pathname;
+    } catch {
+      response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
       return;
     }
 
-    serveResource(request, response, realResourceRoot).catch((error) => {
+    if ([authConfig.loginPath, authConfig.verifyPath, authConfig.logoutPath].includes(requestPath)) {
+      if (request.method !== authConfig.requestMethod) {
+        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
+        return;
+      }
+      Promise.resolve().then(() => {
+        if (requestPath === authConfig.loginPath) {
+          return loginManager.handleLoginRequest(request);
+        }
+        if (requestPath === authConfig.verifyPath) {
+          return loginManager.handleVerifyRequest(request);
+        }
+        return loginManager.handleLogoutRequest(request);
+      }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
+        console.error('Failed to handle login request:', error);
+        if (!response.headersSent) {
+          response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+        } else {
+          response.destroy(error);
+        }
+      });
+      return;
+    }
+
+    if (requestPath === authConfig.managerLoginPath) {
+      if (request.method !== authConfig.requestMethod) {
+        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
+        return;
+      }
+      loginManager.handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
+        console.error('Failed to handle manager login:', error);
+        response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+      });
+      return;
+    }
+
+    if (requestPath === authConfig.managerShutdownPath) {
+      if (request.method !== authConfig.requestMethod) {
+        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
+        return;
+      }
+      const shutdownResponse = adminOperationManager.handleServerShutdownRequest(request, loginManager);
+      sendLoginResponse(response, shutdownResponse);
+      if (shutdownResponse.statusCode === authConfig.successStatusCode) {
+        server.close(() => {
+          shutdownLifecycleManager.notifyShutdown().catch((error) => {
+            console.error('Shutdown lifecycle failed:', error);
+            process.exitCode = 1;
+          });
+        });
+      }
+      return;
+    }
+
+    if (requestPath === authConfig.profilePath || requestPath === authConfig.avatarPath) {
+      let profileResponse;
+      if (requestPath === authConfig.avatarPath && request.method === authConfig.requestMethod) {
+        profileResponse = loginManager.handleAvatarUploadRequest(request);
+      } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_GET) {
+        profileResponse = loginManager.handleGetProfileRequest(request);
+      } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_PATCH) {
+        profileResponse = loginManager.handleUpdateProfileRequest(request);
+      } else {
+        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: 'GET, PATCH, POST' }).end(mainConfig.methodNotAllowedError);
+        return;
+      }
+      Promise.resolve(profileResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
+        console.error('Failed to handle profile request:', error);
+        response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+      });
+      return;
+    }
+
+    let managerResponse;
+    const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}))?$`));
+    if (requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
+      managerResponse = loginManager.handleListUsersRequest(request);
+    } else if (userPathMatch !== null && request.method === authConfig.deleteMethod && userPathMatch[2] === undefined) {
+      managerResponse = loginManager.handleDeleteUserRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] !== undefined) {
+      managerResponse = loginManager.handleClearUserTokensRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === HTTP_METHOD_GET && userPathMatch[2] === authConfig.viewUserProfileAction) {
+      managerResponse = loginManager.handleGetUserProfileRequest(request, Number(userPathMatch[1]));
+    } else if (requestPath === authConfig.managerResetDatabasePath && request.method === authConfig.requestMethod) {
+      managerResponse = adminOperationManager.handleResetDatabaseRequest(request, loginManager);
+    }
+    if (managerResponse !== undefined) {
+      sendLoginResponse(response, managerResponse);
+      return;
+    }
+
+    const expiredResponse = loginManager.filterRequest(request);
+    const requestedExtension = path.extname(requestPath).toLowerCase();
+    const isResourceRequest = Object.hasOwn(mainConfig.contentTypes, requestedExtension) &&
+      !mainConfig.pageFileExtensions.includes(requestedExtension);
+    const isLoginPageRequest = requestPath === authConfig.loginPagePath;
+    const isManagerPageRequest = requestPath === authConfig.managerPagePath;
+    const isPageRequest = mainConfig.pageFileExtensions.includes(requestedExtension) ||
+      (requestedExtension === '' && request.headers[HTTP_HEADER_ACCEPT]?.includes('text/html'));
+    if (expiredResponse !== undefined && isPageRequest && !isLoginPageRequest) {
+      response.writeHead(mainConfig.redirectStatusCode, {
+        [HTTP_HEADER_LOCATION]: isManagerPageRequest
+          ? authConfig.managerLoginExpiredPagePath
+          : authConfig.expiredLoginPagePath,
+        [HTTP_HEADER_SET_COOKIE]: `${authConfig.tokenCookieName}=; ${authConfig.cookieAttributes}; Max-Age=0`,
+      }).end();
+      return;
+    }
+    if (expiredResponse !== undefined && !isResourceRequest && !isLoginPageRequest) {
+      sendLoginResponse(response, expiredResponse);
+      return;
+    }
+
+    if (request.method !== HTTP_METHOD_GET && request.method !== HTTP_METHOD_HEAD) {
+      response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: mainConfig.allowReadMethods }).end(mainConfig.methodNotAllowedError);
+      return;
+    }
+
+    const resourceResponse = requestPath.startsWith(mainConfig.uploadUrlPrefix)
+      ? serveUploadedFile(request, response, uploadManager, uploadRoot, requestPath)
+      : serveResource(request, response, realResourceRoot);
+    resourceResponse.catch((error) => {
       console.error('Failed to handle request:', error);
       if (!response.headersSent) {
-        response.writeHead(500).end('Internal Server Error');
+        response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       } else {
         response.destroy(error);
       }

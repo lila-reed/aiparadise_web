@@ -1,0 +1,153 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #213c30;
+  background: #f0f4ee;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --auth-green: #34764b;
+  --auth-green-dark: #285d3b;
+  --auth-muted: #68776d;
+  --auth-border: #d8e2d7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+.login-page,
+.auth-check-page {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 12% 10%, rgb(201 221 195 / 56%), transparent 35%),
+    radial-gradient(ellipse at 90% 88%, rgb(201 221 195 / 45%), transparent 32%),
+    #f0f4ee;
+}
+
+.login-card,
+.auth-check-card {
+  width: min(100%, 420px);
+  padding: 38px;
+  border: 1px solid var(--auth-border);
+  border-radius: 18px;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 18px 55px rgb(34 61 43 / 10%);
+}
+
+.login-brand,
+.auth-mark {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 14px;
+  color: #fff;
+  background: var(--auth-green);
+  font-size: 1.45rem;
+  font-weight: 800;
+}
+
+.login-eyebrow {
+  margin: 26px 0 8px;
+  color: var(--auth-green);
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+}
+
+.login-card h1 {
+  margin: 0;
+  color: #203d2b;
+  font-size: 2rem;
+}
+
+.login-description,
+.auth-check-card p {
+  margin: 10px 0 0;
+  color: var(--auth-muted);
+  line-height: 1.6;
+}
+
+.login-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 28px;
+}
+
+.login-form label {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.login-form input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 13px;
+  border: 1px solid #c7d5c7;
+  border-radius: 8px;
+  color: #213c30;
+  background: #fff;
+  font: inherit;
+}
+
+.login-form input:focus-visible,
+.auth-button:focus-visible,
+.user-bar button:focus-visible {
+  outline: 3px solid #e8b95c;
+  outline-offset: 2px;
+}
+
+.auth-button {
+  min-height: 48px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--auth-green);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 750;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.auth-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: var(--auth-green-dark);
+}
+
+.auth-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.form-message {
+  min-height: 1.4em;
+  margin: 2px 0 0;
+  color: #a23d32;
+  font-size: 0.9rem;
+}
+
+.auth-check-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+.auth-check-card p {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 28px 24px;
+  }
+}

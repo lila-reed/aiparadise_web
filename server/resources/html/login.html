@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>登录 · AI Paradise</title>
+    <link rel="stylesheet" href="../css/auth.css">
+    <script type="module" src="../scripts/browser/auth/login.js"></script>
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <div class="login-brand" aria-hidden="true">A</div>
+      <p class="login-eyebrow">AI PARADISE</p>
+      <h1>欢迎回来</h1>
+      <p class="login-description">输入用户名，继续你的游戏。</p>
+      <form id="login-form" class="login-form">
+        <label for="username">用户名</label>
+        <input
+          id="username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          maxlength="60"
+          placeholder="请输入用户名"
+          required
+          autofocus
+        >
+        <button id="login-submit" class="auth-button" type="submit">登录</button>
+        <p id="login-message" class="form-message" role="alert" aria-live="polite"></p>
+      </form>
+    </main>
+  </body>
+</html>

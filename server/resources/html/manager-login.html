@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>管理员登录 · AI Paradise</title>
+    <link rel="stylesheet" href="../css/manager.css">
+    <script type="module" src="../scripts/browser/auth/manager-login.js"></script>
+  </head>
+  <body class="manager-login-page">
+    <main class="manager-login-card">
+      <p class="manager-eyebrow">AI PARADISE · CONTROL PANEL</p>
+      <h1>管理员登录</h1>
+      <p>输入用户名以进入管理界面。</p>
+      <form id="manager-login-form">
+        <label for="manager-username">用户名</label>
+        <input id="manager-username" name="username" autocomplete="username" maxlength="60" required autofocus>
+        <button type="submit">进入管理界面</button>
+        <p id="manager-login-error" role="alert"></p>
+      </form>
+    </main>
+  </body>
+</html>

@@ -47,6 +47,11 @@
 				"skipFiles": [
 					"<node_internals>/**"
 				],
+				"serverReadyAction": {
+					"pattern": "HTTP server listening on http://localhost:3000",
+					"uriFormat": "http://localhost:3000",
+					"action": "openExternally"
+				},
 				"type": "node"
 			}
 		]

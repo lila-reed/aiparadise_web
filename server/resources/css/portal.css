@@ -1,0 +1,48 @@
+.portal-page {
+  min-height: 100vh;
+  padding: 0 18px 40px;
+  background: radial-gradient(ellipse at 12% 6%, #dce9d8 0, transparent 36%), #f2f5f1;
+}
+
+.portal-page .user-bar {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #d5dfd4;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(34 61 43 / 5%);
+}
+
+.portal-page .user-bar-content {
+  display: flex;
+  width: min(100%, 1120px);
+  min-height: 40px;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0 auto;
+}
+
+.portal-page .user-bar-actions { display: flex; align-items: center; }
+.portal-page .profile-link { display: inline-flex; align-items: center; gap: 9px; color: #31533b; font-weight: 700; text-decoration: none; }
+.portal-page .profile-link img { width: 38px; height: 38px; border: 1px solid #b7c8b9; border-radius: 50%; background: #eaf2e9; object-fit: cover; }
+.portal-page .user-greeting { font-size: .95rem; }
+.portal-main { width: min(100%, 920px); margin: 0 auto; padding: clamp(56px, 10vh, 100px) 0 30px; }
+.portal-welcome { margin-bottom: 36px; text-align: center; }
+.portal-eyebrow { margin: 0 0 12px; color: #34764b; font-size: .78rem; font-weight: 800; letter-spacing: .18em; }
+.portal-welcome h1 { margin: 0; color: #203d2b; font-size: clamp(2rem, 5vw, 3.1rem); line-height: 1.2; }
+.portal-intro { max-width: 560px; margin: 16px auto 0; color: #68776d; font-size: 1.05rem; line-height: 1.7; }
+.portal-entries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.portal-entry { display: grid; grid-template-columns: 54px 1fr 24px; align-items: center; gap: 16px; min-height: 116px; padding: 22px; border: 1px solid #d9e3d8; border-radius: 14px; color: inherit; background: #fff; box-shadow: 0 12px 34px rgb(34 61 43 / 6%); text-decoration: none; transition: transform 150ms ease, box-shadow 150ms ease; }
+.portal-entry:hover { transform: translateY(-3px); box-shadow: 0 16px 38px rgb(34 61 43 / 11%); }
+.portal-entry-icon { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 15px; background: #edf5eb; font-size: 1.6rem; }
+.portal-admin-icon { color: #34764b; font-size: 1.8rem; }
+.portal-entry-content { display: grid; gap: 6px; }
+.portal-entry-content strong { color: #244e33; font-size: 1.1rem; }
+.portal-entry-content span { color: #68776d; font-size: .9rem; line-height: 1.45; }
+.portal-entry-arrow { color: #689175; font-size: 1.5rem; }
+.portal-footer { margin-top: 28px; color: #7a887e; font-size: .88rem; text-align: center; }
+
+@media (max-width: 640px) {
+  .portal-entries { grid-template-columns: 1fr; }
+  .portal-main { padding-top: 54px; }
+}

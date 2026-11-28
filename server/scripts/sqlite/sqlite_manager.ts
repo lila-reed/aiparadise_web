@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module';
+﻿import { createRequire } from 'node:module';
 
 /** SQLite 预编译语句需要的最小操作集合。 */
 interface SqliteStatement {
@@ -260,4 +260,20 @@ class SqliteManager {
   }
 }
 
-export { SqliteManager, UserRole };
+let sqliteManager: SqliteManager | undefined;
+
+/** 使用给定数据库路径创建并初始化唯一 SQLite 管理器。 */
+function initializeSqliteManager(filePath: string): void {
+  if (sqliteManager !== undefined) throw new Error('SqliteManager has already been initialized');
+  const manager = new SqliteManager(filePath);
+  manager.initialize();
+  sqliteManager = manager;
+}
+
+/** 获取已初始化的唯一 SQLite 管理器。 */
+function getSqliteManager(): SqliteManager {
+  if (sqliteManager === undefined) throw new Error('SqliteManager has not been initialized');
+  return sqliteManager;
+}
+
+export { SqliteManager, UserRole, initializeSqliteManager, getSqliteManager };

@@ -1,4 +1,4 @@
-import { createWriteStream } from 'node:fs';
+﻿import { createWriteStream } from 'node:fs';
 import { mkdir, rename, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -140,4 +140,20 @@ class LogManager {
   }
 }
 
-export { LogManager };
+let logManager: LogManager | undefined;
+
+/** 使用给定配置创建并初始化唯一日志管理器。 */
+async function initializeLogManager(options: LogManagerOptions): Promise<void> {
+  if (logManager !== undefined) throw new Error('LogManager has already been initialized');
+  const manager = new LogManager(options);
+  await manager.initialize();
+  logManager = manager;
+}
+
+/** 获取已初始化的唯一日志管理器。 */
+function getLogManager(): LogManager {
+  if (logManager === undefined) throw new Error('LogManager has not been initialized');
+  return logManager;
+}
+
+export { initializeLogManager, getLogManager, LogManager };

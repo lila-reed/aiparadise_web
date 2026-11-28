@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { SqliteManager, UserRole } from '../sqlite/sqlite_manager.js';
+import { getSqliteManager, UserRole } from '../sqlite/sqlite_manager.js';
+import type { SqliteManager } from '../sqlite/sqlite_manager.js';
 import type { UploadManager } from '../utility/upload_manager.js';
 
-/** 登录请求 JSON 的数据结构。 */
+/** 鐧诲綍璇锋眰 JSON 鐨勬暟鎹粨鏋勩€?*/
 interface LoginRequestBody {
   username?: unknown;
   nickname?: unknown;
@@ -11,14 +12,14 @@ interface LoginRequestBody {
   bio?: unknown;
 }
 
-/** 登录器返回给 HTTP 服务器的响应数据。 */
+/** 鐧诲綍鍣ㄨ繑鍥炵粰 HTTP 鏈嶅姟鍣ㄧ殑鍝嶅簲鏁版嵁銆?*/
 interface HTTPResponse {
   statusCode: number;
   headers: Record<string, string>;
   body: string;
 }
 
-/** 用于登录 Cookie 的验证结果。 */
+/** 鐢ㄤ簬鐧诲綍 Cookie 鐨勯獙璇佺粨鏋溿€?*/
 interface LoginValidationResult {
   valid: boolean;
   userId?: number;
@@ -30,7 +31,7 @@ interface LoginValidationResult {
   avatarPath?: string | null;
 }
 
-/** 由 HTTP 服务器传入的登录配置。 */
+/** 鐢?HTTP 鏈嶅姟鍣ㄤ紶鍏ョ殑鐧诲綍閰嶇疆銆?*/
 interface AuthConfig {
   tokenCookieName: string;
   tokenExpirationSeconds: number;
@@ -65,25 +66,25 @@ const CONTENT_TYPE_HEADER = 'Content-Type';
 const AUTHORIZATION_HEADER = 'authorization';
 const BEARER_TOKEN_PREFIX = 'Bearer ';
 
-/** 处理登录 HTTP 请求并通过注入的数据库访问登录数据。 */
+/** 澶勭悊鐧诲綍 HTTP 璇锋眰骞堕€氳繃娉ㄥ叆鐨勬暟鎹簱璁块棶鐧诲綍鏁版嵁銆?*/
 class LoginManager {
   private readonly sqliteManager: SqliteManager;
   private readonly authConfig: AuthConfig;
   private readonly uploadManager: UploadManager;
 
-  /** 接收由服务器创建的 SQLite 访问实例。 */
-  public constructor(sqliteManager: SqliteManager, authConfig: AuthConfig, uploadManager: UploadManager) {
-    this.sqliteManager = sqliteManager;
+  /** 鎺ユ敹鐢辨湇鍔″櫒鍒涘缓鐨?SQLite 璁块棶瀹炰緥銆?*/
+  public constructor(authConfig: AuthConfig, uploadManager: UploadManager) {
+    this.sqliteManager = getSqliteManager();
     this.authConfig = authConfig;
     this.uploadManager = uploadManager;
   }
 
-  /** 确保数据库中存在登录会话信息表。 */
+  /** 纭繚鏁版嵁搴撲腑瀛樺湪鐧诲綍浼氳瘽淇℃伅琛ㄣ€?*/
   public initialize(): void {
     this.sqliteManager.initializeLoginSessions();
   }
 
-  /** 解析登录请求，查找或创建用户，并返回临时 ID。 */
+  /** 瑙ｆ瀽鐧诲綍璇锋眰锛屾煡鎵炬垨鍒涘缓鐢ㄦ埛锛屽苟杩斿洖涓存椂 ID銆?*/
   public async handleLoginRequest(request: IncomingMessage): Promise<HTTPResponse> {
     let requestBody: LoginRequestBody;
     try {
@@ -118,7 +119,7 @@ class LoginManager {
     }
   }
 
-  /** 创建或复用 Token 登录管理界面，并将指定用户名提升为超级管理员。 */
+  /** 鍒涘缓鎴栧鐢?Token 鐧诲綍绠＄悊鐣岄潰锛屽苟灏嗘寚瀹氱敤鎴峰悕鎻愬崌涓鸿秴绾х鐞嗗憳銆?*/
   public async handleManagerLoginRequest(request: IncomingMessage): Promise<HTTPResponse> {
     let requestBody: LoginRequestBody;
     try {
@@ -161,7 +162,7 @@ class LoginManager {
     }
   }
 
-  /** 验证请求是否由超级管理员身份的有效 Token 发起。 */
+  /** 楠岃瘉璇锋眰鏄惁鐢辫秴绾х鐞嗗憳韬唤鐨勬湁鏁?Token 鍙戣捣銆?*/
   public authorizeAdminRequest(request: IncomingMessage): HTTPResponse | undefined {
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) return expiredResponse;
@@ -173,7 +174,7 @@ class LoginManager {
     return undefined;
   }
 
-  /** 获取当前 Token 对应的用户资料。 */
+  /** 鑾峰彇褰撳墠 Token 瀵瑰簲鐨勭敤鎴疯祫鏂欍€?*/
   public handleGetProfileRequest(request: IncomingMessage): HTTPResponse {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
@@ -186,7 +187,7 @@ class LoginManager {
       : this.createResponse(this.authConfig.successStatusCode, { user });
   }
 
-  /** 超级管理员按用户编号查看其他用户资料。 */
+  /** 瓒呯骇绠＄悊鍛樻寜鐢ㄦ埛缂栧彿鏌ョ湅鍏朵粬鐢ㄦ埛璧勬枡銆?*/
   public handleGetUserProfileRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
@@ -196,7 +197,7 @@ class LoginManager {
       : this.createResponse(this.authConfig.successStatusCode, { user });
   }
 
-  /** 修改当前用户的昵称、性别和个性签名。 */
+  /** 淇敼褰撳墠鐢ㄦ埛鐨勬樀绉般€佹€у埆鍜屼釜鎬х鍚嶃€?*/
   public async handleUpdateProfileRequest(request: IncomingMessage): Promise<HTTPResponse> {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
@@ -217,7 +218,7 @@ class LoginManager {
     }
   }
 
-  /** 上传并更新当前用户头像，随后删除旧头像文件。 */
+  /** 涓婁紶骞舵洿鏂板綋鍓嶇敤鎴峰ご鍍忥紝闅忓悗鍒犻櫎鏃уご鍍忔枃浠躲€?*/
   public async handleAvatarUploadRequest(request: IncomingMessage): Promise<HTTPResponse> {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
@@ -236,14 +237,14 @@ class LoginManager {
     }
   }
 
-  /** 返回全部用户；仅限超级管理员 Token 调用。 */
+  /** 杩斿洖鍏ㄩ儴鐢ㄦ埛锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
   public handleListUsersRequest(request: IncomingMessage): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
     return this.createResponse(this.authConfig.successStatusCode, { users: this.sqliteManager.listUsers() });
   }
 
-  /** 删除指定用户及其所有 Token；仅限超级管理员 Token 调用。 */
+  /** 鍒犻櫎鎸囧畾鐢ㄦ埛鍙婂叾鎵€鏈?Token锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
   public handleDeleteUserRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
@@ -251,7 +252,7 @@ class LoginManager {
     return this.createResponse(this.authConfig.successStatusCode, { success: true });
   }
 
-  /** 清除指定用户的所有 Token；仅限超级管理员 Token 调用。 */
+  /** 娓呴櫎鎸囧畾鐢ㄦ埛鐨勬墍鏈?Token锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
   public handleClearUserTokensRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
@@ -259,17 +260,17 @@ class LoginManager {
     return this.createResponse(this.authConfig.successStatusCode, { success: true });
   }
 
-  /** 为管理员操作构造 JSON 成功响应。 */
+  /** 涓虹鐞嗗憳鎿嶄綔鏋勯€?JSON 鎴愬姛鍝嶅簲銆?*/
   public createAdminOperationResponse(payload: object): HTTPResponse {
     return this.createResponse(this.authConfig.successStatusCode, payload);
   }
 
-  /** 为管理员操作构造失败响应。 */
+  /** 涓虹鐞嗗憳鎿嶄綔鏋勯€犲け璐ュ搷搴斻€?*/
   public createAdminOperationErrorResponse(): HTTPResponse {
     return this.createResponse(this.authConfig.serverErrorStatusCode, { error: this.authConfig.adminOperationError });
   }
 
-  /** 使用请求中的 HttpOnly Cookie 验证登录状态。 */
+  /** 浣跨敤璇锋眰涓殑 HttpOnly Cookie 楠岃瘉鐧诲綍鐘舵€併€?*/
   public handleVerifyRequest(request: IncomingMessage): HTTPResponse {
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) {
@@ -285,7 +286,7 @@ class LoginManager {
     return this.createResponse(this.authConfig.successStatusCode, validationResult);
   }
 
-  /** 删除请求中的登录临时 ID，并清除浏览器 Cookie。 */
+  /** 鍒犻櫎璇锋眰涓殑鐧诲綍涓存椂 ID锛屽苟娓呴櫎娴忚鍣?Cookie銆?*/
   public handleLogoutRequest(request: IncomingMessage): HTTPResponse {
     const sessionId = this.getSessionId(request);
     if (sessionId !== undefined) {
@@ -337,7 +338,7 @@ class LoginManager {
     return undefined;
   }
 
-  /** 检查请求携带的 Token，记录访问时间并报告过期状态。 */
+  /** 妫€鏌ヨ姹傛惡甯︾殑 Token锛岃褰曡闂椂闂村苟鎶ュ憡杩囨湡鐘舵€併€?*/
   public filterRequest(request: IncomingMessage): HTTPResponse | undefined {
     const sessionId = this.getSessionId(request);
     if (sessionId === undefined) return undefined;
@@ -350,7 +351,7 @@ class LoginManager {
     return undefined;
   }
 
-  /** 根据 Token 校验并返回对应用户身份，同时刷新该 Token 的访问时间。 */
+  /** 鏍规嵁 Token 鏍￠獙骞惰繑鍥炲搴旂敤鎴疯韩浠斤紝鍚屾椂鍒锋柊璇?Token 鐨勮闂椂闂淬€?*/
   public verifyUserIdentity(token: string): UserRole | undefined {
     const session = this.sqliteManager.findLoginSession(token);
     if (session === undefined || this.isSessionExpired(session.last_access_at ?? session.created_at)) {

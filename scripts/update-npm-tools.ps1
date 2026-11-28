@@ -6,6 +6,7 @@ $npmPath = Join-Path $nodeHome '/npm.ps1'
 $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
+    @('tsc',''),
     @('process',''),
     @('pm2',''),
     @('winston',''),

@@ -5,12 +5,13 @@ const authConfig = require('../config/auth.json');
 const mainConfig = require('../config/main.json');
 require('tsx/cjs');
 
-const { LoginManager } = require('./login/login_manager.ts');
-const { AdminOperationManager } = require('./login/admin_operation_manager.ts');
-const { initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
-const { UploadManager } = require('./utility/upload_manager.ts');
-const { ShutdownLifecycleManager } = require('./utility/shutdown_lifecycle_manager.ts');
 const { initializeLogManager, getLogManager } = require('./utility/log_manager.ts');
+const { initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
+const { initializeUploadManager, getUploadManager } = require('./utility/upload_manager.ts');
+const { initializeShutdownLifecycleManager, getShutdownLifecycleManager } = require('./utility/shutdown_lifecycle_manager.ts');
+const { initializeLoginManager, getLoginManager } = require('./login/login_manager.ts');
+const { initializeAdminOperationManager, getAdminOperationManager } = require('./login/admin_operation_manager.ts');
+const { initializeAIUserManager, getAIUserManager } = require('./ai_user/ai_user_manager.ts');
 
 const LOG_SOURCE_FILE = 'main.js';
 
@@ -140,8 +141,8 @@ async function serveResource(request, response, realResourceRoot) {
   fileStream.pipe(response);
 }
 
-async function serveUploadedFile(request, response, uploadManager, uploadRoot, requestPath) {
-  const filePath = uploadManager.resolvePublicPath(requestPath);
+async function serveUploadedFile(request, response, uploadRoot, requestPath) {
+  const filePath = getUploadManager().resolvePublicPath(requestPath);
   if (filePath === undefined) {
     response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
     return;
@@ -167,20 +168,29 @@ async function serveUploadedFile(request, response, uploadManager, uploadRoot, r
 }
 
 async function startServer() {
+  // 启动日志管理器
   await initializeLogManager(logOptions);
   getLogManager().info(LOG_SOURCE_FILE, 'Starting HTTP server');
+
+  // 启动数据库管理器
   await fs.promises.mkdir(databaseRoot, { recursive: true });
   const databaseAlreadyExists = fs.existsSync(databasePath);
   initializeSqliteManager(databasePath);
   if (!databaseAlreadyExists) {
     getLogManager().info(LOG_SOURCE_FILE, 'Created and initialized SQLite database', { databasePath });
+  } else {
+    getLogManager().info(LOG_SOURCE_FILE, 'SQLite Database initialized');
   }
+
+  // 启动上传文件管理器
   await fs.promises.mkdir(uploadRoot, { recursive: true });
-  const uploadManager = new UploadManager(uploadRoot);
-  const loginManager = new LoginManager(authConfig, uploadManager);
-  loginManager.initialize();
-  const adminOperationManager = new AdminOperationManager();
-  const shutdownLifecycleManager = new ShutdownLifecycleManager();
+  initializeUploadManager(uploadRoot);
+
+  // 启动其他管理器
+  initializeShutdownLifecycleManager();
+  initializeLoginManager();
+  initializeAdminOperationManager();
+  initializeAIUserManager()
 
   const port = process.env.PORT === undefined ? mainConfig.port : Number(process.env.PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -204,12 +214,12 @@ async function startServer() {
       }
       Promise.resolve().then(() => {
         if (requestPath === authConfig.loginPath) {
-          return loginManager.handleLoginRequest(request);
+          return getLoginManager().handleLoginRequest(request);
         }
         if (requestPath === authConfig.verifyPath) {
-          return loginManager.handleVerifyRequest(request);
+          return getLoginManager().handleVerifyRequest(request);
         }
-        return loginManager.handleLogoutRequest(request);
+        return getLoginManager().handleLogoutRequest(request);
       }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
         getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle login request', { error, method: request.method, url: request.url });
         if (!response.headersSent) {
@@ -226,7 +236,7 @@ async function startServer() {
         response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
         return;
       }
-      loginManager.handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
+      getLoginManager().handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
         getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle manager login', { error, method: request.method, url: request.url });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
@@ -238,11 +248,11 @@ async function startServer() {
         response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
         return;
       }
-      const shutdownResponse = adminOperationManager.handleServerShutdownRequest(request, loginManager);
+      const shutdownResponse = getAdminOperationManager().handleServerShutdownRequest(request);
       sendLoginResponse(response, shutdownResponse);
       if (shutdownResponse.statusCode === authConfig.successStatusCode) {
         server.close(() => {
-          shutdownLifecycleManager.notifyShutdown().catch((error) => {
+          getShutdownLifecycleManager().notifyShutdown().catch((error) => {
             getLogManager().error(LOG_SOURCE_FILE, 'Shutdown lifecycle failed', { error });
             process.exitCode = 1;
           });
@@ -254,11 +264,11 @@ async function startServer() {
     if (requestPath === authConfig.profilePath || requestPath === authConfig.avatarPath) {
       let profileResponse;
       if (requestPath === authConfig.avatarPath && request.method === authConfig.requestMethod) {
-        profileResponse = loginManager.handleAvatarUploadRequest(request);
+        profileResponse = getLoginManager().handleAvatarUploadRequest(request);
       } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_GET) {
-        profileResponse = loginManager.handleGetProfileRequest(request);
+        profileResponse = getLoginManager().handleGetProfileRequest(request);
       } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_PATCH) {
-        profileResponse = loginManager.handleUpdateProfileRequest(request);
+        profileResponse = getLoginManager().handleUpdateProfileRequest(request);
       } else {
         response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: 'GET, PATCH, POST' }).end(mainConfig.methodNotAllowedError);
         return;
@@ -273,22 +283,22 @@ async function startServer() {
     let managerResponse;
     const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}))?$`));
     if (requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
-      managerResponse = loginManager.handleListUsersRequest(request);
+      managerResponse = getLoginManager().handleListUsersRequest(request);
     } else if (userPathMatch !== null && request.method === authConfig.deleteMethod && userPathMatch[2] === undefined) {
-      managerResponse = loginManager.handleDeleteUserRequest(request, Number(userPathMatch[1]));
+      managerResponse = getLoginManager().handleDeleteUserRequest(request, Number(userPathMatch[1]));
     } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] !== undefined) {
-      managerResponse = loginManager.handleClearUserTokensRequest(request, Number(userPathMatch[1]));
+      managerResponse = getLoginManager().handleClearUserTokensRequest(request, Number(userPathMatch[1]));
     } else if (userPathMatch !== null && request.method === HTTP_METHOD_GET && userPathMatch[2] === authConfig.viewUserProfileAction) {
-      managerResponse = loginManager.handleGetUserProfileRequest(request, Number(userPathMatch[1]));
+      managerResponse = getLoginManager().handleGetUserProfileRequest(request, Number(userPathMatch[1]));
     } else if (requestPath === authConfig.managerResetDatabasePath && request.method === authConfig.requestMethod) {
-      managerResponse = adminOperationManager.handleResetDatabaseRequest(request, loginManager);
+      managerResponse = getAdminOperationManager().handleResetDatabaseRequest(request);
     }
     if (managerResponse !== undefined) {
       sendLoginResponse(response, managerResponse);
       return;
     }
 
-    const expiredResponse = loginManager.filterRequest(request);
+    const expiredResponse = getLoginManager().filterRequest(request);
     const requestedExtension = path.extname(requestPath).toLowerCase();
     const isResourceRequest = Object.hasOwn(mainConfig.contentTypes, requestedExtension) &&
       !mainConfig.pageFileExtensions.includes(requestedExtension);
@@ -316,7 +326,7 @@ async function startServer() {
     }
 
     const resourceResponse = requestPath.startsWith(mainConfig.uploadUrlPrefix)
-      ? serveUploadedFile(request, response, uploadManager, uploadRoot, requestPath)
+      ? serveUploadedFile(request, response, uploadRoot, requestPath)
       : serveResource(request, response, realResourceRoot);
     resourceResponse.catch((error) => {
       getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle request', { error, method: request.method, url: request.url });

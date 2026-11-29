@@ -156,4 +156,4 @@ function getLogManager(): LogManager {
   return logManager;
 }
 
-export { initializeLogManager, getLogManager, LogManager };
+export { initializeLogManager, getLogManager };

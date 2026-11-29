@@ -1,4 +1,5 @@
 ﻿import { createRequire } from 'node:module';
+import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
 
 /** SQLite 预编译语句需要的最小操作集合。 */
 interface SqliteStatement {
@@ -19,40 +20,6 @@ interface SqliteDatabaseConstructor {
   new (filePath: string): SqliteDatabase;
 }
 
-/** 项目支持的用户身份。 */
-enum UserRole {
-  SuperAdministrator = 'super_administrator',
-  OrdinaryUser = 'ordinary_user',
-  AIAgent = 'ai_agent',
-  Bot = 'bot',
-  Other = 'other',
-}
-
-/** 数据库中的用户记录。 */
-interface UserRow {
-  id: number;
-  username: string;
-  role: UserRole;
-  nickname: string;
-  gender: string;
-  bio: string;
-  avatar_path: string | null;
-}
-
-/** 数据库中的登录临时 ID 记录。 */
-interface LoginSessionRow {
-  id: string;
-  user_id: number;
-  username: string;
-  role: UserRole;
-  nickname: string;
-  gender: string;
-  bio: string;
-  avatar_path: string | null;
-  created_at: string;
-  last_access_at: string | null;
-}
-
 /** 用户会话及其最后访问时间。 */
 interface UserSessionActivity {
   id: string;
@@ -67,7 +34,7 @@ const CREATE_USERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL DEFAULT '${UserRole.OrdinaryUser}',
+    role TEXT NOT NULL DEFAULT '${EUserRole.OrdinaryUser}',
     nickname TEXT NOT NULL,
     gender TEXT NOT NULL DEFAULT '女',
     bio TEXT NOT NULL DEFAULT '',
@@ -76,7 +43,7 @@ const CREATE_USERS_TABLE_SQL = `
   )
 `;
 const CHECK_USER_COLUMNS_SQL = 'PRAGMA table_info(users)';
-const ADD_USER_ROLE_COLUMN_SQL = `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT '${UserRole.OrdinaryUser}'`;
+const ADD_USER_ROLE_COLUMN_SQL = `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT '${EUserRole.OrdinaryUser}'`;
 const ADD_USER_NICKNAME_COLUMN_SQL = "ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''";
 const ADD_USER_GENDER_COLUMN_SQL = "ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT '女'";
 const ADD_USER_BIO_COLUMN_SQL = "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''";
@@ -179,7 +146,7 @@ class SqliteManager {
 
   /** 创建用户并返回新用户的记录。 */
   public createUser(username: string): UserRow {
-    this.database.prepare(CREATE_USER_SQL).run(username, UserRole.OrdinaryUser, username);
+    this.database.prepare(CREATE_USER_SQL).run(username, EUserRole.OrdinaryUser, username);
     const user = this.findUser(username);
     if (user === undefined) {
       throw new Error('Created user could not be loaded from the database');
@@ -188,7 +155,7 @@ class SqliteManager {
   }
 
   /** 创建指定身份的用户并返回记录。 */
-  public createUserWithRole(username: string, role: UserRole): UserRow {
+  public createUserWithRole(username: string, role: EUserRole): UserRow {
     this.database.prepare(CREATE_USER_SQL).run(username, role, username);
     const user = this.findUser(username);
     if (user === undefined) throw new Error('Created user could not be loaded from the database');
@@ -202,7 +169,7 @@ class SqliteManager {
 
   /** 将用户提升为超级管理员。 */
   public promoteUser(userId: number): void {
-    this.database.prepare(PROMOTE_USER_SQL).run(UserRole.SuperAdministrator, userId);
+    this.database.prepare(PROMOTE_USER_SQL).run(EUserRole.SuperAdministrator, userId);
   }
 
   /** 删除用户及其全部会话。 */
@@ -276,4 +243,5 @@ function getSqliteManager(): SqliteManager {
   return sqliteManager;
 }
 
-export { SqliteManager, UserRole, initializeSqliteManager, getSqliteManager };
+export { initializeSqliteManager, getSqliteManager };
+export type {SqliteManager}

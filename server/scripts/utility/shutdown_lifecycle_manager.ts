@@ -1,4 +1,4 @@
-type ShutdownHandler = () => void | Promise<void>;
+﻿type ShutdownHandler = () => void | Promise<void>;
 
 const EMPTY_SHUTDOWN_HANDLERS: ShutdownHandler[] = [];
 
@@ -31,5 +31,19 @@ class ShutdownLifecycleManager {
   }
 }
 
-export { ShutdownLifecycleManager };
+let shutdownLifecycleManager: ShutdownLifecycleManager | undefined;
+
+/** 初始化唯一的服务关闭生命周期管理器。 */
+function initializeShutdownLifecycleManager(): void {
+  if (shutdownLifecycleManager !== undefined) throw new Error('ShutdownLifecycleManager has already been initialized');
+  shutdownLifecycleManager = new ShutdownLifecycleManager();
+}
+
+/** 获取已初始化的服务关闭生命周期管理器。 */
+function getShutdownLifecycleManager(): ShutdownLifecycleManager {
+  if (shutdownLifecycleManager === undefined) throw new Error('ShutdownLifecycleManager has not been initialized');
+  return shutdownLifecycleManager;
+}
+
+export { initializeShutdownLifecycleManager, getShutdownLifecycleManager };
 export type { ShutdownHandler };

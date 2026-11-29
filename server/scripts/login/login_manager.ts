@@ -1,10 +1,11 @@
 ﻿import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { getSqliteManager, UserRole } from '../sqlite/sqlite_manager.js';
+import { EUserRole, UserRow, LoginSessionRow } from '../sqlite/user.data.js'
+import { getSqliteManager } from '../sqlite/sqlite_manager.js';
 import type { SqliteManager } from '../sqlite/sqlite_manager.js';
-import type { UploadManager } from '../utility/upload_manager.js';
+import { getUploadManager } from '../utility/upload_manager.js';
 
-/** 鐧诲綍璇锋眰 JSON 鐨勬暟鎹粨鏋勩€?*/
+/** 登录请求 JSON 的数据结构。 */
 interface LoginRequestBody {
   username?: unknown;
   nickname?: unknown;
@@ -12,90 +13,60 @@ interface LoginRequestBody {
   bio?: unknown;
 }
 
-/** 鐧诲綍鍣ㄨ繑鍥炵粰 HTTP 鏈嶅姟鍣ㄧ殑鍝嶅簲鏁版嵁銆?*/
+/** 登录器返回给 HTTP 服务器的响应数据。 */
 interface HTTPResponse {
   statusCode: number;
   headers: Record<string, string>;
   body: string;
 }
 
-/** 鐢ㄤ簬鐧诲綍 Cookie 鐨勯獙璇佺粨鏋溿€?*/
+/** 用于登录 Cookie 的验证结果。 */
 interface LoginValidationResult {
   valid: boolean;
   userId?: number;
   username?: string;
-  role?: UserRole;
+  role?: EUserRole;
   nickname?: string;
   gender?: string;
   bio?: string;
   avatarPath?: string | null;
 }
 
-/** 鐢?HTTP 鏈嶅姟鍣ㄤ紶鍏ョ殑鐧诲綍閰嶇疆銆?*/
-interface AuthConfig {
-  tokenCookieName: string;
-  tokenExpirationSeconds: number;
-  expiredStatusCode: number;
-  expiredError: string;
-  successStatusCode: number;
-  invalidRequestStatusCode: number;
-  invalidUsernameError: string;
-  loginFailedError: string;
-  requestTooLargeError: string;
-  invalidJsonError: string;
-  jsonContentType: string;
-  cookieAttributes: string;
-  maxLoginRequestBytes: number;
-  invalidRequestBodyError: string;
-  serverErrorStatusCode: number;
-  managerLoginPath: string;
-  forbiddenStatusCode: number;
-  permissionDeniedError: string;
-  notFoundStatusCode: number;
-  adminOperationError: string;
-  profilePath: string;
-  avatarPath: string;
-  allowedGenders: string[];
-  invalidProfileError: string;
-  uploadFailedError: string;
-  userNotFoundError: string;
-}
+import authConfig from '../../config/auth.json'
 
 const SESSION_COOKIE_HEADER = 'Set-Cookie';
 const CONTENT_TYPE_HEADER = 'Content-Type';
 const AUTHORIZATION_HEADER = 'authorization';
 const BEARER_TOKEN_PREFIX = 'Bearer ';
 
-/** 澶勭悊鐧诲綍 HTTP 璇锋眰骞堕€氳繃娉ㄥ叆鐨勬暟鎹簱璁块棶鐧诲綍鏁版嵁銆?*/
+/** 处理登录 HTTP 请求并通过注入的数据库访问登录数据。 */
 class LoginManager {
   private readonly sqliteManager: SqliteManager;
-  private readonly authConfig: AuthConfig;
-  private readonly uploadManager: UploadManager;
+  private readonly uploadManager: ReturnType<typeof getUploadManager>;
 
-  /** 鎺ユ敹鐢辨湇鍔″櫒鍒涘缓鐨?SQLite 璁块棶瀹炰緥銆?*/
-  public constructor(authConfig: AuthConfig, uploadManager: UploadManager) {
+  /** 接收由服务器创建的 SQLite 访问实例。 */
+  public constructor() {
     this.sqliteManager = getSqliteManager();
-    this.authConfig = authConfig;
-    this.uploadManager = uploadManager;
+    this.uploadManager = getUploadManager();
   }
 
-  /** 纭繚鏁版嵁搴撲腑瀛樺湪鐧诲綍浼氳瘽淇℃伅琛ㄣ€?*/
+  /** 确保数据库中存在登录会话信息表。 */
   public initialize(): void {
     this.sqliteManager.initializeLoginSessions();
   }
 
-  /** 瑙ｆ瀽鐧诲綍璇锋眰锛屾煡鎵炬垨鍒涘缓鐢ㄦ埛锛屽苟杩斿洖涓存椂 ID銆?*/
+  /** 解析登录请求，查找或创建用户，并返回临时 ID。 */
   public async handleLoginRequest(request: IncomingMessage): Promise<HTTPResponse> {
     let requestBody: LoginRequestBody;
     try {
       requestBody = await this.readRequestBody(request);
     } catch (error) {
-      const message = error instanceof Error ? error.message : this.authConfig.invalidRequestBodyError;
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: message });
+      const message = error instanceof Error ? error.message : authConfig.invalidRequestBodyError;
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: message });
     }
 
     if (typeof requestBody.username !== 'string' || requestBody.username.trim().length === 0) {
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: this.authConfig.invalidUsernameError });
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidUsernameError });
     }
 
     const username = requestBody.username.trim();
@@ -110,27 +81,27 @@ class LoginManager {
       const sessionId = randomUUID();
       this.sqliteManager.createLoginSession(sessionId, user.id);
       const headers = {
-        [CONTENT_TYPE_HEADER]: this.authConfig.jsonContentType,
+        [CONTENT_TYPE_HEADER]: authConfig.jsonContentType,
         [SESSION_COOKIE_HEADER]: this.createSessionCookie(sessionId),
       };
-      return this.createResponse(this.authConfig.successStatusCode, { userId: user.id, username: user.username }, headers);
+      return this.createResponse(authConfig.successStatusCode, { userId: user.id, username: user.username }, headers);
     } catch {
-      return this.createResponse(this.authConfig.serverErrorStatusCode, { error: this.authConfig.loginFailedError });
+      return this.createResponse(authConfig.serverErrorStatusCode, { error: authConfig.loginFailedError });
     }
   }
 
-  /** 鍒涘缓鎴栧鐢?Token 鐧诲綍绠＄悊鐣岄潰锛屽苟灏嗘寚瀹氱敤鎴峰悕鎻愬崌涓鸿秴绾х鐞嗗憳銆?*/
+  /** 创建或复用 Token 登录管理界面，并将指定用户名提升为超级管理员。 */
   public async handleManagerLoginRequest(request: IncomingMessage): Promise<HTTPResponse> {
     let requestBody: LoginRequestBody;
     try {
       requestBody = await this.readRequestBody(request);
     } catch (error) {
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, {
-        error: error instanceof Error ? error.message : this.authConfig.invalidRequestBodyError,
+      return this.createResponse(authConfig.invalidRequestStatusCode, {
+        error: error instanceof Error ? error.message : authConfig.invalidRequestBodyError,
       });
     }
     if (typeof requestBody.username !== 'string' || requestBody.username.trim().length === 0) {
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: this.authConfig.invalidUsernameError });
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidUsernameError });
     }
 
     const username = requestBody.username.trim();
@@ -142,9 +113,9 @@ class LoginManager {
         session = undefined;
       }
       const user = this.sqliteManager.findUser(username) ??
-        this.sqliteManager.createUserWithRole(username, UserRole.SuperAdministrator);
+        this.sqliteManager.createUserWithRole(username, EUserRole.SuperAdministrator);
       this.sqliteManager.promoteUser(user.id);
-      let headers: Record<string, string> = { [CONTENT_TYPE_HEADER]: this.authConfig.jsonContentType };
+      let headers: Record<string, string> = { [CONTENT_TYPE_HEADER]: authConfig.jsonContentType };
       if (session !== undefined && sessionId !== undefined) {
         this.sqliteManager.reassignLoginSession(sessionId, user.id);
         this.sqliteManager.updateLoginSessionAccess(sessionId);
@@ -156,121 +127,121 @@ class LoginManager {
           [SESSION_COOKIE_HEADER]: this.createSessionCookie(sessionId),
         };
       }
-      return this.createResponse(this.authConfig.successStatusCode, { userId: user.id, username, role: UserRole.SuperAdministrator }, headers);
+      return this.createResponse(authConfig.successStatusCode, { userId: user.id, username, role: EUserRole.SuperAdministrator }, headers);
     } catch {
-      return this.createResponse(this.authConfig.serverErrorStatusCode, { error: this.authConfig.loginFailedError });
+      return this.createResponse(authConfig.serverErrorStatusCode, { error: authConfig.loginFailedError });
     }
   }
 
-  /** 楠岃瘉璇锋眰鏄惁鐢辫秴绾х鐞嗗憳韬唤鐨勬湁鏁?Token 鍙戣捣銆?*/
+  /** 验证请求是否由超级管理员身份的有效 Token 发起。 */
   public authorizeAdminRequest(request: IncomingMessage): HTTPResponse | undefined {
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) return expiredResponse;
     const sessionId = this.getSessionId(request);
     const session = sessionId === undefined ? undefined : this.sqliteManager.findLoginSession(sessionId);
-    if (session?.role !== UserRole.SuperAdministrator) {
-      return this.createResponse(this.authConfig.forbiddenStatusCode, { error: this.authConfig.permissionDeniedError });
+    if (session?.role !== EUserRole.SuperAdministrator) {
+      return this.createResponse(authConfig.forbiddenStatusCode, { error: authConfig.permissionDeniedError });
     }
     return undefined;
   }
 
-  /** 鑾峰彇褰撳墠 Token 瀵瑰簲鐨勭敤鎴疯祫鏂欍€?*/
+  /** 获取当前 Token 对应的用户资料。 */
   public handleGetProfileRequest(request: IncomingMessage): HTTPResponse {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) return expiredResponse;
-    if (sessionId === undefined) return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+    if (sessionId === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     const session = this.sqliteManager.findLoginSession(sessionId);
     const user = session === undefined ? undefined : this.sqliteManager.findUserById(session.user_id);
     return user === undefined
-      ? this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError })
-      : this.createResponse(this.authConfig.successStatusCode, { user });
+      ? this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError })
+      : this.createResponse(authConfig.successStatusCode, { user });
   }
 
-  /** 瓒呯骇绠＄悊鍛樻寜鐢ㄦ埛缂栧彿鏌ョ湅鍏朵粬鐢ㄦ埛璧勬枡銆?*/
+  /** 超级管理员按用户编号查看其他用户资料。 */
   public handleGetUserProfileRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
     const user = this.sqliteManager.findUserById(userId);
     return user === undefined
-      ? this.createResponse(this.authConfig.notFoundStatusCode, { error: this.authConfig.userNotFoundError })
-      : this.createResponse(this.authConfig.successStatusCode, { user });
+      ? this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.userNotFoundError })
+      : this.createResponse(authConfig.successStatusCode, { user });
   }
 
-  /** 淇敼褰撳墠鐢ㄦ埛鐨勬樀绉般€佹€у埆鍜屼釜鎬х鍚嶃€?*/
+  /** 修改当前用户的昵称、性别和个性签名。 */
   public async handleUpdateProfileRequest(request: IncomingMessage): Promise<HTTPResponse> {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) return expiredResponse;
-    if (sessionId === undefined) return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+    if (sessionId === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     const session = this.sqliteManager.findLoginSession(sessionId);
-    if (session === undefined) return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+    if (session === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     try {
       const body = await this.readRequestBody(request);
       if (typeof body.nickname !== 'string' || typeof body.gender !== 'string' ||
-        typeof body.bio !== 'string' || !this.authConfig.allowedGenders.includes(body.gender)) {
-        return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: this.authConfig.invalidProfileError });
+        typeof body.bio !== 'string' || !authConfig.allowedGenders.includes(body.gender)) {
+        return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidProfileError });
       }
       this.sqliteManager.updateUserProfile(session.user_id, body.nickname, body.gender, body.bio);
       return this.handleGetProfileRequest(request);
     } catch {
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: this.authConfig.invalidProfileError });
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidProfileError });
     }
   }
 
-  /** 涓婁紶骞舵洿鏂板綋鍓嶇敤鎴峰ご鍍忥紝闅忓悗鍒犻櫎鏃уご鍍忔枃浠躲€?*/
+  /** 上传并更新当前用户头像，随后删除旧头像文件。 */
   public async handleAvatarUploadRequest(request: IncomingMessage): Promise<HTTPResponse> {
     const sessionId = this.getSessionId(request);
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) return expiredResponse;
-    if (sessionId === undefined) return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+    if (sessionId === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     const session = this.sqliteManager.findLoginSession(sessionId);
     const user = session === undefined ? undefined : this.sqliteManager.findUserById(session.user_id);
-    if (user === undefined) return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+    if (user === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     try {
       const uploadedAvatar = await this.uploadManager.saveAvatar(request, user.username);
       this.sqliteManager.updateUserAvatar(user.id, uploadedAvatar.relativePath);
       if (user.avatar_path !== null) await this.uploadManager.deleteAvatar(user.avatar_path);
       return this.handleGetProfileRequest(request);
     } catch {
-      return this.createResponse(this.authConfig.invalidRequestStatusCode, { error: this.authConfig.uploadFailedError });
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.uploadFailedError });
     }
   }
 
-  /** 杩斿洖鍏ㄩ儴鐢ㄦ埛锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
+  /** 返回全部用户；仅限超级管理员 Token 调用。 */
   public handleListUsersRequest(request: IncomingMessage): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
-    return this.createResponse(this.authConfig.successStatusCode, { users: this.sqliteManager.listUsers() });
+    return this.createResponse(authConfig.successStatusCode, { users: this.sqliteManager.listUsers() });
   }
 
-  /** 鍒犻櫎鎸囧畾鐢ㄦ埛鍙婂叾鎵€鏈?Token锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
+  /** 删除指定用户及其所有 Token；仅限超级管理员 Token 调用。 */
   public handleDeleteUserRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
     this.sqliteManager.deleteUser(userId);
-    return this.createResponse(this.authConfig.successStatusCode, { success: true });
+    return this.createResponse(authConfig.successStatusCode, { success: true });
   }
 
-  /** 娓呴櫎鎸囧畾鐢ㄦ埛鐨勬墍鏈?Token锛涗粎闄愯秴绾х鐞嗗憳 Token 璋冪敤銆?*/
+  /** 清除指定用户的所有 Token；仅限超级管理员 Token 调用。 */
   public handleClearUserTokensRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
     this.sqliteManager.clearUserSessions(userId);
-    return this.createResponse(this.authConfig.successStatusCode, { success: true });
+    return this.createResponse(authConfig.successStatusCode, { success: true });
   }
 
-  /** 涓虹鐞嗗憳鎿嶄綔鏋勯€?JSON 鎴愬姛鍝嶅簲銆?*/
+  /** 为管理员操作构造 JSON 成功响应。 */
   public createAdminOperationResponse(payload: object): HTTPResponse {
-    return this.createResponse(this.authConfig.successStatusCode, payload);
+    return this.createResponse(authConfig.successStatusCode, payload);
   }
 
-  /** 涓虹鐞嗗憳鎿嶄綔鏋勯€犲け璐ュ搷搴斻€?*/
+  /** 为管理员操作构造失败响应。 */
   public createAdminOperationErrorResponse(): HTTPResponse {
-    return this.createResponse(this.authConfig.serverErrorStatusCode, { error: this.authConfig.adminOperationError });
+    return this.createResponse(authConfig.serverErrorStatusCode, { error: authConfig.adminOperationError });
   }
 
-  /** 浣跨敤璇锋眰涓殑 HttpOnly Cookie 楠岃瘉鐧诲綍鐘舵€併€?*/
+  /** 使用请求中的 HttpOnly Cookie 验证登录状态。 */
   public handleVerifyRequest(request: IncomingMessage): HTTPResponse {
     const expiredResponse = this.filterRequest(request);
     if (expiredResponse !== undefined) {
@@ -283,20 +254,20 @@ class LoginManager {
     const validationResult: LoginValidationResult = session === undefined
       ? { valid: false }
       : { valid: true, userId: session.user_id, username: session.username, role: session.role, nickname: session.nickname, gender: session.gender, bio: session.bio, avatarPath: session.avatar_path };
-    return this.createResponse(this.authConfig.successStatusCode, validationResult);
+    return this.createResponse(authConfig.successStatusCode, validationResult);
   }
 
-  /** 鍒犻櫎璇锋眰涓殑鐧诲綍涓存椂 ID锛屽苟娓呴櫎娴忚鍣?Cookie銆?*/
+  /** 删除请求中的登录临时 ID，并清除浏览器 Cookie。 */
   public handleLogoutRequest(request: IncomingMessage): HTTPResponse {
     const sessionId = this.getSessionId(request);
     if (sessionId !== undefined) {
       this.sqliteManager.deleteLoginSession(sessionId);
     }
     const headers = {
-      [CONTENT_TYPE_HEADER]: this.authConfig.jsonContentType,
-      [SESSION_COOKIE_HEADER]: `${this.authConfig.tokenCookieName}=; ${this.authConfig.cookieAttributes}; Max-Age=0`,
+      [CONTENT_TYPE_HEADER]: authConfig.jsonContentType,
+      [SESSION_COOKIE_HEADER]: `${authConfig.tokenCookieName}=; ${authConfig.cookieAttributes}; Max-Age=0`,
     };
-    return this.createResponse(this.authConfig.successStatusCode, { success: true }, headers);
+    return this.createResponse(authConfig.successStatusCode, { success: true }, headers);
   }
 
   private async readRequestBody(request: IncomingMessage): Promise<LoginRequestBody> {
@@ -305,8 +276,8 @@ class LoginManager {
     for await (const chunk of request) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buffer.length;
-      if (totalBytes > this.authConfig.maxLoginRequestBytes) {
-        throw new Error(this.authConfig.requestTooLargeError);
+      if (totalBytes > authConfig.maxLoginRequestBytes) {
+        throw new Error(authConfig.requestTooLargeError);
       }
       chunks.push(buffer);
     }
@@ -315,13 +286,13 @@ class LoginManager {
     try {
       return JSON.parse(body) as LoginRequestBody;
     } catch {
-      throw new Error(this.authConfig.invalidJsonError);
+      throw new Error(authConfig.invalidJsonError);
     }
   }
 
   private getSessionId(request: IncomingMessage): string | undefined {
     const cookieHeader = request.headers.cookie;
-    const cookiePrefix = `${this.authConfig.tokenCookieName}=`;
+    const cookiePrefix = `${authConfig.tokenCookieName}=`;
     const sessionCookie = (cookieHeader || '').split(';').map((cookie) => cookie.trim())
       .find((cookie) => cookie.startsWith(cookiePrefix));
     if (sessionCookie !== undefined) {
@@ -338,21 +309,21 @@ class LoginManager {
     return undefined;
   }
 
-  /** 妫€鏌ヨ姹傛惡甯︾殑 Token锛岃褰曡闂椂闂村苟鎶ュ憡杩囨湡鐘舵€併€?*/
+  /** 检查请求携带的 Token，记录访问时间并报告过期状态。 */
   public filterRequest(request: IncomingMessage): HTTPResponse | undefined {
     const sessionId = this.getSessionId(request);
     if (sessionId === undefined) return undefined;
     const session = this.sqliteManager.findLoginSession(sessionId);
     if (session === undefined || this.isSessionExpired(session.last_access_at ?? session.created_at)) {
       this.sqliteManager.deleteLoginSession(sessionId);
-      return this.createResponse(this.authConfig.expiredStatusCode, { error: this.authConfig.expiredError });
+      return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     }
     this.sqliteManager.updateLoginSessionAccess(sessionId);
     return undefined;
   }
 
-  /** 鏍规嵁 Token 鏍￠獙骞惰繑鍥炲搴旂敤鎴疯韩浠斤紝鍚屾椂鍒锋柊璇?Token 鐨勮闂椂闂淬€?*/
-  public verifyUserIdentity(token: string): UserRole | undefined {
+  /** 根据 Token 校验并返回对应用户身份，同时刷新该 Token 的访问时间。 */
+  public verifyUserIdentity(token: string): EUserRole | undefined {
     const session = this.sqliteManager.findLoginSession(token);
     if (session === undefined || this.isSessionExpired(session.last_access_at ?? session.created_at)) {
       this.sqliteManager.deleteLoginSession(token);
@@ -367,17 +338,17 @@ class LoginManager {
       ? Number.NaN
       : new Date(`${lastAccessValue.replace(' ', 'T')}Z`).getTime();
     if (!Number.isFinite(lastAccessTime)) return false;
-    return currentTime - lastAccessTime > this.authConfig.tokenExpirationSeconds * 1000;
+    return currentTime - lastAccessTime > authConfig.tokenExpirationSeconds * 1000;
   }
 
   private createSessionCookie(sessionId: string): string {
-    return `${this.authConfig.tokenCookieName}=${encodeURIComponent(sessionId)}; ${this.authConfig.cookieAttributes}`;
+    return `${authConfig.tokenCookieName}=${encodeURIComponent(sessionId)}; ${authConfig.cookieAttributes}`;
   }
 
   private createResponse(
     statusCode: number,
     payload: object,
-    headers: Record<string, string> = { [CONTENT_TYPE_HEADER]: this.authConfig.jsonContentType },
+    headers: Record<string, string> = { [CONTENT_TYPE_HEADER]: authConfig.jsonContentType },
   ): HTTPResponse {
     return {
       statusCode,
@@ -387,5 +358,21 @@ class LoginManager {
   }
 }
 
-export { LoginManager };
-export type { AuthConfig, HTTPResponse, LoginValidationResult };
+let loginManager: LoginManager | undefined;
+
+/** 初始化唯一登录管理器及登录会话表。 */
+function initializeLoginManager(): void {
+  if (loginManager !== undefined) throw new Error('LoginManager has already been initialized');
+  const manager = new LoginManager();
+  manager.initialize();
+  loginManager = manager;
+}
+
+/** 获取已初始化的唯一登录管理器。 */
+function getLoginManager(): LoginManager {
+  if (loginManager === undefined) throw new Error('LoginManager has not been initialized');
+  return loginManager;
+}
+
+export { initializeLoginManager, getLoginManager };
+export type { LoginManager, HTTPResponse, LoginValidationResult };

@@ -1,34 +1,51 @@
 ﻿import type { IncomingMessage } from 'node:http';
 import type { LoginManager, HTTPResponse } from './login_manager.js';
+import { getLoginManager } from './login_manager.js'
 import { getSqliteManager, type SqliteManager } from '../sqlite/sqlite_manager.js';
 
-/** 澶勭悊涓嶇洿鎺ユ秹鍙婂崟涓敤鎴疯处鎴风殑绠＄悊鍛樻搷浣溿€?*/
+/** 处理不直接涉及单个用户账户的管理员操作。 */
 class AdminOperationManager {
+  private readonly loginManager: LoginManager;
   private readonly sqliteManager: SqliteManager;
 
-  /** 鎺ユ敹鐢辨湇鍔″櫒鍒涘缓鐨?SQLite 璁块棶瀹炰緥銆?*/
+  /** 接收由服务器创建的 SQLite 访问实例。 */
   public constructor() {
+    this.loginManager = getLoginManager()
     this.sqliteManager = getSqliteManager();
   }
 
-  /** 鏍￠獙绠＄悊鍛樿韩浠藉悗娓呯┖骞堕噸鏂板垵濮嬪寲鏁版嵁搴撱€?*/
-  public handleResetDatabaseRequest(request: IncomingMessage, loginManager: LoginManager): HTTPResponse {
-    const deniedResponse = loginManager.authorizeAdminRequest(request);
+  /** 校验管理员身份后清空并重新初始化数据库。 */
+  public handleResetDatabaseRequest(request: IncomingMessage): HTTPResponse {
+    const deniedResponse = this.loginManager.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
     try {
       this.sqliteManager.resetDatabase();
-      return loginManager.createAdminOperationResponse({ success: true });
+      return this.loginManager.createAdminOperationResponse({ success: true });
     } catch {
-      return loginManager.createAdminOperationErrorResponse();
+      return this.loginManager.createAdminOperationErrorResponse();
     }
   }
 
-  /** 鏍￠獙绠＄悊鍛樿韩浠藉悗杩斿洖鏈嶅姟鍣ㄥ仠鏈鸿姹傛垚鍔熷搷搴斻€?*/
-  public handleServerShutdownRequest(request: IncomingMessage, loginManager: LoginManager): HTTPResponse {
-    const deniedResponse = loginManager.authorizeAdminRequest(request);
+  /** 校验管理员身份后返回服务器停机请求成功响应。 */
+  public handleServerShutdownRequest(request: IncomingMessage): HTTPResponse {
+    const deniedResponse = this.loginManager.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
-    return loginManager.createAdminOperationResponse({ success: true });
+    return this.loginManager.createAdminOperationResponse({ success: true });
   }
 }
 
-export { AdminOperationManager };
+let adminOperationManager: AdminOperationManager | undefined;
+
+/** 初始化唯一管理员操作管理器。 */
+function initializeAdminOperationManager(): void {
+  if (adminOperationManager !== undefined) throw new Error('AdminOperationManager has already been initialized');
+  adminOperationManager = new AdminOperationManager();
+}
+
+/** 获取已初始化的管理员操作管理器。 */
+function getAdminOperationManager(): AdminOperationManager {
+  if (adminOperationManager === undefined) throw new Error('AdminOperationManager has not been initialized');
+  return adminOperationManager;
+}
+
+export { initializeAdminOperationManager, getAdminOperationManager };

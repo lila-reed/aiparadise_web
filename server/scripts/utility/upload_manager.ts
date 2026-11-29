@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
@@ -69,4 +69,18 @@ class UploadManager {
   }
 }
 
-export { UploadManager };
+let uploadManager: UploadManager | undefined;
+
+/** 初始化唯一上传管理器。 */
+function initializeUploadManager(uploadRoot: string): void {
+  if (uploadManager !== undefined) throw new Error('UploadManager has already been initialized');
+  uploadManager = new UploadManager(uploadRoot);
+}
+
+/** 获取已初始化的唯一上传管理器。 */
+function getUploadManager(): UploadManager {
+  if (uploadManager === undefined) throw new Error('UploadManager has not been initialized');
+  return uploadManager;
+}
+
+export { initializeUploadManager, getUploadManager };

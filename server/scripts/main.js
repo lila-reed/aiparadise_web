@@ -44,6 +44,7 @@ const URL_SCHEME_HTTP = 'http://';
 const LOCALHOST_FALLBACK = 'localhost';
 
 const NULL_CHARACTER = String.fromCharCode(0);
+const SERVER_READY_PREFIX = 'SERVER_READY: http://localhost:';
 
 function isWithinRoot(filePath, rootPath) {
   const relativePath = path.relative(rootPath, filePath);
@@ -344,7 +345,8 @@ async function startServer() {
   });
   server.listen(port, '0.0.0.0', () => {
     const address = server.address();
-    getLogManager().info(LOG_SOURCE_FILE, 'HTTP server listening', { address: `http://localhost:${address.port}` });
+    console.log(`${SERVER_READY_PREFIX}${address.port}`);
+    getLogManager().info(LOG_SOURCE_FILE, `HTTP server listening on http://localhost:${address.port}`);
   });
 }
 

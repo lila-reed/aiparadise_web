@@ -48,8 +48,8 @@
 					"<node_internals>/**"
 				],
 				"serverReadyAction": {
-					"pattern": "HTTP server listening on http://localhost:3000",
-					"uriFormat": "http://localhost:3000",
+					"pattern": "SERVER_READY: http://localhost:(\\d+)",
+					"uriFormat": "http://localhost:%s",
 					"action": "openExternally"
 				},
 				"type": "node"

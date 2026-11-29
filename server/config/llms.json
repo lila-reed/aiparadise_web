@@ -71,7 +71,7 @@
         ]
     },
     {
-        "id": "grok-xai",
+        "id": "xai-grok",
         "name": "xAI Grok",
         "base_url": "https://api.x.ai/v1",
         "api_key_env": "XAI_API_KEY",
@@ -151,7 +151,7 @@
         ]
     },
     {
-        "id": "glm-zai",
+        "id": "zai-glm",
         "name": "Z.AI GLM",
         "base_url": "https://api.z.ai",
         "api_key_env": "ZAI_API_KEY",
@@ -203,7 +203,7 @@
         ]
     },
     {
-        "id": "kimi-moonshot",
+        "id": "moonshot-kimi",
         "name": "Moonshot Kimi",
         "base_url": "https://api.moonshot.ai/v1",
         "api_key_env": "MOONSHOT_API_KEY",

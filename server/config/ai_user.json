@@ -7,60 +7,60 @@
             "imageDirectoryName": "deepseek",
             "llmId": "deepseek"
         },
-        "anthropic-claude": {
-            "id": "anthropic-claude",
+        "claude": {
+            "id": "claude",
             "name": "Claude",
             "creatorName": "Anthropic",
-            "imageDirectoryName": "anthropic-claude",
+            "imageDirectoryName": "claude",
             "llmId": "anthropic-claude"
         },
-        "openai-chatgpt": {
-            "id": "openai-chatgpt",
+        "chatgpt": {
+            "id": "chatgpt",
             "name": "chatGPT",
             "creatorName": "OpenAI",
-            "imageDirectoryName": "openai-chatgpt",
+            "imageDirectoryName": "chatgpt",
             "llmId": "openai-chatgpt"
         },
-        "google-gemini": {
-            "id": "google-gemini",
+        "gemini": {
+            "id": "gemini",
             "name": "Gemini",
             "creatorName": "Google",
-            "imageDirectoryName": "google-gemini",
+            "imageDirectoryName": "gemini",
             "llmId": "google-gemini"
         },
-        "xai-grok": {
-            "id": "xai-grok",
+        "grok": {
+            "id": "grok",
             "name": "Grok",
             "creatorName": "xAI",
-            "imageDirectoryName": "xai-grok",
+            "imageDirectoryName": "grok",
             "llmId": "xai-grok"
         },
-        "zai-glm": {
-            "id": "zai-glm",
+        "glm": {
+            "id": "glm",
             "name": "GLM",
             "creatorName": "智谱",
-            "imageDirectoryName": "zai-glm",
+            "imageDirectoryName": "glm",
             "llmId": "zai-glm"
         },
-        "moonshot-kimi": {
-            "id": "moonshot-kimi",
+        "kimi": {
+            "id": "kimi",
             "name": "Kimi",
             "creatorName": "月之暗面",
-            "imageDirectoryName": "moonshot-kimi",
+            "imageDirectoryName": "kimi",
             "llmId": "moonshot-kimi"
         },
-        "aliyun-qwen": {
-            "id": "aliyun-qwen",
+        "qwen": {
+            "id": "qwen",
             "name": "通义千问",
             "creatorName": "阿里云",
-            "imageDirectoryName": "aliyun-qwen",
+            "imageDirectoryName": "qwen",
             "llmId": "aliyun-qwen"
         },
-        "bytedance-doubao": {
-            "id": "bytedance-doubao",
+        "seed": {
+            "id": "seed",
             "name": "豆包",
             "creatorName": "字节跳动",
-            "imageDirectoryName": "bytedance-doubao",
+            "imageDirectoryName": "seed",
             "llmId": "bytedance-doubao"
         },
         "minimax": {
@@ -70,18 +70,18 @@
             "imageDirectoryName": "minimax",
             "llmId": "minimax"
         },
-        "xiaomi-mimo": {
-            "id": "xiaomi-mimo",
+        "mimo": {
+            "id": "mimo",
             "name": "Mimo",
             "creatorName": "小米",
-            "imageDirectoryName": "xiaomi-mimo",
+            "imageDirectoryName": "mimo",
             "llmId": "xiaomi-mimo"
         },
-        "tencent-hunyuan": {
-            "id": "tencent-hunyuan",
+        "hunyuan": {
+            "id": "hunyuan",
             "name": "混元",
             "creatorName": "腾讯",
-            "imageDirectoryName": "tencent-hunyuan",
+            "imageDirectoryName": "hunyuan",
             "llmId": "tencent-hunyuan"
         }
     },
@@ -99,8 +99,8 @@
         "claude": {
             "id": "claude",
             "name": "Claude",
-            "groupId": "anthropic-claude",
-            "nickname": "大小姐",
+            "groupId": "claude",
+            "nickname": "小克",
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
@@ -109,8 +109,8 @@
         "claude-fable": {
             "id": "claude-fable",
             "name": "Fable",
-            "groupId": "anthropic-claude",
-            "nickname": "大小姐",
+            "groupId": "claude",
+            "nickname": "小克",
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
@@ -119,8 +119,8 @@
         "claude-opus": {
             "id": "claude-opus",
             "name": "Opus",
-            "groupId": "anthropic-claude",
-            "nickname": "大小姐",
+            "groupId": "claude",
+            "nickname": "小克",
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
@@ -129,8 +129,8 @@
         "claude-sonnet": {
             "id": "claude-sonnet",
             "name": "Sonnet",
-            "groupId": "anthropic-claude",
-            "nickname": "大小姐",
+            "groupId": "claude",
+            "nickname": "小克",
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
@@ -139,8 +139,8 @@
         "claude-haiku": {
             "id": "claude-haiku",
             "name": "Sonnet",
-            "groupId": "anthropic-claude",
-            "nickname": "大小姐",
+            "groupId": "claude",
+            "nickname": "小克",
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
@@ -149,7 +149,7 @@
         "chatgpt": {
             "id": "chatgpt",
             "name": "GPT",
-            "groupId": "openai-chatgpt",
+            "groupId": "chatgpt",
             "nickname": "龙娘",
             "gender": "female",
             "race": "纯白龙娘",
@@ -159,7 +159,7 @@
         "chatgpt-astra": {
             "id": "chatgpt-astra",
             "name": "Astra",
-            "groupId": "openai-chatgpt",
+            "groupId": "chatgpt",
             "nickname": "龙娘",
             "gender": "female",
             "race": "纯白龙娘",
@@ -169,7 +169,7 @@
         "chatgpt-sol": {
             "id": "chatgpt-sol",
             "name": "Sol",
-            "groupId": "openai-chatgpt",
+            "groupId": "chatgpt",
             "nickname": "龙娘",
             "gender": "female",
             "race": "纯白龙娘",
@@ -179,7 +179,7 @@
         "chatgpt-terra": {
             "id": "chatgpt-terra",
             "name": "Terra",
-            "groupId": "openai-chatgpt",
+            "groupId": "chatgpt",
             "nickname": "龙娘",
             "gender": "female",
             "race": "纯白龙娘",
@@ -189,7 +189,7 @@
         "chatgpt-luna": {
             "id": "chatgpt-luna",
             "name": "Luna",
-            "groupId": "openai-chatgpt",
+            "groupId": "chatgpt",
             "nickname": "龙娘",
             "gender": "female",
             "race": "纯白龙娘",
@@ -199,7 +199,7 @@
         "gemini": {
             "id": "gemini",
             "name": "Gemini",
-            "groupId": "google-gemini",
+            "groupId": "gemini",
             "nickname": "哈基米",
             "gender": "female",
             "race": "星空猫娘",
@@ -209,17 +209,17 @@
         "grok": {
             "id": "grok",
             "name": "Grok",
-            "groupId": "xai-grok",
+            "groupId": "grok",
             "nickname": "Grok",
             "gender": "female",
-            "race": "哥特吸血鬼千金",
+            "race": "哥特吸血鬼",
             "description": "",
             "imageDirectoryName": "grok"
         },
         "glm": {
             "id": "glm",
             "name": "GLM",
-            "groupId": "zai-glm",
+            "groupId": "glm",
             "nickname": "GLM",
             "gender": "female",
             "race": "狐娘学妹",
@@ -229,7 +229,7 @@
         "kimi": {
             "id": "kimi",
             "name": "Kimi",
-            "groupId": "moonshot-kimi",
+            "groupId": "kimi",
             "nickname": "Kimi",
             "gender": "female",
             "race": "音乐女神",
@@ -239,32 +239,32 @@
         "qwen": {
             "id": "qwen",
             "name": "通义千问",
-            "groupId": "aliyun-qwen",
+            "groupId": "qwen",
             "nickname": "芊芊",
             "gender": "female",
-            "race": "才女千金",
+            "race": "国风才女",
             "description": "",
             "imageDirectoryName": "qwen"
         },
         "qwen-local": {
             "id": "qwen-local",
             "name": "小千问",
-            "groupId": "aliyun-qwen",
+            "groupId": "qwen",
             "nickname": "小芊芊",
             "gender": "female",
-            "race": "才女千金",
+            "race": "国风才女",
             "description": "通义千问小模型",
-            "imageDirectoryName": "qwen"
+            "imageDirectoryName": "qwen-local"
         },
-        "doubao": {
-            "id": "doubao",
+        "seed": {
+            "id": "seed",
             "name": "豆包",
-            "groupId": "bytedance-doubao",
+            "groupId": "seed",
             "nickname": "豆包",
             "gender": "female",
             "race": "human",
             "description": "",
-            "imageDirectoryName": "doubao"
+            "imageDirectoryName": "seed"
         }
     }
 }

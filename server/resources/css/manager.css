@@ -50,20 +50,18 @@
 .ai-resource-caption { margin: 12px 0 0; color: #647367; font-weight: 700; }
 .ai-detail-message { min-height: 1.4em; margin: 8px 0 0; color: #647367; }
 .manager-main { width: min(100%, 1680px); min-width: 0; }
-.ai-users-table th:nth-child(1) { width: 150px; }
-.ai-users-table th:nth-child(2) { width: 120px; }
-.ai-users-table th:nth-child(3) { width: 100px; }
-.ai-users-table th:nth-child(4) { width: 120px; }
-.ai-users-table th:nth-child(5) { width: 90px; }
-.ai-users-table th:nth-child(6) { width: 95px; }
-.ai-users-table th:nth-child(7) { width: 260px; }
-.ai-users-table th:nth-child(8) { width: 170px; }
-.ai-users-table th:nth-child(9) { width: 210px; }
-.ai-users-table th:nth-child(10) { width: 160px; }
+.ai-users-table th:nth-child(1) { width: 150px; padding-left: 0px; text-align: left; }
+.ai-users-table th:nth-child(2) { width: 120px; padding-left: 13px; text-align: left; }
+.ai-users-table th:nth-child(3) { width: 100px; padding-left: 0px; text-align: center; }
+.ai-users-table th:nth-child(4) { width: 120px; padding-left: 13px; text-align: left; }
+.ai-users-table th:nth-child(5) { width: 90px; padding-left: 13px; text-align: left; }
+.ai-users-table th:nth-child(6) { width: 120px; padding-left: 13px; text-align: left; }
+.ai-users-table th:nth-child(7) { width: 260px; padding-left: 0px; text-align: center; }
+.ai-users-table th:nth-child(8) { width: 170px; padding-left: 0px; text-align: center; }
+.ai-users-table th:nth-child(9) { width: 210px; padding-left: 0px; text-align: center; }
+.ai-users-table th:nth-child(10) { width: 160px; padding-left: 0px; text-align: center; }
 .ai-users-table tbody td { vertical-align: middle; }
-.ai-users-table th:nth-child(8),.ai-users-table th:nth-child(9),.ai-users-table th:nth-child(10) { padding-left: 24px; text-align: center; }
 .ai-users-table th:first-child { padding-left: 48px; }
-.ai-users-table th:nth-child(3) { padding-left: 33px; text-align: left; }
 .ai-users-table td:last-child { text-align: center; }
 .ai-group-cell { display: flex; align-items: center; gap: 8px; }
 .ai-group-toggle,.ai-group-toggle-spacer { display: inline-grid; width: 26px; height: 26px; flex: 0 0 26px; place-items: center; }

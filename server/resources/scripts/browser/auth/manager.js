@@ -328,7 +328,9 @@ function renderAIResource(entry, resource, resourceType) {
   media.src = resource.path;
   media.alt = isChibi ? '' : `${entry.aiUser.base.name} · ${resource.key}`;
   if (isChibi) {
-    media.controls = true;
+    //media.controls = true;
+    media.autoplay = true;
+    media.muted = true;
     media.loop = true;
     media.playsInline = true;
   }

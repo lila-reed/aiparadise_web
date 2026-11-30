@@ -22,7 +22,7 @@ class AIUserBase {
   public getImagePath(commonPrefixPath: string, relativePath: string) {
     const prefix = commonPrefixPath.trim();
     const relative = relativePath.trim();
-    const baseImagePath = join(prefix, this.base.imageDirectoryName?.trim() ?? "", relative);
+    const baseImagePath = join(prefix, this.group.imageDirectoryName?.trim() ?? "", this.base.imageDirectoryName?.trim() ?? "", relative);
 
     if (existsSync(join(SERVER_RESOURCE_ROOT, baseImagePath))) {
       return baseImagePath;

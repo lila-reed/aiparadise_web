@@ -144,21 +144,13 @@ class SqliteManager {
     this.database.prepare(UPDATE_AVATAR_SQL).run(avatarPath, userId);
   }
 
-  /** 创建用户并返回新用户的记录。 */
-  public createUser(username: string): UserRow {
-    this.database.prepare(CREATE_USER_SQL).run(username, EUserRole.OrdinaryUser, username);
+  /** 创建指定身份的用户并返回记录。 */
+  public createUser(username: string, role: EUserRole): UserRow {
+    this.database.prepare(CREATE_USER_SQL).run(username, role, username);
     const user = this.findUser(username);
     if (user === undefined) {
       throw new Error('Created user could not be loaded from the database');
     }
-    return user;
-  }
-
-  /** 创建指定身份的用户并返回记录。 */
-  public createUserWithRole(username: string, role: EUserRole): UserRow {
-    this.database.prepare(CREATE_USER_SQL).run(username, role, username);
-    const user = this.findUser(username);
-    if (user === undefined) throw new Error('Created user could not be loaded from the database');
     return user;
   }
 

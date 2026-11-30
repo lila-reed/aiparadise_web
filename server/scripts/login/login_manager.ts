@@ -71,12 +71,18 @@ class LoginManager {
 
     const username = requestBody.username.trim();
     try {
-      const user = this.sqliteManager.findUser(username) ?? this.sqliteManager.createUser(username);
+      const user = this.sqliteManager.findUser(username) ?? this.sqliteManager.createUser(username, EUserRole.OrdinaryUser);
       const currentTime = Date.now();
+      // 登录时查找并删除过期的 sessions
       for (const session of this.sqliteManager.findUserLoginSessions(user.id)) {
         if (this.isSessionExpired(session.last_access_at ?? session.created_at, currentTime)) {
           this.sqliteManager.deleteLoginSession(session.id);
         }
+      }
+      if(user.role == EUserRole.AIAgent){
+        return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidAIUserNameError });
+      } else if(user.role == EUserRole.Bot){
+        return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidBotUserNameError });
       }
       const sessionId = randomUUID();
       this.sqliteManager.createLoginSession(sessionId, user.id);
@@ -113,7 +119,14 @@ class LoginManager {
         session = undefined;
       }
       const user = this.sqliteManager.findUser(username) ??
-        this.sqliteManager.createUserWithRole(username, EUserRole.SuperAdministrator);
+        this.sqliteManager.createUser(username, EUserRole.SuperAdministrator);
+        
+      if(user.role == EUserRole.AIAgent){
+        return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidAIUserNameError });
+      } else if(user.role == EUserRole.Bot){
+        return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidBotUserNameError });
+      }
+      
       this.sqliteManager.promoteUser(user.id);
       let headers: Record<string, string> = { [CONTENT_TYPE_HEADER]: authConfig.jsonContentType };
       if (session !== undefined && sessionId !== undefined) {

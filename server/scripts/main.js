@@ -282,8 +282,17 @@ async function startServer() {
     }
 
     let managerResponse;
+    const aiUserResourceMatch = requestPath.match(new RegExp(`^${authConfig.managerAIUsersPath}/([A-Za-z0-9_-]+)/(${authConfig.managerAIUserCartoonActionsAction}|${authConfig.managerAIUserChibiAnimationsAction})$`));
+    if (requestPath === authConfig.managerAIUsersPath && request.method === HTTP_METHOD_GET) {
+      managerResponse = getAIUserManager().handleListAIUsersRequest(request);
+    } else if (aiUserResourceMatch !== null && request.method === HTTP_METHOD_GET) {
+      const resourceType = aiUserResourceMatch[2] === authConfig.managerAIUserCartoonActionsAction
+        ? authConfig.managerAIUserCartoonActionsAction
+        : authConfig.managerAIUserChibiAnimationsAction;
+      managerResponse = getAIUserManager().handleGetAIUserResourcesRequest(request, aiUserResourceMatch[1], resourceType);
+    }
     const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}))?$`));
-    if (requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
+    if (managerResponse === undefined && requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
       managerResponse = getLoginManager().handleListUsersRequest(request);
     } else if (userPathMatch !== null && request.method === authConfig.deleteMethod && userPathMatch[2] === undefined) {
       managerResponse = getLoginManager().handleDeleteUserRequest(request, Number(userPathMatch[1]));

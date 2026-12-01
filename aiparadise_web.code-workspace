@@ -7,8 +7,7 @@
 	"settings": {
     	"cmake.ignoreCMakeListsMissing": true,
 		"terminal.integrated.env.windows": {
-			"PATH": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${workspaceFolder}\\node_modules\\.bin;${env:PATH}",
-			"DEEPSEEK_API_KEY": "sk-ef9fee1d82b944b1ba55aee3ae964a81"
+			"PATH": "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${workspaceFolder}\\node_modules\\.bin;${env:PATH}"
 		},
 		"tasks": {
 			"version": "2.0.0",

@@ -102,7 +102,7 @@
             "name": "GLM",
             "creatorName": "智谱",
             "imageDirectoryName": "glm",
-            "llmId": "zai-glm"
+            "llmId": "bigmodel-glm"
         },
         "kimi": {
             "id": "kimi",

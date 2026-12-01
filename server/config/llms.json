@@ -3,7 +3,7 @@
         "id": "openai-chatgpt",
         "name": "OpenAI ChatGPT",
         "base_url": "https://api.openai.com/v1",
-        "api_key_env": "OPENAI_API_KEY",
+        "api_key_env": "API_KEY_OPENAI",
         "default_model": "gpt-6.2-astra",
         "client_urls": {
             "completions": "https://api.openai.com/v1/chat/completions",
@@ -39,7 +39,7 @@
         "id": "anthropic-claude",
         "name": "Anthropic Claude",
         "base_url": "https://api.anthropic.com",
-        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_env": "API_KEY_ANTHROPIC",
         "default_model": "claude-fable-5-2",
         "client_urls": {
             "completions": "",
@@ -71,10 +71,49 @@
         ]
     },
     {
+        "id": "google-gemini",
+        "name": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "api_key_env": "API_KEY_GOOGLE",
+        "default_model": "gemini-4-hydrogen",
+        "documentation_url": "https://aistudio.google.com/docs/models",
+        "client_urls": {
+            "completions": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "responses": "https://generativelanguage.googleapis.com/v1beta/openai/responses",
+            "anthropic": ""
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7,
+                    "top_p": 0.95
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7,
+                    "top_p": 0.95
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "default_request": {}
+            }
+        },
+        "models": [
+            "gemini-4-carbon",
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-argon"
+        ]
+    },
+    {
         "id": "xai-grok",
         "name": "xAI Grok",
         "base_url": "https://api.x.ai/v1",
-        "api_key_env": "XAI_API_KEY",
+        "api_key_env": "API_KEY_XAI",
         "default_model": "grok-4.20-0309-reasoning",
         "documentation_url": "https://docs.x.ai/developers/models",
         "notes": "Grok reasoning models 建议优先使用 Responses 协议；Chat Completions 为旧版接口。xAI 已弃用 Anthropic 兼容接口。",
@@ -115,7 +154,7 @@
         "id": "deepseek",
         "name": "DeepSeek",
         "base_url": "https://api.deepseek.com",
-        "api_key_env": "DEEPSEEK_API_KEY",
+        "api_key_env": "API_KEY_DEEPSEEK",
         "default_model": "deepseek-flash",
         "documentation_url": "https://api-docs.deepseek.com/quick_start/pricing/",
         "client_urls": {
@@ -151,10 +190,62 @@
         ]
     },
     {
+        "id": "bigmodel-glm",
+        "name": "GLM",
+        "base_url": "https://open.bigmodel.cn",
+        "api_key_env": "API_KEY_GLM",
+        "default_model": "glm-5.3",
+        "documentation_url": "https://docs.bigmodel.cn/cn/guide/start/pricing",
+        "notes": "GLM Coding Plan 订阅（包括已过期订阅）目前仅能使用 Chat Completions 兼容协议；具体可用协议也受账号套餐限制。",
+        "client_urls": {
+            "completions": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            "responses": "https://open.bigmodel.cn/api/v1/responses",
+            "anthropic": "https://open.bigmodel.cn/api/anthropic/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 1.0,
+                    "thinking": {
+                        "type": "enabled"
+                    },
+                    "reasoning_effort": "max"
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 1.0,
+                    "reasoning": {
+                        "effort": "high"
+                    }
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "anthropic_version": "2023-06-01",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 1.0,
+                    "thinking": {
+                        "type": "enabled"
+                    }
+                }
+            }
+        },
+        "models": [
+            "glm-5.4",
+            "glm-5.3",
+            "glm-5.3-flashx",
+            "glm-5.3-flash"
+        ]
+    },
+    {
         "id": "zai-glm",
         "name": "Z.AI GLM",
         "base_url": "https://api.z.ai",
-        "api_key_env": "ZAI_API_KEY",
+        "api_key_env": "API_KEY_ZAI",
         "default_model": "glm-5.3",
         "documentation_url": "https://docs.z.ai/guides/llm/glm-5.3",
         "notes": "GLM Coding Plan 订阅（包括已过期订阅）目前仅能使用 Chat Completions 兼容协议；具体可用协议也受账号套餐限制。",
@@ -196,17 +287,58 @@
             }
         },
         "models": [
+            "glm-5.4",
             "glm-5.3",
-            "glm-5.2",
-            "glm-4.7",
-            "glm-4.6"
+            "glm-5.3-flashx",
+            "glm-5.3-flash"
         ]
     },
     {
         "id": "moonshot-kimi",
+        "name": "Moonshot Kimi International",
+        "base_url": "https://api.moonshot.cn/v1",
+        "api_key_env": "API_KEY_MOONSHOT",
+        "default_model": "kimi-k3.1-pro",
+        "documentation_url": "https://platform.kimi.com/docs/models",
+        "client_urls": {
+            "completions": "https://api.moonshot.cn/v1/chat/completions",
+            "responses": "https://api.moonshot.cn/v1/responses",
+            "anthropic": "https://api.moonshot.cn/anthropic/v1/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "api_key_header": "Authorization",
+                "api_key_prefix": "Bearer ",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 0.7
+                }
+            }
+        },
+        "models": [
+            "kimi-k3.1-pro",
+            "kimi-k3.1-pro-highspeed",
+            "kimi-k3"
+        ]
+    },
+    {
+        "id": "moonshot-kimi-com",
         "name": "Moonshot Kimi",
         "base_url": "https://api.moonshot.ai/v1",
-        "api_key_env": "MOONSHOT_API_KEY",
+        "api_key_env": "API_KEY_MOONSHOT_COM",
         "default_model": "kimi-k3.1-pro",
         "documentation_url": "https://platform.kimi.ai/docs/models",
         "client_urls": {
@@ -241,6 +373,48 @@
             "kimi-k3.1-pro",
             "kimi-k3.1-pro-highspeed",
             "kimi-k3"
+        ]
+    },
+    {
+        "id": "aliyun-qwen",
+        "name": "Aliyun Qwen",
+        "base_url": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com",
+        "api_key_env": "API_KEY_ALIYUN",
+        "default_model": "kimi-k3.1-pro",
+        "documentation_url": "https://platform.kimi.ai/docs/models",
+        "notes": "千问使用阿里云生成的私有访问地址。",
+        "client_urls": {
+            "completions": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+            "responses": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/responses",
+            "anthropic": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com/apps/anthropic/messages"
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "api_key_header": "Authorization",
+                "api_key_prefix": "Bearer ",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 0.7
+                }
+            }
+        },
+        "models": [
+            "qwen4-max",
+            "qwen3.8-max-0902",
+            "qwen3.8-flash"
         ]
     }
 ]

@@ -7,6 +7,7 @@ $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
     @('tsc',''),
+    @('esbuild',''),
     @('process',''),
     @('pm2',''),
     @('winston',''),
@@ -46,7 +47,7 @@ $packages = @(
     @('@mastra/mcp',''),
     @('@mastra/mcp-apps-components',''),
     @('@mastra/server',''),
-    #@('@mastra/client',''),
+    @('@mastra/client',''),
     @('ai',''),
     @('llamaindex','--allow-scripts=tree-sitter'),
     @('@llamaindex/workflow','')

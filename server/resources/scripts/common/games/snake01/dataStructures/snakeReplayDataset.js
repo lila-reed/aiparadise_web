@@ -18,6 +18,7 @@ export class SnakeReplayDataset {
     this.minimumBeansPerGeneration = 0;
     this.maximumBeansPerGeneration = 0;
     this.beanGenerationIntervalTurns = 0;
+    this.beanGenerationMaxLimit = 10;
     this.isGameStarted = false;
     this.isGameOver = false;
     this.turnCount = 0;
@@ -66,6 +67,7 @@ export class SnakeReplayDataset {
     dataset.minimumBeansPerGeneration = value.minimumBeansPerGeneration;
     dataset.maximumBeansPerGeneration = value.maximumBeansPerGeneration;
     dataset.beanGenerationIntervalTurns = value.beanGenerationIntervalTurns;
+    dataset.beanGenerationMaxLimit = value.beanGenerationMaxLimit;
     dataset.isGameStarted = value.isGameStarted;
     dataset.isGameOver = value.isGameOver;
     dataset.turnCount = value.turnCount;

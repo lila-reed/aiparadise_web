@@ -10,14 +10,32 @@ import {
   SnakeReplayEventType,
 } from "../../../common/games/snake01/index.js";
 
-const BOARD_SIZE = 9;
+const DEFAULT_BOARD_WIDTH = 9;
+const DEFAULT_BOARD_HEIGHT = 9;
+const MIN_BOARD_DIMENSION = 4;
+const MAX_BOARD_DIMENSION = 40;
+const MIN_BEAN_COUNT = 0;
+const MAX_BEAN_COUNT = 100;
+const MIN_BEAN_INTERVAL_TURNS = 0;
+const MAX_BEAN_INTERVAL_TURNS = 1000;
+const MIN_BEAN_LIMIT_TURNS = 10;
+const MAX_BEAN_LIMIT_TURNS = 1000;
+const SYMMETRIC_EDGE_THRESHOLD = 7;
+const DEFAULT_INNER_OFFSET = 2;
+const COMPACT_INNER_OFFSET = 1;
 const IMAGE_ROOT = "/image/snake01";
 const PLAYER_IMAGES = [1, 2];
 const BEAN_IMAGES = [1, 2, 3];
 const PLAYER_ONE_ID = "player-1";
 const PLAYER_TWO_ID = "player-2";
+const PLAYER_COUNT = 2;
 const INITIAL_PLAYER_ONE_DIRECTION = SnakeDirection.right;
 const INITIAL_PLAYER_TWO_DIRECTION = SnakeDirection.left;
+const INITIAL_TURN_COUNT_TEXT = "0";
+const INITIAL_BEANS_EATEN_TEXT = "0";
+const INITIAL_PLAYER_STATUS_TEXT = "存活";
+const INITIAL_PLAYER_LENGTH_TEXT = "1";
+const INITIAL_PLAYER_COUNTER_TEXT = "0";
 
 const WASD_KEY_MAP = Object.freeze({
   w: SnakeDirection.up,
@@ -37,6 +55,9 @@ const ARROW_KEY_MAP = Object.freeze({
  * 键盘输入控制器基类，负责维护单个玩家的当前方向并响应绑定按键。
  */
 class KeyboardSnakeGameInput extends SnakeGameInput {
+  keyDirections;
+  direction;
+
   constructor(keyDirections, initialDirection) {
     super();
     this.keyDirections = keyDirections;
@@ -100,7 +121,44 @@ class ArrowKeySnakeGameInput extends KeyboardSnakeGameInput {
   }
 }
 
+/**
+ * Snake01 浏览器对局页面控制器：管理左侧配置面板、输入控制器、输出渲染与回合调度。
+ */
 class Snake01Page {
+  board;
+  status;
+  startButton;
+  pauseButton;
+  restartButton;
+  speedSelect;
+  widthInput;
+  heightInput;
+  minBeansInput;
+  maxBeansInput;
+  beanIntervalInput;
+  beanLimitInput;
+  turnCountElement;
+  beansEatenElement;
+  playerStatusElements;
+  playerLengthElements;
+  playerBeansElements;
+  playerTurnsElements;
+  playerEliminationsElements;
+  settingsInputs;
+  cells;
+  beanImageByPosition;
+  player1Input;
+  player2Input;
+  inputControllers;
+  game;
+  output;
+  timer;
+  turnIntervalMs;
+  boardWidth;
+  boardHeight;
+  hasStarted;
+  isRunning;
+
   constructor() {
     this.board = document.querySelector("#game-board");
     this.status = document.querySelector("#game-status");
@@ -108,6 +166,34 @@ class Snake01Page {
     this.pauseButton = document.querySelector("#pause-game");
     this.restartButton = document.querySelector("#restart-game");
     this.speedSelect = document.querySelector("#turn-speed");
+    this.widthInput = document.querySelector("#config-width");
+    this.heightInput = document.querySelector("#config-height");
+    this.minBeansInput = document.querySelector("#config-min-beans");
+    this.maxBeansInput = document.querySelector("#config-max-beans");
+    this.beanIntervalInput = document.querySelector("#config-bean-interval");
+    this.beanLimitInput = document.querySelector("#config-bean-limit");
+    this.turnCountElement = document.querySelector("#turn-count");
+    this.beansEatenElement = document.querySelector("#beans-eaten");
+    this.playerStatusElements = [];
+    this.playerLengthElements = [];
+    this.playerBeansElements = [];
+    this.playerTurnsElements = [];
+    this.playerEliminationsElements = [];
+    for (let number = 1; number <= PLAYER_COUNT; number += 1) {
+      this.playerStatusElements.push(document.querySelector(`#player-${number}-status`));
+      this.playerLengthElements.push(document.querySelector(`#player-${number}-length`));
+      this.playerBeansElements.push(document.querySelector(`#player-${number}-beans`));
+      this.playerTurnsElements.push(document.querySelector(`#player-${number}-turns`));
+      this.playerEliminationsElements.push(document.querySelector(`#player-${number}-eliminations`));
+    }
+    this.settingsInputs = [
+      this.widthInput,
+      this.heightInput,
+      this.minBeansInput,
+      this.maxBeansInput,
+      this.beanIntervalInput,
+      this.beanLimitInput,
+    ];
     this.cells = new Map();
     this.beanImageByPosition = new Map();
     this.player1Input = new WasdSnakeGameInput(INITIAL_PLAYER_ONE_DIRECTION);
@@ -117,25 +203,37 @@ class Snake01Page {
     this.output = null;
     this.timer = null;
     this.turnIntervalMs = Number(this.speedSelect.value);
+    this.boardWidth = DEFAULT_BOARD_WIDTH;
+    this.boardHeight = DEFAULT_BOARD_HEIGHT;
     this.hasStarted = false;
     this.isRunning = false;
 
-    this.createBoard();
     this.startButton.addEventListener("click", () => this.startGame());
     this.pauseButton.addEventListener("click", () => this.togglePause());
-    this.restartButton.addEventListener("click", () => this.createGame());
+    this.restartButton.addEventListener("click", () => this.resetToSetup());
     this.speedSelect.addEventListener("change", () => this.applySpeed());
+    this.widthInput.addEventListener("input", () => this.previewBoardDimensions());
+    this.heightInput.addEventListener("input", () => this.previewBoardDimensions());
     document.addEventListener("keydown", (event) => this.handleKeyDown(event));
-    this.createGame();
+
+    this.resetToSetup();
   }
 
-  createBoard() {
-    this.board.style.gridTemplateColumns = `repeat(${BOARD_SIZE}, minmax(0, 1fr))`;
-    for (let screenRow = 0; screenRow < BOARD_SIZE; screenRow += 1) {
-      const y = BOARD_SIZE - screenRow - 1;
-      for (let x = 0; x < BOARD_SIZE; x += 1) {
+  createBoard(width, height) {
+    this.boardWidth = width;
+    this.boardHeight = height;
+    this.cells.clear();
+    this.board.replaceChildren();
+    this.board.style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
+    this.board.style.gridTemplateRows = `repeat(${height}, minmax(0, 1fr))`;
+    this.board.style.aspectRatio = `${width} / ${height}`;
+    this.board.setAttribute("aria-label", `${width} 乘 ${height} 贪吃蛇棋盘`);
+
+    for (let screenRow = 0; screenRow < height; screenRow += 1) {
+      const y = height - screenRow - 1;
+      for (let x = 0; x < width; x += 1) {
         const cell = document.createElement("div");
-        const isWall = x === 0 || y === 0 || x === BOARD_SIZE - 1 || y === BOARD_SIZE - 1;
+        const isWall = x === 0 || y === 0 || x === width - 1 || y === height - 1;
         cell.className = isWall ? "game-cell wall-cell" : "game-cell floor-cell";
         cell.setAttribute("role", "gridcell");
         cell.setAttribute("aria-label", isWall ? "墙" : `空地 ${x}, ${y}`);
@@ -148,7 +246,151 @@ class Snake01Page {
     }
   }
 
-  createGame() {
+  previewBoardDimensions() {
+    if (this.hasStarted) {
+      return;
+    }
+    const width = this.parseIntegerInput(this.widthInput);
+    const height = this.parseIntegerInput(this.heightInput);
+    if (width === null
+      || height === null
+      || width < MIN_BOARD_DIMENSION
+      || width > MAX_BOARD_DIMENSION
+      || height < MIN_BOARD_DIMENSION
+      || height > MAX_BOARD_DIMENSION) {
+      return;
+    }
+    this.createBoard(width, height);
+  }
+
+  parseIntegerInput(inputElement) {
+    const rawValue = inputElement.value.trim();
+    if (!/^-?\d+$/.test(rawValue)) {
+      return null;
+    }
+    const parsed = Number.parseInt(rawValue, 10);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+
+  buildConfigurationFromSettings() {
+    const width = this.parseIntegerInput(this.widthInput);
+    if (width === null || width < MIN_BOARD_DIMENSION || width > MAX_BOARD_DIMENSION) {
+      throw new RangeError(`地图宽度必须是 ${MIN_BOARD_DIMENSION} 到 ${MAX_BOARD_DIMENSION} 之间的整数。`);
+    }
+
+    const height = this.parseIntegerInput(this.heightInput);
+    if (height === null || height < MIN_BOARD_DIMENSION || height > MAX_BOARD_DIMENSION) {
+      throw new RangeError(`地图高度必须是 ${MIN_BOARD_DIMENSION} 到 ${MAX_BOARD_DIMENSION} 之间的整数。`);
+    }
+
+    const minimumBeans = this.parseIntegerInput(this.minBeansInput);
+    if (minimumBeans === null || minimumBeans < MIN_BEAN_COUNT || minimumBeans > MAX_BEAN_COUNT) {
+      throw new RangeError(`最少生成豆子数必须是 ${MIN_BEAN_COUNT} 到 ${MAX_BEAN_COUNT} 之间的整数。`);
+    }
+
+    const maximumBeans = this.parseIntegerInput(this.maxBeansInput);
+    if (maximumBeans === null || maximumBeans < minimumBeans || maximumBeans > MAX_BEAN_COUNT) {
+      throw new RangeError(`最多生成豆子数必须是 ${minimumBeans} 到 ${MAX_BEAN_COUNT} 之间的整数。`);
+    }
+
+    const beanInterval = this.parseIntegerInput(this.beanIntervalInput);
+    if (beanInterval === null || beanInterval < MIN_BEAN_INTERVAL_TURNS || beanInterval > MAX_BEAN_INTERVAL_TURNS) {
+      throw new RangeError(
+        `豆子生成间隔必须是 ${MIN_BEAN_INTERVAL_TURNS} 到 ${MAX_BEAN_INTERVAL_TURNS} 之间的整数。`,
+      );
+    }
+    
+    const beanLimit = this.parseIntegerInput(this.beanLimitInput);
+    if (beanLimit === null || beanLimit < MIN_BEAN_LIMIT_TURNS || beanLimit > MAX_BEAN_LIMIT_TURNS) {
+      throw new RangeError(
+        `最大豆子数量必须是 ${MIN_BEAN_LIMIT_TURNS} 到 ${MAX_BEAN_LIMIT_TURNS} 之间的整数。`,
+      );
+    }
+
+    const playerOneOffsetX = width >= SYMMETRIC_EDGE_THRESHOLD
+      ? DEFAULT_INNER_OFFSET
+      : COMPACT_INNER_OFFSET;
+    const playerOneOffsetY = height >= SYMMETRIC_EDGE_THRESHOLD
+      ? DEFAULT_INNER_OFFSET
+      : COMPACT_INNER_OFFSET;
+
+    const configuration = new SnakeGameConfiguration();
+    configuration.width = width;
+    configuration.height = height;
+    configuration.minimumBeansPerGeneration = minimumBeans;
+    configuration.maximumBeansPerGeneration = maximumBeans;
+    configuration.beanGenerationIntervalTurns = beanInterval;
+    configuration.beanGenerationMaxLimit = beanLimit;
+    configuration.players = [
+      new SnakePlayerDefinition(
+        PLAYER_ONE_ID,
+        new GridPosition(playerOneOffsetX, playerOneOffsetY),
+        INITIAL_PLAYER_ONE_DIRECTION,
+      ),
+      new SnakePlayerDefinition(
+        PLAYER_TWO_ID,
+        new GridPosition(width - 1 - playerOneOffsetX, height - 1 - playerOneOffsetY),
+        INITIAL_PLAYER_TWO_DIRECTION,
+      ),
+    ];
+    return configuration;
+  }
+
+  setSettingsDisabled(disabled) {
+    for (const input of this.settingsInputs) {
+      input.disabled = disabled;
+    }
+  }
+
+  resetStatsDisplay() {
+    this.turnCountElement.textContent = INITIAL_TURN_COUNT_TEXT;
+    this.beansEatenElement.textContent = INITIAL_BEANS_EATEN_TEXT;
+    for (let index = 0; index < PLAYER_COUNT; index += 1) {
+      this.playerStatusElements[index].textContent = INITIAL_PLAYER_STATUS_TEXT;
+      this.playerLengthElements[index].textContent = INITIAL_PLAYER_LENGTH_TEXT;
+      this.playerBeansElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
+      this.playerTurnsElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
+      this.playerEliminationsElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
+    }
+  }
+
+  resetToSetup() {
+    this.stopTimer();
+    if (this.game !== null && this.output !== null) {
+      this.game.unregisterOutput(this.output);
+    }
+    this.game = null;
+    this.output = null;
+    this.hasStarted = false;
+    this.beanImageByPosition.clear();
+    this.player1Input.setDirection(INITIAL_PLAYER_ONE_DIRECTION);
+    this.player2Input.setDirection(INITIAL_PLAYER_TWO_DIRECTION);
+
+    const previewWidth = this.parseIntegerInput(this.widthInput);
+    const previewHeight = this.parseIntegerInput(this.heightInput);
+    const boardWidth = previewWidth !== null
+      && previewWidth >= MIN_BOARD_DIMENSION
+      && previewWidth <= MAX_BOARD_DIMENSION
+      ? previewWidth
+      : DEFAULT_BOARD_WIDTH;
+    const boardHeight = previewHeight !== null
+      && previewHeight >= MIN_BOARD_DIMENSION
+      && previewHeight <= MAX_BOARD_DIMENSION
+      ? previewHeight
+      : DEFAULT_BOARD_HEIGHT;
+    this.createBoard(boardWidth, boardHeight);
+
+    this.setSettingsDisabled(false);
+    this.startButton.hidden = false;
+    this.startButton.disabled = false;
+    this.pauseButton.disabled = true;
+    this.pauseButton.textContent = "暂停游戏";
+    this.speedSelect.disabled = false;
+    this.resetStatsDisplay();
+    this.updateStatus();
+  }
+
+  createGame(configuration) {
     this.stopTimer();
     if (this.game !== null && this.output !== null) {
       this.game.unregisterOutput(this.output);
@@ -157,25 +399,7 @@ class Snake01Page {
     this.player1Input.setDirection(INITIAL_PLAYER_ONE_DIRECTION);
     this.player2Input.setDirection(INITIAL_PLAYER_TWO_DIRECTION);
 
-    const configuration = new SnakeGameConfiguration();
-    configuration.width = BOARD_SIZE;
-    configuration.height = BOARD_SIZE;
-    configuration.minimumBeansPerGeneration = 1;
-    configuration.maximumBeansPerGeneration = 2;
-    configuration.beanGenerationIntervalTurns = 8;
-    configuration.players = [
-      new SnakePlayerDefinition(
-        PLAYER_ONE_ID,
-        new GridPosition(2, 2),
-        INITIAL_PLAYER_ONE_DIRECTION,
-      ),
-      new SnakePlayerDefinition(
-        PLAYER_TWO_ID,
-        new GridPosition(6, 6),
-        INITIAL_PLAYER_TWO_DIRECTION,
-      ),
-    ];
-
+    this.createBoard(configuration.width, configuration.height);
     this.game = new SnakeGame(configuration, null, new RandomBeanGenerator());
     this.output = new SnakeGameOutput();
     this.game.registerInput(PLAYER_ONE_ID, this.player1Input);
@@ -183,29 +407,35 @@ class Snake01Page {
     this.game.registerOutput(this.output);
     this.output.subscribe(SnakeReplayEventType.gameEnded, () => this.updateStatus());
     this.game.start();
-    this.hasStarted = false;
-    this.startButton.hidden = false;
-    this.startButton.disabled = false;
-    this.pauseButton.disabled = true;
-    this.pauseButton.textContent = "暂停游戏";
-    this.speedSelect.disabled = false;
     this.render();
-    this.updateStatus();
   }
 
   startGame() {
-    if (this.hasStarted || this.output.isGameOver) {
+    if (this.hasStarted) {
       return;
     }
+
+    let configuration;
+    try {
+      configuration = this.buildConfigurationFromSettings();
+      this.createGame(configuration);
+    } catch (error) {
+      this.status.textContent = `配置无效：${error.message}`;
+      return;
+    }
+
     this.hasStarted = true;
+    this.setSettingsDisabled(true);
     this.startButton.hidden = true;
     this.pauseButton.disabled = false;
+    this.pauseButton.textContent = "暂停游戏";
+    this.speedSelect.disabled = false;
     this.startTimer();
     this.updateStatus();
   }
 
   togglePause() {
-    if (!this.hasStarted || this.output.isGameOver) {
+    if (!this.hasStarted || this.output === null || this.output.isGameOver) {
       return;
     }
     if (this.isRunning) {
@@ -219,7 +449,7 @@ class Snake01Page {
   }
 
   startTimer() {
-    if (this.timer !== null || this.output.isGameOver) {
+    if (this.timer !== null || this.output === null || this.output.isGameOver) {
       return;
     }
     this.isRunning = true;
@@ -257,6 +487,9 @@ class Snake01Page {
   }
 
   advanceTurn() {
+    if (this.game === null || this.output === null) {
+      return;
+    }
     try {
       this.game.advanceTurn();
       this.render();
@@ -281,6 +514,10 @@ class Snake01Page {
   }
 
   render() {
+    if (this.output === null) {
+      return;
+    }
+
     const contents = new Map();
     const beanPositions = new Set();
     for (const bean of this.output.beans) {
@@ -336,34 +573,35 @@ class Snake01Page {
       }
     }
 
-    document.querySelector("#turn-count").textContent = this.output.turnCount;
-    document.querySelector("#beans-eaten").textContent = this.output.beansEaten;
+    this.turnCountElement.textContent = String(this.output.turnCount);
+    this.beansEatenElement.textContent = String(this.output.beansEaten);
     this.updatePlayerStats();
   }
 
   updatePlayerStats() {
+    if (this.output === null) {
+      return;
+    }
     for (const [index, player] of this.output.players.entries()) {
-      const number = index + 1;
       const state = player.isWinner ? "胜利" : player.isAlive ? "存活" : "已淘汰";
-      document.querySelector(`#player-${number}-status`).textContent = state;
-      document.querySelector(`#player-${number}-length`).textContent = player.length;
-      document.querySelector(`#player-${number}-beans`).textContent = player.beansEaten;
-      document.querySelector(`#player-${number}-turns`).textContent = player.survivalTurns;
-      document.querySelector(`#player-${number}-eliminations`).textContent =
-        player.eliminatedPlayers;
+      this.playerStatusElements[index].textContent = state;
+      this.playerLengthElements[index].textContent = String(player.length);
+      this.playerBeansElements[index].textContent = String(player.beansEaten);
+      this.playerTurnsElements[index].textContent = String(player.survivalTurns);
+      this.playerEliminationsElements[index].textContent = String(player.eliminatedPlayers);
     }
   }
 
   updateStatus() {
-    if (this.output.isGameOver) {
+    if (this.output !== null && this.output.isGameOver) {
       const winner = this.output.players.find((player) => player.isWinner);
       this.status.textContent = winner
-        ? `玩家 ${winner.playerId.slice(-1)} 获胜！点击“重新开始”再来一局。`
-        : "本局平局：所有玩家均已淘汰。点击“重新开始”再来一局。";
+        ? `玩家 ${winner.playerId.slice(-1)} 获胜！点击“重新开始”调整设置或再来一局。`
+        : "本局平局：所有玩家均已淘汰。点击“重新开始”调整设置或再来一局。";
     } else if (this.isRunning) {
       this.status.textContent = "游戏进行中：玩家 1 使用 WASD，玩家 2 使用方向键。";
     } else if (!this.hasStarted) {
-      this.status.textContent = "准备就绪：玩家 1 使用 WASD，玩家 2 使用方向键。";
+      this.status.textContent = "准备就绪：可在左侧设置地图与豆子参数，点击“开始游戏”创建对局。";
     } else {
       this.status.textContent = "游戏已暂停：点击“继续游戏”恢复。";
     }

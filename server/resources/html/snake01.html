@@ -3,6 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <title>贪吃蛇 · 双人对战</title>
     <link rel="stylesheet" href="../css/snake01.css">
     <script type="module" src="../scripts/browser/auth/snake01.js"></script>
@@ -17,6 +20,39 @@
       </header>
 
       <div class="game-layout">
+        <aside class="settings-panel" aria-label="游戏设置">
+          <h2>对局设置</h2>
+          <form id="game-settings-form" class="settings-form" novalidate>
+            <div class="setting-field">
+              <label for="config-width">地图宽度 (width)</label>
+              <input id="config-width" type="number" min="4" max="40" step="1" value="20" required>
+            </div>
+            <div class="setting-field">
+              <label for="config-height">地图高度 (height)</label>
+              <input id="config-height" type="number" min="4" max="40" step="1" value="20" required>
+            </div>
+            <div class="setting-field">
+              <label for="config-min-beans">最少生成豆子</label>
+              <input id="config-min-beans" type="number" min="0" max="100" step="1" value="1" required>
+            </div>
+            <div class="setting-field">
+              <label for="config-max-beans">最多生成豆子</label>
+              <input id="config-max-beans" type="number" min="0" max="100" step="1" value="2" required>
+            </div>
+            <div class="setting-field">
+              <label for="config-bean-interval">豆子生成间隔（回合）</label>
+              <input id="config-bean-interval" type="number" min="0" max="1000" step="1" value="5" required>
+            </div>
+            <div class="setting-field">
+              <label for="config-bean-limit">豆子最大数量</label>
+              <input id="config-bean-limit" type="number" min="10" max="1000" step="1" value="10" required>
+            </div>
+          </form>
+          <p class="settings-hint">
+            调整参数后点击“开始游戏”创建对局；宽度与高度至少为 4，间隔为 0 表示不按回合定时生成。
+          </p>
+        </aside>
+
         <section class="board-panel" aria-label="游戏区域">
           <p id="game-status" class="game-status" role="status" aria-live="polite">
             正在准备游戏…

@@ -60,22 +60,29 @@ export class SnakeTurnProcessor {
     const turnRecord = this._applyMoves(state, candidates, resolutions);
     state.turnHistory.add(turnRecord);
 
-    const eatenCount = turnRecord.players.reduce(
-      (count, record) => count + Number(record.ateBean),
-      0
-    );
     const eliminatedCount = [...resolutions.values()].reduce(
       (count, resolution) => count + Number(resolution.isEliminated),
       0
     );
-    if (eliminatedCount > 0 && state.countLivingPlayers() <= 1) {
+    const eatenCount = turnRecord.players.reduce(
+      (count, record) => count + Number(record.ateBean),
+      0
+    );
+    const livingPlayerCount = state.countLivingPlayers();
+    const isSinglePlayerGame = state.players.length === 1;
+    if ((isSinglePlayerGame && livingPlayerCount === 0)
+      || (!isSinglePlayerGame && eliminatedCount > 0 && livingPlayerCount <= 1)) {
       state.isGameOver = true;
     }
 
     this._publishPlayerTurnEvents(state.turnCount, candidates, resolutions, turnRecord);
-    const generationWaves = eatenCount + eliminatedCount + Number(timedGenerationDue);
+    const generationWaves = state.beanGenerationIntervalTurns === 0
+      ? eatenCount + eliminatedCount
+      : Number(timedGenerationDue);
     try {
-      for (let wave = 0; wave < generationWaves; wave += 1) {
+      for (let wave = 0;
+        wave < generationWaves && state.beans.length < state.beanGenerationMaxLimit;
+        wave += 1) {
         const generatedBeans = this._beanGeneration.generateAndApply(state);
         this._eventDispatcher.publishBeansGenerated(state.turnCount, generatedBeans);
       }

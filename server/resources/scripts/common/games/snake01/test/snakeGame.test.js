@@ -3,11 +3,13 @@ import test from "node:test";
 import {
   BeanGenerator,
   GridPosition,
+  ISnakeGameBot,
   NativeJsonSerializer,
   RandomBeanGenerator,
   SnakeDirection,
   SnakeGame,
-  SnakeGameBotBase,
+  SnakeGameBotContainer,
+  SnakeGameBotExample,
   SnakeGameConfiguration,
   SnakeGameInput,
   SnakeGameOutput,
@@ -37,9 +39,10 @@ class RecordingBeanGenerator extends BeanGenerator {
   generateBeans(context) {
     this.calls.push({
       turnNumber: context.turnNumber,
+      maximumCount: context.maximumCount,
       emptyCellKeys: new Set(context.emptyCells.map((position) => position.toKey())),
     });
-    return this.waves.shift() ?? [];
+    return (this.waves.shift() ?? []).slice(0, context.maximumCount);
   }
 }
 
@@ -67,6 +70,7 @@ function createGame(players, beanWaves = [[]]) {
   configuration.minimumBeansPerGeneration = 0;
   configuration.maximumBeansPerGeneration = 2;
   configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
   configuration.players = players;
   return new SnakeGame(
     configuration,
@@ -113,6 +117,61 @@ test("starts with beans and grows a player when it eats one", () => {
   assert.equal(game.beans.length, 0);
 });
 
+test("supports games with any player count from one through twelve", () => {
+  for (let playerCount = 1; playerCount <= 12; playerCount += 1) {
+    const configuration = new SnakeGameConfiguration();
+    configuration.width = 9;
+    configuration.height = 9;
+    configuration.minimumBeansPerGeneration = 0;
+    configuration.maximumBeansPerGeneration = 0;
+    configuration.beanGenerationIntervalTurns = 0;
+    configuration.beanGenerationMaxLimit = 10;
+    configuration.players = Array.from({ length: playerCount }, (_, index) => {
+      const column = index % 4;
+      const row = Math.floor(index / 4);
+      return player(
+        `player-${index + 1}`,
+        1 + column * 2,
+        1 + row * 2,
+        SnakeDirection.up
+      );
+    });
+
+    const game = new SnakeGame(configuration, null, new PlannedBeanGenerator([[]]));
+    registerPlayerDirections(game, Object.fromEntries(
+      configuration.players.map((definition) => [
+        definition.playerId,
+        [SnakeDirection.up],
+      ])
+    ));
+    game.start();
+    game.advanceTurn();
+
+    assert.equal(game.players.length, playerCount);
+    assert.equal(game.players.filter((snapshot) => snapshot.isAlive).length, playerCount);
+    assert.equal(game.isGameOver, false);
+  }
+});
+
+test("a single-player game ends only when its player is eliminated", () => {
+  const game = createGame([
+    player("player-1", 2, 2, SnakeDirection.left),
+  ]);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.left, SnakeDirection.left],
+  });
+  game.start();
+
+  assert.equal(game.isGameOver, false);
+  game.advanceTurn();
+  assert.equal(game.players[0].isAlive, true);
+  assert.equal(game.isGameOver, false);
+
+  game.advanceTurn();
+  assert.equal(game.players[0].isAlive, false);
+  assert.equal(game.isGameOver, true);
+});
+
 test("random bean generation uses distinct open cells inside the walls", () => {
   const configuration = new SnakeGameConfiguration();
   configuration.width = 9;
@@ -120,6 +179,7 @@ test("random bean generation uses distinct open cells inside the walls", () => {
   configuration.minimumBeansPerGeneration = 2;
   configuration.maximumBeansPerGeneration = 2;
   configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
   configuration.players = [
     player("player-1", 1, 1, SnakeDirection.right),
     player("player-2", 7, 7, SnakeDirection.left),
@@ -263,6 +323,7 @@ test("bean generation excludes previous body cells and neighbors of each current
   configuration.minimumBeansPerGeneration = 0;
   configuration.maximumBeansPerGeneration = 1;
   configuration.beanGenerationIntervalTurns = 1;
+  configuration.beanGenerationMaxLimit = 10;
   configuration.players = [player("player-1", 2, 3, SnakeDirection.right)];
   const generator = new RecordingBeanGenerator([[new GridPosition(5, 3)]]);
   const game = new SnakeGame(configuration, null, generator);
@@ -295,6 +356,95 @@ test("bean generation excludes previous body cells and neighbors of each current
       `head neighbor ${key} is blocked`,
     );
   }
+});
+
+test("turn bean generation never exceeds the configured bean limit", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 3;
+  configuration.maximumBeansPerGeneration = 3;
+  configuration.beanGenerationIntervalTurns = 2;
+  configuration.beanGenerationMaxLimit = 3;
+  configuration.players = [player("player-1", 2, 2, SnakeDirection.right)];
+  const generator = new RecordingBeanGenerator([
+    [
+      new GridPosition(4, 2),
+      new GridPosition(6, 6),
+      new GridPosition(7, 6),
+    ],
+    [new GridPosition(5, 4), new GridPosition(5, 5)],
+  ]);
+  const game = new SnakeGame(configuration, null, generator);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right],
+  });
+  game.start();
+
+  game.advanceTurn();
+  game.advanceTurn();
+
+  assert.equal(generator.calls[1].maximumCount, 1);
+  assert.equal(game.beans.length, configuration.beanGenerationMaxLimit);
+  assert.equal(game.beansGenerated, 4);
+});
+
+test("turn bean generation waits for the configured interval after a bean is eaten", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 1;
+  configuration.maximumBeansPerGeneration = 1;
+  configuration.beanGenerationIntervalTurns = 3;
+  configuration.beanGenerationMaxLimit = 10;
+  configuration.players = [player("player-1", 2, 2, SnakeDirection.right)];
+  const generator = new RecordingBeanGenerator([
+    [new GridPosition(4, 2)],
+    [new GridPosition(6, 6)],
+  ]);
+  const game = new SnakeGame(configuration, null, generator);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right, SnakeDirection.right],
+  });
+  game.start();
+
+  game.advanceTurn();
+  game.advanceTurn();
+  assert.equal(generator.calls.length, 1);
+  assert.equal(game.beans.length, 0);
+
+  game.advanceTurn();
+
+  assert.equal(generator.calls.length, 2);
+  assert.equal(game.beans.length, 1);
+  assert.equal(game.beansGenerated, 2);
+});
+
+test("turn bean generation responds to eating when the interval is zero", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 1;
+  configuration.maximumBeansPerGeneration = 1;
+  configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
+  configuration.players = [player("player-1", 2, 2, SnakeDirection.right)];
+  const generator = new RecordingBeanGenerator([
+    [new GridPosition(4, 2)],
+    [new GridPosition(6, 6)],
+  ]);
+  const game = new SnakeGame(configuration, null, generator);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right],
+  });
+  game.start();
+
+  game.advanceTurn();
+  game.advanceTurn();
+
+  assert.equal(generator.calls.length, 2);
+  assert.equal(game.beans.length, 1);
+  assert.equal(game.beansGenerated, 2);
 });
 
 test("the unique longest player survives a head-on collision", () => {
@@ -470,65 +620,76 @@ test("registerInput validates target player position existence and manages playe
   assert.throws(() => game.advanceTurn(), /尚未注册/);
 });
 
-test("SnakeGameBotBase inherits Input, owns Output, has no default algorithm, and subclasses decide via Output", () => {
-  const baseBot = new SnakeGameBotBase();
-  assert.equal(baseBot instanceof SnakeGameInput, true);
-  assert.equal(baseBot.output instanceof SnakeGameOutput, true);
-  assert.throws(() => baseBot.getDirection("player-1", SnakeDirection.right), /实现 getDirection/);
-
-  class BeanChasingBot extends SnakeGameBotBase {
-    getDirection(playerId, currentDirection) {
-      const me = this.output.players.find((item) => item.playerId === playerId);
-      const targetBean = this.output.beans[0];
-      if (!me || !targetBean) {
-        return currentDirection;
-      }
-      if (targetBean.x > me.position.x) {
-        return SnakeDirection.right;
-      }
-      if (targetBean.x < me.position.x) {
-        return SnakeDirection.left;
-      }
-      if (targetBean.y > me.position.y) {
-        return SnakeDirection.up;
-      }
-      if (targetBean.y < me.position.y) {
-        return SnakeDirection.down;
-      }
-      return currentDirection;
-    }
-  }
-
+test("SnakeGameBotContainer registers a bot with its player number and output", () => {
   const game = createGame(
     [
-      player("player-1", 2, 2, SnakeDirection.up),
-      player("player-2", 6, 6, SnakeDirection.left),
+      player("player-1", 2, 2, SnakeDirection.right),
+      player("player-2", 3, 2, SnakeDirection.up),
     ],
-    [[new GridPosition(4, 2)], []],
+    [[new GridPosition(4, 4)], []],
   );
 
-  const bot = new BeanChasingBot();
-  assert.throws(() => bot.registerToGame(game, "missing-player"), RangeError);
+  const bot = new SnakeGameBotExample();
+  const container = new SnakeGameBotContainer(bot);
+  assert.equal(container instanceof SnakeGameInput, true);
+  assert.equal(container.output instanceof SnakeGameOutput, true);
+  assert.throws(() => new SnakeGameBotContainer({ getDirection() {} }), /ISnakeGameBot/);
+  assert.throws(() => new ISnakeGameBot().getDirection(), /实现 getDirection/);
+  assert.throws(() => container.registerToGame(game, "missing-player"), RangeError);
+  assert.equal(container.isRegistered, false);
   assert.equal(bot.isRegistered, false);
-  assert.equal(bot.output.isRegistered, false);
+  assert.equal(container.output.isRegistered, false);
 
-  const botRegistration = bot.registerToGame(game, "player-1");
-  game.registerInput("player-2", new PlayerDirectionInput([SnakeDirection.left, SnakeDirection.left]));
+  const botRegistration = container.registerToGame(game, "player-1");
+  game.registerInput("player-2", new PlayerDirectionInput([SnakeDirection.up]));
+  assert.equal(container.isRegistered, true);
   assert.equal(bot.isRegistered, true);
-  assert.equal(bot.output.isRegistered, true);
+  assert.equal(bot.playerNumber, 1);
+  assert.equal(bot.output, container.output);
   assert.equal(game.hasRegisteredInput("player-1"), true);
 
   game.start();
   game.advanceTurn();
-  game.advanceTurn();
 
-  assert.equal(bot.output.turnCount, 2);
-  assert.equal(bot.output.players[0].length, 2);
-  assert.equal(bot.output.players[0].beansEaten, 1);
-  assert.deepEqual(bot.output.players[0].position, new GridPosition(4, 2));
+  assert.equal(bot.output.turnCount, 1);
+  assert.equal(bot.output.players[0].direction, SnakeDirection.up);
+  assert.deepEqual(bot.output.players[0].position, new GridPosition(2, 3));
 
   botRegistration.cancel();
+  assert.equal(container.isRegistered, false);
   assert.equal(bot.isRegistered, false);
-  assert.equal(bot.output.isRegistered, false);
+  assert.equal(container.output.isRegistered, false);
   assert.equal(game.hasRegisteredInput("player-1"), false);
+});
+
+test("SnakeGameBotContainer passes the correct one-based player number", () => {
+  const game = createGame([
+    player("player-1", 1, 1, SnakeDirection.up),
+    player("player-2", 4, 4, SnakeDirection.left),
+  ]);
+  const bot = new SnakeGameBotExample();
+  const container = new SnakeGameBotContainer(bot);
+  const botRegistration = container.registerToGame(game, 1);
+  game.registerInput("player-1", new PlayerDirectionInput([SnakeDirection.up]));
+  game.start();
+  game.advanceTurn();
+
+  assert.equal(bot.playerNumber, 2);
+  assert.equal(bot.output.players[1].isAlive, true);
+
+  botRegistration.cancel();
+});
+
+test("SnakeGameBotExample avoids moving into a wall", () => {
+  const game = createGame([
+    player("player-1", 1, 2, SnakeDirection.left),
+  ]);
+  const container = new SnakeGameBotContainer(new SnakeGameBotExample());
+  container.registerToGame(game, 0);
+  game.start();
+  game.advanceTurn();
+
+  assert.equal(game.players[0].isAlive, true);
+  assert.equal(game.players[0].direction, SnakeDirection.up);
+  assert.deepEqual(game.players[0].position, new GridPosition(1, 3));
 });

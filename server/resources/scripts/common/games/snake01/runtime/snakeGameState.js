@@ -18,6 +18,7 @@ export class SnakeGameState {
     this.minimumBeansPerGeneration = configuration.minimumBeansPerGeneration;
     this.maximumBeansPerGeneration = configuration.maximumBeansPerGeneration;
     this.beanGenerationIntervalTurns = configuration.beanGenerationIntervalTurns;
+    this.beanGenerationMaxLimit = configuration.beanGenerationMaxLimit;
     this.players = [];
     this.initialPlayers = [];
     this.beans = [];

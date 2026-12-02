@@ -12,6 +12,7 @@ export class SnakeGameConfiguration {
     this.minimumBeansPerGeneration = 0;
     this.maximumBeansPerGeneration = 0;
     this.beanGenerationIntervalTurns = 0;
+    this.beanGenerationMaxLimit = 10;
     this.players = [];
   }
 
@@ -22,6 +23,7 @@ export class SnakeGameConfiguration {
     configuration.minimumBeansPerGeneration = value.minimumBeansPerGeneration;
     configuration.maximumBeansPerGeneration = value.maximumBeansPerGeneration;
     configuration.beanGenerationIntervalTurns = value.beanGenerationIntervalTurns;
+    configuration.beanGenerationMaxLimit = value.beanGenerationMaxLimit;
     configuration.players = Array.isArray(value.players)
       ? value.players.map(SnakePlayerDefinition.fromObject)
       : value.players;

@@ -38,7 +38,7 @@ body {
 
 .user-bar-content {
   display: flex;
-  width: min(100%, 1050px);
+  width: min(100%, 1260px);
   min-height: 38px;
   align-items: center;
   justify-content: space-between;
@@ -104,7 +104,7 @@ button {
 }
 
 .game-page {
-  width: min(100%, 1050px);
+  width: min(100%, 1260px);
   margin: 0 auto;
 }
 
@@ -133,17 +133,74 @@ button {
 
 .game-layout {
   display: grid;
-  grid-template-columns: minmax(0, 640px) minmax(230px, 1fr);
+  grid-template-columns: minmax(220px, 250px) minmax(0, 640px) minmax(230px, 1fr);
   align-items: start;
   gap: 22px;
 }
 
+.settings-panel,
 .board-panel,
 .info-panel {
   border: 1px solid #d5dfd4;
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 8px 24px rgb(34 61 43 / 8%);
+}
+
+.settings-panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+.settings-panel h2 {
+  margin: 0;
+  color: #1c3e2d;
+  font-size: 1.08rem;
+}
+
+.settings-form {
+  display: grid;
+  gap: 12px;
+}
+
+.setting-field {
+  display: grid;
+  gap: 5px;
+}
+
+.setting-field label {
+  color: #304c38;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.setting-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #b7c8b9;
+  border-radius: 6px;
+  color: #23332c;
+  background: #fff;
+  font: inherit;
+}
+
+.setting-field input:focus-visible {
+  outline: 3px solid #f0bb58;
+  outline-offset: 2px;
+}
+
+.setting-field input:disabled {
+  background: #f2f6f0;
+  color: #66756a;
+  cursor: not-allowed;
+}
+
+.settings-hint {
+  margin: 2px 0 0;
+  color: #657369;
+  font-size: 0.84rem;
+  line-height: 1.5;
 }
 
 .board-panel {
@@ -400,7 +457,7 @@ noscript {
   color: #9b352d;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 1080px) {
   body {
     padding: 20px 12px 30px;
   }
@@ -420,7 +477,11 @@ noscript {
   }
 
   .game-board {
-    max-width: 560px;
+    max-width: 600px;
+  }
+
+  .settings-form {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   }
 
   .info-panel {

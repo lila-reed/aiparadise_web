@@ -29,6 +29,7 @@ export class SnakeReplayDatasetFactory {
     dataset.minimumBeansPerGeneration = state.minimumBeansPerGeneration;
     dataset.maximumBeansPerGeneration = state.maximumBeansPerGeneration;
     dataset.beanGenerationIntervalTurns = state.beanGenerationIntervalTurns;
+    dataset.beanGenerationMaxLimit = state.beanGenerationMaxLimit;
     dataset.isGameStarted = state.isGameStarted;
     dataset.isGameOver = state.isGameOver;
     dataset.turnCount = state.turnCount;
@@ -125,6 +126,7 @@ export class SnakeReplayDatasetFactory {
     configuration.minimumBeansPerGeneration = dataset.minimumBeansPerGeneration;
     configuration.maximumBeansPerGeneration = dataset.maximumBeansPerGeneration;
     configuration.beanGenerationIntervalTurns = dataset.beanGenerationIntervalTurns;
+    configuration.beanGenerationMaxLimit = dataset.beanGenerationMaxLimit;
     configuration.players = dataset.players.map((player) => {
       if (player === null) {
         throw new TypeError("录像数据集包含空玩家定义。");

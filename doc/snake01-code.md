@@ -14,7 +14,7 @@ Snake01 的 JavaScript 实现使用原生 ECMAScript Modules，不依赖 Unity�
 - `index.js`：公开模块入口。
 - `test`：使用 Node.js 内建测试运行器的行为测试。
 
-游戏输入、输出、Bot、规则集、豆子生成器和 JSON 序列化器均以 class 契约表示。`SnakeGameInput` 按目标玩家位置注册到 `SnakeGame`；任意数量的 `SnakeGameOutput` 可直接注册到 `SnakeGame` 读取只读状态与订阅事件；`SnakeGameBotBase` 继承 `SnakeGameInput` 并持有自己的 `SnakeGameOutput` 实例，支持同时注册二者并由子类实现决策算法。
+游戏输入、输出、Bot、规则集、豆子生成器和 JSON 序列化器均以 class 契约表示。`SnakeGameInput` 按目标玩家位置注册到 `SnakeGame`；任意数量的 `SnakeGameOutput` 可直接注册到 `SnakeGame` 读取只读状态与订阅事件；`SnakeGameBotContainer` 继承 `SnakeGameInput`，并将一个 `ISnakeGameBot` 与自己的 `SnakeGameOutput` 绑定。Bot 只通过容器注册时接收的 1 起始玩家编号和只读输出对象进行决策。`SnakeGameBotExample` 展示了基于玩家快照避开墙和蛇身、并优先接近豆子的基本算法。
 
 ## 使用示例
 
@@ -45,6 +45,7 @@ configuration.height = 15;
 configuration.minimumBeansPerGeneration = 1;
 configuration.maximumBeansPerGeneration = 3;
 configuration.beanGenerationIntervalTurns = 5;
+configuration.beanGenerationMaxLimit = 10;
 configuration.players = [
   new SnakePlayerDefinition(
     "player-1",

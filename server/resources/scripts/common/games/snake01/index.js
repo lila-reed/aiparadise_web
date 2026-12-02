@@ -3,7 +3,9 @@
 export { JsonSerializer } from "./jsonSerializer.js";
 export { NativeJsonSerializer } from "./nativeJsonSerializer.js";
 export { SnakeGame } from "./snakeGame.js";
-export { SnakeGameBotBase } from "./snakeGameBotBase.js";
+export { ISnakeGameBot } from "./iSnakeGameBot.js";
+export { SnakeGameBotContainer } from "./snakeGameBotContainer.js";
+export { SnakeGameBotExample } from "./snakeGameBotExample.js";
 export { SnakeGameInput } from "./snakeGameInput.js";
 export { SnakeGameOutput } from "./snakeGameOutput.js";
 

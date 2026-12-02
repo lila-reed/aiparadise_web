@@ -14,18 +14,30 @@ export class SnakeBeanGenerationService {
   }
 
   generateAndApply(state) {
+    const remainingBeanCapacity = state.beanGenerationMaxLimit - state.beans.length;
+    if (remainingBeanCapacity <= 0) {
+      return [];
+    }
+
+    const maximumCount = Math.min(
+      state.maximumBeansPerGeneration,
+      remainingBeanCapacity
+    );
     const emptyCells = state.findEmptyCells();
     const context = new SnakeBeanGenerationContext(
       state.width,
       state.height,
       state.turnCount,
-      state.minimumBeansPerGeneration,
-      state.maximumBeansPerGeneration,
+      Math.min(state.minimumBeansPerGeneration, maximumCount),
+      maximumCount,
       emptyCells
     );
     const generatedBeans = this._generator.generateBeans(context);
     if (!Array.isArray(generatedBeans)) {
       throw new TypeError("豆子生成器必须返回位置数组。");
+    }
+    if (generatedBeans.length > maximumCount) {
+      throw new RangeError("豆子生成器返回数量超过当前可生成上限。");
     }
 
     const availableCells = new Set(emptyCells.map((position) => position.toKey()));

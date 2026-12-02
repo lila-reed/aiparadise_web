@@ -9,6 +9,8 @@ const minimumBoardSize = 3;
 const wallThickness = 1;
 const maximumBoardCellCount = 2147483647;
 const maximumBeanCount = 2147483647;
+const maxBeanLimit = 2147483647;
+const minBeanLimit = 3;
 
 /**
  * 验证游戏配置完整性、玩家标识和初始位置。
@@ -39,6 +41,12 @@ export class SnakeGameConfigurationValidator {
       || configuration.beanGenerationIntervalTurns > maximumBoardCellCount
       || configuration.beanGenerationIntervalTurns < 0) {
       throw new RangeError("豆子生成间隔不能为负数。");
+    }
+
+    if (!Number.isSafeInteger(configuration.beanGenerationMaxLimit)
+      || configuration.beanGenerationMaxLimit > maxBeanLimit
+      || configuration.beanGenerationMaxLimit < minBeanLimit) {
+      throw new RangeError("最大豆子数量范围无效。");
     }
 
     if (!Array.isArray(configuration.players) || configuration.players.length === 0) {

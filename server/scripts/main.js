@@ -1,4 +1,4 @@
-﻿const fs = require('node:fs');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const authConfig = require('../config/auth.json');
@@ -30,12 +30,15 @@ const HTTP_METHOD_HEAD = 'HEAD';
 const HTTP_METHOD_PATCH = 'PATCH';
 
 const HTTP_HEADER_ALLOW = 'Allow';
+const HTTP_HEADER_CACHE_CONTROL = 'Cache-Control';
 const HTTP_HEADER_CONTENT_LENGTH = 'Content-Length';
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
 const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
 const HTTP_HEADER_LOCATION = 'Location';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
+const NO_STORE_CACHE_CONTROL = 'no-store';
+const NO_STORE_EXTENSIONS = new Set(['.html', '.htm', '.js', '.css']);
 
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
 const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';
@@ -123,11 +126,16 @@ async function serveResource(request, response, realResourceRoot) {
     return;
   }
 
-  response.writeHead(mainConfig.successStatusCode, {
+  const extension = path.extname(requestedPath).toLowerCase();
+  const responseHeaders = {
     [HTTP_HEADER_CONTENT_LENGTH]: stats.size,
-    [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[path.extname(requestedPath).toLowerCase()] || mainConfig.defaultContentType,
+    [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[extension] || mainConfig.defaultContentType,
     [HTTP_HEADER_LAST_MODIFIED]: stats.mtime.toUTCString(),
-  });
+  };
+  if (NO_STORE_EXTENSIONS.has(extension)) {
+    responseHeaders[HTTP_HEADER_CACHE_CONTROL] = NO_STORE_CACHE_CONTROL;
+  }
+  response.writeHead(mainConfig.successStatusCode, responseHeaders);
 
   if (request.method === HTTP_METHOD_HEAD) {
     response.end();

@@ -46,6 +46,9 @@ configuration.minimumBeansPerGeneration = 1;
 configuration.maximumBeansPerGeneration = 3;
 configuration.beanGenerationIntervalTurns = 5;
 configuration.beanGenerationMaxLimit = 10;
+configuration.maximumHealth = 100;
+configuration.beanHealthRestore = 10;
+configuration.healthCostPerTurn = 1;
 configuration.players = [
   new SnakePlayerDefinition(
     "player-1",
@@ -72,7 +75,13 @@ replay.start();
 replay.advanceTurn();
 ```
 
+每名玩家开局生命值等于 `maximumHealth`。每回合结算时扣除 `healthCostPerTurn`，吃到豆子后回复 `beanHealthRestore`，生命值不会超过最大值；生命值降至 0 时玩家出局。录像数据会记录生命值配置和逐回合玩家生命值。
+
 `advanceTurn` 在普通模式中会向每个存活玩家已注册的 `SnakeGameInput` 请求方向；回放模式无需注册输入，逐回合恢复录像快照，并按原顺序重新发布生命周期事件。
+
+浏览器页面在对局结束后可导出完整录像 JSON；在开始游戏前可载入已结束对局的 JSON 文件进行回放。录像包含开局配置、初始豆子、逐回合玩家方向与位置结果、豆子位置快照及生成事件。结尾的 `importantEvents` 列表是面向阅读的事件摘要，不参与回放校验；吃豆、淘汰和游戏结束事件仍由 `SnakeGameOutput` 在回放时按原回合重新派发。
+
+重要事件包括吃豆坐标和实际生命值回复、玩家淘汰原因、以及游戏结束时的胜者，并记录发生回合。浏览器页面会将这些事件追加显示在右侧的滚动记录框中。
 
 ## 验证
 

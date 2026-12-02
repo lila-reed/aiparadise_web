@@ -7,7 +7,7 @@ import { SnakePlayerDefinition } from "../dataStructures/snakePlayerDefinition.j
  * 保存单个玩家的可变运行状态，仅由游戏运行时组件管理。
  */
 export class SnakePlayerState {
-  constructor(definition) {
+  constructor(definition, maximumHealth) {
     if (!(definition instanceof SnakePlayerDefinition)) {
       throw new TypeError("玩家状态必须由有效的玩家定义创建。");
     }
@@ -16,6 +16,7 @@ export class SnakePlayerState {
     this.direction = definition.initialDirection;
     this.segments = [definition.initialPosition];
     this.isAlive = true;
+    this.health = maximumHealth;
     this.survivalTurns = 0;
     this.beansEaten = 0;
     this.eliminatedPlayers = 0;
@@ -37,6 +38,7 @@ export class SnakePlayerState {
     this.isAlive = snapshot.isAlive;
     this.position = new GridPosition(snapshot.x, snapshot.y);
     this.direction = snapshot.direction;
+    this.health = snapshot.health;
     this._recordedLength = snapshot.length;
     this.segments = snapshot.segments.map((position) => position.toGridPosition());
     this.survivalTurns = snapshot.survivalTurns;

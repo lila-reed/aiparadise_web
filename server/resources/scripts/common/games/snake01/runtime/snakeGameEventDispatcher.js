@@ -1,6 +1,7 @@
 "use strict";
 
 import { GridPosition } from "../dataStructures/gridPosition.js";
+import { SnakeEliminationReason } from "../dataStructures/snakeEliminationReason.js";
 import { SnakeReplayEventRecord } from "../dataStructures/snakeReplayEventRecord.js";
 import { SnakeReplayEventType } from "../dataStructures/snakeReplayEventType.js";
 import { SnakeBeanGeneratedEvent } from "../events/snakeBeanGeneratedEvent.js";
@@ -60,6 +61,7 @@ export class SnakeGameEventDispatcher {
     record.playerId = gameEvent.playerId;
     record.x = gameEvent.position.x;
     record.y = gameEvent.position.y;
+    record.healthRestored = gameEvent.healthRestored ?? 0;
     this._publish(record);
   }
 
@@ -70,6 +72,8 @@ export class SnakeGameEventDispatcher {
     record.playerId = gameEvent.playerId;
     record.x = gameEvent.position.x;
     record.y = gameEvent.position.y;
+    record.eliminationReason =
+      gameEvent.eliminationReason ?? SnakeEliminationReason.unknown;
     record.relatedPlayerIds = [...gameEvent.killerPlayerIds];
     this._publish(record);
   }
@@ -137,7 +141,8 @@ export class SnakeGameEventDispatcher {
         gameEvent = new SnakePlayerAteBeanEvent(
           record.turnNumber,
           record.playerId,
-          new GridPosition(record.x, record.y)
+          new GridPosition(record.x, record.y),
+          record.healthRestored
         );
         break;
       case SnakeReplayEventType.playerEliminated:
@@ -145,7 +150,8 @@ export class SnakeGameEventDispatcher {
           record.turnNumber,
           record.playerId,
           new GridPosition(record.x, record.y),
-          [...record.relatedPlayerIds]
+          [...record.relatedPlayerIds],
+          record.eliminationReason
         );
         break;
       case SnakeReplayEventType.gameEnded:

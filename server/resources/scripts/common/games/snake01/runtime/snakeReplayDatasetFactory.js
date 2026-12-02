@@ -2,6 +2,8 @@
 
 import { GridPosition } from "../dataStructures/gridPosition.js";
 import { SnakeDirection } from "../dataStructures/snakeDirection.js";
+import { SnakeEliminationReason } from "../dataStructures/snakeEliminationReason.js";
+import { SnakeImportantEventRecord } from "../dataStructures/snakeImportantEventRecord.js";
 import { SnakeGameConfiguration } from "../dataStructures/snakeGameConfiguration.js";
 import { SnakePlayerDefinition } from "../dataStructures/snakePlayerDefinition.js";
 import { SnakePlayerTurnRecord } from "../dataStructures/snakePlayerTurnRecord.js";
@@ -30,6 +32,9 @@ export class SnakeReplayDatasetFactory {
     dataset.maximumBeansPerGeneration = state.maximumBeansPerGeneration;
     dataset.beanGenerationIntervalTurns = state.beanGenerationIntervalTurns;
     dataset.beanGenerationMaxLimit = state.beanGenerationMaxLimit;
+    dataset.maximumHealth = state.maximumHealth;
+    dataset.beanHealthRestore = state.beanHealthRestore;
+    dataset.healthCostPerTurn = state.healthCostPerTurn;
     dataset.isGameStarted = state.isGameStarted;
     dataset.isGameOver = state.isGameOver;
     dataset.turnCount = state.turnCount;
@@ -39,6 +44,13 @@ export class SnakeReplayDatasetFactory {
     dataset.initialBeansEaten = 0;
     dataset.turns = state.turnHistory.createReplaySnapshot();
     dataset.events = events.map((gameEvent) => gameEvent.clone());
+    dataset.importantEvents = events
+      .filter((gameEvent) => (
+        gameEvent.type === SnakeReplayEventType.playerAteBean
+          || gameEvent.type === SnakeReplayEventType.playerEliminated
+          || gameEvent.type === SnakeReplayEventType.gameEnded
+      ))
+      .map(SnakeImportantEventRecord.fromReplayEvent);
 
     for (const player of state.initialPlayers) {
       const definition = new SnakeReplayPlayerDefinition();
@@ -73,6 +85,7 @@ export class SnakeReplayDatasetFactory {
       playerState.segments = snapshot.segments.map(
         (segment) => new SnakeReplayGridPosition(segment.x, segment.y)
       );
+      playerState.health = snapshot.health;
       playerState.survivalTurns = snapshot.survivalTurns;
       playerState.beansEaten = snapshot.beansEaten;
       playerState.eliminatedPlayers = snapshot.eliminatedPlayers;
@@ -91,7 +104,9 @@ export class SnakeReplayDatasetFactory {
       replayPlayerTurn.toY = playerTurn.toPosition.y;
       replayPlayerTurn.direction = playerTurn.direction;
       replayPlayerTurn.ateBean = playerTurn.ateBean;
+      replayPlayerTurn.healthRestored = playerTurn.healthRestored;
       replayPlayerTurn.wasEliminated = playerTurn.wasEliminated;
+      replayPlayerTurn.eliminationReason = playerTurn.eliminationReason;
       replayPlayerTurn.eliminatedPlayerIds = [...playerTurn.eliminatedPlayerIds];
       replayTurn.playerTurns.push(replayPlayerTurn);
     }
@@ -108,7 +123,9 @@ export class SnakeReplayDatasetFactory {
       turnRecord.toPosition = new GridPosition(playerTurn.toX, playerTurn.toY);
       turnRecord.direction = playerTurn.direction;
       turnRecord.ateBean = playerTurn.ateBean;
+      turnRecord.healthRestored = playerTurn.healthRestored;
       turnRecord.wasEliminated = playerTurn.wasEliminated;
+      turnRecord.eliminationReason = playerTurn.eliminationReason;
       turnRecord.eliminatedPlayerIds = [...playerTurn.eliminatedPlayerIds];
       return turnRecord;
     });
@@ -127,6 +144,9 @@ export class SnakeReplayDatasetFactory {
     configuration.maximumBeansPerGeneration = dataset.maximumBeansPerGeneration;
     configuration.beanGenerationIntervalTurns = dataset.beanGenerationIntervalTurns;
     configuration.beanGenerationMaxLimit = dataset.beanGenerationMaxLimit;
+    configuration.maximumHealth = dataset.maximumHealth;
+    configuration.beanHealthRestore = dataset.beanHealthRestore;
+    configuration.healthCostPerTurn = dataset.healthCostPerTurn;
     configuration.players = dataset.players.map((player) => {
       if (player === null) {
         throw new TypeError("录像数据集包含空玩家定义。");
@@ -283,6 +303,16 @@ export class SnakeReplayDatasetFactory {
           throw new RangeError("录像玩家事件引用了无效回合或玩家。");
         }
       }
+      if (gameEvent.type === SnakeReplayEventType.playerAteBean
+        && (!Number.isSafeInteger(gameEvent.healthRestored)
+          || gameEvent.healthRestored < 0
+          || gameEvent.healthRestored > dataset.beanHealthRestore)) {
+        throw new RangeError("录像吃豆事件包含无效生命值回复。");
+      }
+      if (gameEvent.type === SnakeReplayEventType.playerEliminated
+        && !SnakeEliminationReason.isValid(gameEvent.eliminationReason)) {
+        throw new RangeError("录像淘汰事件包含无效淘汰原因。");
+      }
       previousTurnNumber = gameEvent.turnNumber;
     }
 
@@ -346,6 +376,10 @@ export class SnakeReplayDatasetFactory {
         || !Number.isSafeInteger(player.y)
         || !Number.isSafeInteger(player.length)
         || player.length < 1
+        || !Number.isSafeInteger(player.health)
+        || player.health < 0
+        || player.health > dataset.maximumHealth
+        || (player.isAlive && player.health === 0)
         || typeof player.isAlive !== "boolean"
         || typeof player.isWinner !== "boolean"
         || !Number.isSafeInteger(player.survivalTurns)
@@ -391,6 +425,13 @@ export class SnakeReplayDatasetFactory {
         || playerTurn.playerId.length === 0
         || !configuredPlayerIds.has(playerTurn.playerId)
         || movedPlayerIds.has(playerTurn.playerId)
+        || typeof playerTurn.ateBean !== "boolean"
+        || typeof playerTurn.wasEliminated !== "boolean"
+        || !Number.isSafeInteger(playerTurn.healthRestored)
+        || playerTurn.healthRestored < 0
+        || playerTurn.healthRestored > dataset.beanHealthRestore
+        || (!playerTurn.ateBean && playerTurn.healthRestored !== 0)
+        || !SnakeEliminationReason.isValid(playerTurn.eliminationReason)
         || !SnakeDirection.isValid(playerTurn.direction)
         || !Number.isSafeInteger(playerTurn.fromX)
         || !Number.isSafeInteger(playerTurn.fromY)
@@ -433,8 +474,7 @@ export class SnakeReplayDatasetFactory {
       }
       if (playerTurn.fromX !== expectedFromPosition.x
         || playerTurn.fromY !== expectedFromPosition.y
-        || !SnakeReplayDatasetFactory._isDirectionConsistent(playerTurn)
-        || (playerTurn.ateBean && playerTurn.wasEliminated)) {
+        || !SnakeReplayDatasetFactory._isDirectionConsistent(playerTurn)) {
         throw new RangeError("录像玩家移动方向或结果不一致。");
       }
     }

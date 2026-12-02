@@ -1,12 +1,17 @@
 import {
   GridPosition,
+  NativeJsonSerializer,
   RandomBeanGenerator,
   SnakeDirection,
   SnakeGame,
+  SnakeGameBotContainer,
+  SnakeGameBotExample,
   SnakeGameConfiguration,
   SnakeGameInput,
   SnakeGameOutput,
+  SnakeEliminationReason,
   SnakePlayerDefinition,
+  SnakeReplayDataset,
   SnakeReplayEventType,
 } from "../../../common/games/snake01/index.js";
 
@@ -20,15 +25,29 @@ const MIN_BEAN_INTERVAL_TURNS = 0;
 const MAX_BEAN_INTERVAL_TURNS = 1000;
 const MIN_BEAN_LIMIT_TURNS = 10;
 const MAX_BEAN_LIMIT_TURNS = 1000;
-const SYMMETRIC_EDGE_THRESHOLD = 7;
-const DEFAULT_INNER_OFFSET = 2;
-const COMPACT_INNER_OFFSET = 1;
+const MAX_HEALTH_VALUE = 2147483647;
+const DEFAULT_MAXIMUM_HEALTH = 100;
+const MIN_PLAYER_COUNT = 1;
+const MAX_PLAYER_COUNT = 12;
 const IMAGE_ROOT = "/image/snake01";
-const PLAYER_IMAGES = [1, 2];
+const PLAYER_IMAGES = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const BEAN_IMAGES = [1, 2, 3];
-const PLAYER_ONE_ID = "player-1";
-const PLAYER_TWO_ID = "player-2";
-const PLAYER_COUNT = 2;
+const PLAYER_TYPE_BOT = "bot";
+const PLAYER_TYPE_LOCAL_ONE = "local-player-1";
+const PLAYER_TYPE_LOCAL_TWO = "local-player-2";
+const PLAYER_ID_PREFIX = "player-";
+const PLAYER_TYPE_OPTIONS = [
+  [PLAYER_TYPE_BOT, "机器人"],
+  [PLAYER_TYPE_LOCAL_ONE, "本机玩家 1"],
+  [PLAYER_TYPE_LOCAL_TWO, "本机玩家 2"],
+];
+const ELIMINATION_REASON_LABELS = Object.freeze({
+  [SnakeEliminationReason.wallCollision]: "撞墙",
+  [SnakeEliminationReason.bodyCollision]: "撞到蛇身",
+  [SnakeEliminationReason.headCollision]: "头部碰撞",
+  [SnakeEliminationReason.healthDepleted]: "生命值耗尽",
+  [SnakeEliminationReason.unknown]: "原因不明",
+});
 const INITIAL_PLAYER_ONE_DIRECTION = SnakeDirection.right;
 const INITIAL_PLAYER_TWO_DIRECTION = SnakeDirection.left;
 const INITIAL_TURN_COUNT_TEXT = "0";
@@ -130,6 +149,11 @@ class Snake01Page {
   startButton;
   pauseButton;
   restartButton;
+  exportButton;
+  replayButton;
+  replayFileInput;
+  exportDialog;
+  exportTextArea;
   speedSelect;
   widthInput;
   heightInput;
@@ -137,10 +161,19 @@ class Snake01Page {
   maxBeansInput;
   beanIntervalInput;
   beanLimitInput;
+  maximumHealthInput;
+  beanHealthRestoreInput;
+  healthCostPerTurnInput;
+  playerCountSelect;
+  playerTypeFields;
+  playerCardList;
+  playerCardTemplate;
+  importantEventLog;
   turnCountElement;
   beansEatenElement;
   playerStatusElements;
   playerLengthElements;
+  playerHealthElements;
   playerBeansElements;
   playerTurnsElements;
   playerEliminationsElements;
@@ -150,6 +183,8 @@ class Snake01Page {
   player1Input;
   player2Input;
   inputControllers;
+  playerTypeSelects;
+  botRegistrations;
   game;
   output;
   timer;
@@ -158,6 +193,7 @@ class Snake01Page {
   boardHeight;
   hasStarted;
   isRunning;
+  isReplayMode;
 
   constructor() {
     this.board = document.querySelector("#game-board");
@@ -165,6 +201,11 @@ class Snake01Page {
     this.startButton = document.querySelector("#start-game");
     this.pauseButton = document.querySelector("#pause-game");
     this.restartButton = document.querySelector("#restart-game");
+    this.exportButton = document.querySelector("#export-game");
+    this.replayButton = document.querySelector("#replay-game");
+    this.replayFileInput = document.querySelector("#replay-file");
+    this.exportDialog = document.querySelector("#replay-export-dialog");
+    this.exportTextArea = document.querySelector("#replay-export-json");
     this.speedSelect = document.querySelector("#turn-speed");
     this.widthInput = document.querySelector("#config-width");
     this.heightInput = document.querySelector("#config-height");
@@ -172,20 +213,22 @@ class Snake01Page {
     this.maxBeansInput = document.querySelector("#config-max-beans");
     this.beanIntervalInput = document.querySelector("#config-bean-interval");
     this.beanLimitInput = document.querySelector("#config-bean-limit");
+    this.maximumHealthInput = document.querySelector("#config-maximum-health");
+    this.beanHealthRestoreInput = document.querySelector("#config-bean-health-restore");
+    this.healthCostPerTurnInput = document.querySelector("#config-health-cost-per-turn");
+    this.playerCountSelect = document.querySelector("#config-player-count");
+    this.playerTypeFields = document.querySelector("#player-type-fields");
+    this.playerCardList = document.querySelector("#player-cards");
+    this.playerCardTemplate = document.querySelector("#player-card-template");
+    this.importantEventLog = document.querySelector("#important-event-log");
     this.turnCountElement = document.querySelector("#turn-count");
     this.beansEatenElement = document.querySelector("#beans-eaten");
     this.playerStatusElements = [];
     this.playerLengthElements = [];
+    this.playerHealthElements = [];
     this.playerBeansElements = [];
     this.playerTurnsElements = [];
     this.playerEliminationsElements = [];
-    for (let number = 1; number <= PLAYER_COUNT; number += 1) {
-      this.playerStatusElements.push(document.querySelector(`#player-${number}-status`));
-      this.playerLengthElements.push(document.querySelector(`#player-${number}-length`));
-      this.playerBeansElements.push(document.querySelector(`#player-${number}-beans`));
-      this.playerTurnsElements.push(document.querySelector(`#player-${number}-turns`));
-      this.playerEliminationsElements.push(document.querySelector(`#player-${number}-eliminations`));
-    }
     this.settingsInputs = [
       this.widthInput,
       this.heightInput,
@@ -193,12 +236,18 @@ class Snake01Page {
       this.maxBeansInput,
       this.beanIntervalInput,
       this.beanLimitInput,
+      this.maximumHealthInput,
+      this.beanHealthRestoreInput,
+      this.healthCostPerTurnInput,
+      this.playerCountSelect,
     ];
     this.cells = new Map();
     this.beanImageByPosition = new Map();
     this.player1Input = new WasdSnakeGameInput(INITIAL_PLAYER_ONE_DIRECTION);
     this.player2Input = new ArrowKeySnakeGameInput(INITIAL_PLAYER_TWO_DIRECTION);
     this.inputControllers = [this.player1Input, this.player2Input];
+    this.playerTypeSelects = [];
+    this.botRegistrations = [];
     this.game = null;
     this.output = null;
     this.timer = null;
@@ -207,15 +256,21 @@ class Snake01Page {
     this.boardHeight = DEFAULT_BOARD_HEIGHT;
     this.hasStarted = false;
     this.isRunning = false;
+    this.isReplayMode = false;
 
     this.startButton.addEventListener("click", () => this.startGame());
     this.pauseButton.addEventListener("click", () => this.togglePause());
     this.restartButton.addEventListener("click", () => this.resetToSetup());
+    this.exportButton.addEventListener("click", () => this.showReplayExport());
+    this.replayButton.addEventListener("click", () => this.replayFileInput.click());
+    this.replayFileInput.addEventListener("change", () => this.loadReplayFile());
     this.speedSelect.addEventListener("change", () => this.applySpeed());
     this.widthInput.addEventListener("input", () => this.previewBoardDimensions());
     this.heightInput.addEventListener("input", () => this.previewBoardDimensions());
+    this.playerCountSelect.addEventListener("change", () => this.updatePlayerSetup());
     document.addEventListener("keydown", (event) => this.handleKeyDown(event));
 
+    this.updatePlayerSetup();
     this.resetToSetup();
   }
 
@@ -272,6 +327,167 @@ class Snake01Page {
     return Number.isSafeInteger(parsed) ? parsed : null;
   }
 
+  /**
+   * 根据人数选择更新玩家类型选项与玩家信息卡片。
+   * @returns {void}
+   */
+  updatePlayerSetup() {
+    const previousTypes = this.playerTypeSelects.map((select) => select.value);
+    const playerCount = this.parseIntegerInput(this.playerCountSelect);
+    if (playerCount === null
+      || playerCount < MIN_PLAYER_COUNT
+      || playerCount > MAX_PLAYER_COUNT) {
+      throw new RangeError(`玩家人数必须是 ${MIN_PLAYER_COUNT} 到 ${MAX_PLAYER_COUNT} 之间的整数。`);
+    }
+
+    this.playerTypeFields.replaceChildren();
+    this.playerTypeSelects = [];
+    for (let index = 0; index < playerCount; index += 1) {
+      const playerNumber = index + 1;
+      const field = document.createElement("div");
+      field.className = "player-type-field";
+      const label = document.createElement("label");
+      label.htmlFor = `player-${playerNumber}-type`;
+      label.textContent = `玩家 ${playerNumber} 类型`;
+      const select = document.createElement("select");
+      select.id = label.htmlFor;
+      select.setAttribute("aria-label", label.textContent);
+      for (const [value, text] of PLAYER_TYPE_OPTIONS) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        select.append(option);
+      }
+      select.value = previousTypes[index] ?? PLAYER_TYPE_BOT;
+      select.addEventListener("change", () => this.handlePlayerTypeChange(select));
+      field.append(label, select);
+      this.playerTypeFields.append(field);
+      this.playerTypeSelects.push(select);
+    }
+    this.renderPlayerCards(playerCount);
+  }
+
+  /**
+   * 验证本机玩家类型唯一，并同步更新玩家控制方式标签。
+   * @param {HTMLSelectElement} select 刚刚更改的玩家类型选择框。
+   * @returns {void}
+   */
+  handlePlayerTypeChange(select) {
+    if (select.value !== PLAYER_TYPE_BOT
+      && this.playerTypeSelects.some(
+        (otherSelect) => otherSelect !== select && otherSelect.value === select.value
+      )) {
+      const selectedType = PLAYER_TYPE_OPTIONS.find(([value]) => value === select.value);
+      window.alert(`${selectedType[1]}已分配给其他玩家。`);
+      select.value = PLAYER_TYPE_BOT;
+    }
+    this.updatePlayerControlLabels();
+  }
+
+  /**
+   * 按玩家人数创建状态卡片和对应的统计元素引用。
+   * @param {number} playerCount 当前玩家人数。
+   * @returns {void}
+   */
+  renderPlayerCards(playerCount) {
+    this.playerCardList.replaceChildren();
+    this.playerStatusElements = [];
+    this.playerLengthElements = [];
+    this.playerHealthElements = [];
+    this.playerBeansElements = [];
+    this.playerTurnsElements = [];
+    this.playerEliminationsElements = [];
+
+    for (let index = 0; index < playerCount; index += 1) {
+      const fragment = this.playerCardTemplate.content.cloneNode(true);
+      const card = fragment.querySelector(".player-card");
+      const playerNumber = index + 1;
+      card.style.setProperty(
+        "--player-color",
+        `var(--snake-color-${(index % MAX_PLAYER_COUNT) + 1})`
+      );
+      card.querySelector(".player-label").textContent = `玩家 ${playerNumber}`;
+      card.querySelector(".player-status").id = `player-${playerNumber}-status`;
+      card.querySelector('[data-stat="length"]').id = `player-${playerNumber}-length`;
+      card.querySelector('[data-stat="health"]').id = `player-${playerNumber}-health`;
+      card.querySelector('[data-stat="beans"]').id = `player-${playerNumber}-beans`;
+      card.querySelector('[data-stat="turns"]').id = `player-${playerNumber}-turns`;
+      card.querySelector('[data-stat="eliminations"]').id =
+        `player-${playerNumber}-eliminations`;
+      this.playerStatusElements.push(card.querySelector(".player-status"));
+      this.playerLengthElements.push(card.querySelector('[data-stat="length"]'));
+      this.playerHealthElements.push(card.querySelector('[data-stat="health"]'));
+      this.playerBeansElements.push(card.querySelector('[data-stat="beans"]'));
+      this.playerTurnsElements.push(card.querySelector('[data-stat="turns"]'));
+      this.playerEliminationsElements.push(card.querySelector('[data-stat="eliminations"]'));
+      this.playerCardList.append(fragment);
+    }
+    this.updatePlayerControlLabels();
+    this.resetStatsDisplay();
+  }
+
+  /**
+   * 将每个玩家选中的控制类型显示在状态卡片上。
+   * @returns {void}
+   */
+  updatePlayerControlLabels() {
+    const cards = this.playerCardList.querySelectorAll(".player-card");
+    for (let index = 0; index < cards.length; index += 1) {
+      const type = this.playerTypeSelects[index]?.value ?? PLAYER_TYPE_BOT;
+      const controlText = this.isReplayMode
+        ? "录像"
+        : type === PLAYER_TYPE_LOCAL_ONE
+          ? "W A S D"
+          : type === PLAYER_TYPE_LOCAL_TWO
+            ? "方向键"
+            : "机器人";
+      cards[index].querySelector(".player-controls").textContent = controlText;
+    }
+  }
+
+  /**
+   * 在棋盘内为所有玩家生成互不重叠的初始位置和朝向。
+   * @param {number} width 棋盘宽度。
+   * @param {number} height 棋盘高度。
+   * @param {number} playerCount 玩家人数。
+   * @returns {Array<SnakePlayerDefinition>} 玩家配置列表。
+   */
+  createPlayerDefinitions(width, height, playerCount) {
+    const innerWidth = width - 2;
+    const innerHeight = height - 2;
+    if (innerWidth * innerHeight < playerCount) {
+      throw new RangeError("棋盘内部空间不足，无法放置所有玩家。");
+    }
+
+    let columns = Math.min(innerWidth, Math.ceil(Math.sqrt(playerCount)));
+    let rows = Math.ceil(playerCount / columns);
+    if (rows > innerHeight) {
+      rows = innerHeight;
+      columns = Math.ceil(playerCount / rows);
+    }
+
+    return Array.from({ length: playerCount }, (_, index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const x = columns === 1
+        ? Math.floor(width / 2)
+        : 1 + Math.round((column * (innerWidth - 1)) / (columns - 1));
+      const y = rows === 1
+        ? Math.floor(height / 2)
+        : 1 + Math.round((row * (innerHeight - 1)) / (rows - 1));
+      const distanceX = width / 2 - x;
+      const distanceY = height / 2 - y;
+      const direction = Math.abs(distanceX) > Math.abs(distanceY)
+        ? distanceX >= 0 ? SnakeDirection.right : SnakeDirection.left
+        : distanceY >= 0 ? SnakeDirection.up : SnakeDirection.down;
+      return new SnakePlayerDefinition(
+        `${PLAYER_ID_PREFIX}${index + 1}`,
+        new GridPosition(x, y),
+        direction
+      );
+    });
+  }
+
   buildConfigurationFromSettings() {
     const width = this.parseIntegerInput(this.widthInput);
     if (width === null || width < MIN_BOARD_DIMENSION || width > MAX_BOARD_DIMENSION) {
@@ -307,12 +523,31 @@ class Snake01Page {
       );
     }
 
-    const playerOneOffsetX = width >= SYMMETRIC_EDGE_THRESHOLD
-      ? DEFAULT_INNER_OFFSET
-      : COMPACT_INNER_OFFSET;
-    const playerOneOffsetY = height >= SYMMETRIC_EDGE_THRESHOLD
-      ? DEFAULT_INNER_OFFSET
-      : COMPACT_INNER_OFFSET;
+    const maximumHealth = this.parseIntegerInput(this.maximumHealthInput);
+    if (maximumHealth === null || maximumHealth < 1 || maximumHealth > MAX_HEALTH_VALUE) {
+      throw new RangeError(`最大生命值必须是 1 到 ${MAX_HEALTH_VALUE} 之间的整数。`);
+    }
+
+    const beanHealthRestore = this.parseIntegerInput(this.beanHealthRestoreInput);
+    if (beanHealthRestore === null
+      || beanHealthRestore < 0
+      || beanHealthRestore > MAX_HEALTH_VALUE) {
+      throw new RangeError(`吃豆回复生命值必须是 0 到 ${MAX_HEALTH_VALUE} 之间的整数。`);
+    }
+
+    const healthCostPerTurn = this.parseIntegerInput(this.healthCostPerTurnInput);
+    if (healthCostPerTurn === null
+      || healthCostPerTurn < 1
+      || healthCostPerTurn > MAX_HEALTH_VALUE) {
+      throw new RangeError(`每回合消耗生命值必须是 1 到 ${MAX_HEALTH_VALUE} 之间的整数。`);
+    }
+
+    const playerCount = this.parseIntegerInput(this.playerCountSelect);
+    if (playerCount === null
+      || playerCount < MIN_PLAYER_COUNT
+      || playerCount > MAX_PLAYER_COUNT) {
+      throw new RangeError(`玩家人数必须是 ${MIN_PLAYER_COUNT} 到 ${MAX_PLAYER_COUNT} 之间的整数。`);
+    }
 
     const configuration = new SnakeGameConfiguration();
     configuration.width = width;
@@ -321,18 +556,10 @@ class Snake01Page {
     configuration.maximumBeansPerGeneration = maximumBeans;
     configuration.beanGenerationIntervalTurns = beanInterval;
     configuration.beanGenerationMaxLimit = beanLimit;
-    configuration.players = [
-      new SnakePlayerDefinition(
-        PLAYER_ONE_ID,
-        new GridPosition(playerOneOffsetX, playerOneOffsetY),
-        INITIAL_PLAYER_ONE_DIRECTION,
-      ),
-      new SnakePlayerDefinition(
-        PLAYER_TWO_ID,
-        new GridPosition(width - 1 - playerOneOffsetX, height - 1 - playerOneOffsetY),
-        INITIAL_PLAYER_TWO_DIRECTION,
-      ),
-    ];
+    configuration.maximumHealth = maximumHealth;
+    configuration.beanHealthRestore = beanHealthRestore;
+    configuration.healthCostPerTurn = healthCostPerTurn;
+    configuration.players = this.createPlayerDefinitions(width, height, playerCount);
     return configuration;
   }
 
@@ -340,14 +567,39 @@ class Snake01Page {
     for (const input of this.settingsInputs) {
       input.disabled = disabled;
     }
+    for (const select of this.playerTypeSelects) {
+      select.disabled = disabled;
+    }
+  }
+
+  /**
+   * 将录像内的游戏配置反映到设置面板和玩家卡片上。
+   * @param {SnakeReplayDataset} dataset 已通过验证的录像数据集。
+   * @returns {void}
+   */
+  applyReplayConfiguration(dataset) {
+    this.widthInput.value = String(dataset.width);
+    this.heightInput.value = String(dataset.height);
+    this.minBeansInput.value = String(dataset.minimumBeansPerGeneration);
+    this.maxBeansInput.value = String(dataset.maximumBeansPerGeneration);
+    this.beanIntervalInput.value = String(dataset.beanGenerationIntervalTurns);
+    this.beanLimitInput.value = String(dataset.beanGenerationMaxLimit);
+    this.maximumHealthInput.value = String(dataset.maximumHealth);
+    this.beanHealthRestoreInput.value = String(dataset.beanHealthRestore);
+    this.healthCostPerTurnInput.value = String(dataset.healthCostPerTurn);
+    this.playerCountSelect.value = String(dataset.players.length);
+    this.updatePlayerSetup();
   }
 
   resetStatsDisplay() {
     this.turnCountElement.textContent = INITIAL_TURN_COUNT_TEXT;
     this.beansEatenElement.textContent = INITIAL_BEANS_EATEN_TEXT;
-    for (let index = 0; index < PLAYER_COUNT; index += 1) {
+    for (let index = 0; index < this.playerStatusElements.length; index += 1) {
       this.playerStatusElements[index].textContent = INITIAL_PLAYER_STATUS_TEXT;
       this.playerLengthElements[index].textContent = INITIAL_PLAYER_LENGTH_TEXT;
+      this.playerHealthElements[index].textContent = String(
+        this.parseIntegerInput(this.maximumHealthInput) ?? DEFAULT_MAXIMUM_HEALTH
+      );
       this.playerBeansElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
       this.playerTurnsElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
       this.playerEliminationsElements[index].textContent = INITIAL_PLAYER_COUNTER_TEXT;
@@ -356,13 +608,19 @@ class Snake01Page {
 
   resetToSetup() {
     this.stopTimer();
+    for (const registration of this.botRegistrations) {
+      registration.cancel();
+    }
+    this.botRegistrations = [];
     if (this.game !== null && this.output !== null) {
       this.game.unregisterOutput(this.output);
     }
     this.game = null;
     this.output = null;
     this.hasStarted = false;
+    this.isReplayMode = false;
     this.beanImageByPosition.clear();
+    this.resetImportantEventLog();
     this.player1Input.setDirection(INITIAL_PLAYER_ONE_DIRECTION);
     this.player2Input.setDirection(INITIAL_PLAYER_TWO_DIRECTION);
 
@@ -381,17 +639,25 @@ class Snake01Page {
     this.createBoard(boardWidth, boardHeight);
 
     this.setSettingsDisabled(false);
+    this.updatePlayerControlLabels();
     this.startButton.hidden = false;
     this.startButton.disabled = false;
     this.pauseButton.disabled = true;
     this.pauseButton.textContent = "暂停游戏";
+    this.exportButton.disabled = true;
+    this.replayButton.disabled = false;
+    this.replayFileInput.disabled = false;
     this.speedSelect.disabled = false;
     this.resetStatsDisplay();
     this.updateStatus();
   }
 
-  createGame(configuration) {
+  createGame(configuration, replayGame = null) {
     this.stopTimer();
+    for (const registration of this.botRegistrations) {
+      registration.cancel();
+    }
+    this.botRegistrations = [];
     if (this.game !== null && this.output !== null) {
       this.game.unregisterOutput(this.output);
     }
@@ -399,13 +665,35 @@ class Snake01Page {
     this.player1Input.setDirection(INITIAL_PLAYER_ONE_DIRECTION);
     this.player2Input.setDirection(INITIAL_PLAYER_TWO_DIRECTION);
 
-    this.createBoard(configuration.width, configuration.height);
-    this.game = new SnakeGame(configuration, null, new RandomBeanGenerator());
+    const width = replayGame === null ? configuration.width : replayGame.width;
+    const height = replayGame === null ? configuration.height : replayGame.height;
+    this.createBoard(width, height);
+    this.game = replayGame ?? new SnakeGame(
+      configuration,
+      null,
+      new RandomBeanGenerator()
+    );
     this.output = new SnakeGameOutput();
-    this.game.registerInput(PLAYER_ONE_ID, this.player1Input);
-    this.game.registerInput(PLAYER_TWO_ID, this.player2Input);
+    this.resetImportantEventLog();
+    if (replayGame === null) {
+      for (let index = 0; index < configuration.players.length; index += 1) {
+        const playerDefinition = configuration.players[index];
+        const selectedType = this.playerTypeSelects[index].value;
+        if (selectedType === PLAYER_TYPE_LOCAL_ONE) {
+          this.player1Input.setDirection(playerDefinition.initialDirection);
+          this.game.registerInput(playerDefinition.playerId, this.player1Input);
+        } else if (selectedType === PLAYER_TYPE_LOCAL_TWO) {
+          this.player2Input.setDirection(playerDefinition.initialDirection);
+          this.game.registerInput(playerDefinition.playerId, this.player2Input);
+        } else {
+          const bot = new SnakeGameBotContainer(new SnakeGameBotExample());
+          this.botRegistrations.push(bot.registerToGame(this.game, playerDefinition.playerId));
+        }
+      }
+    }
     this.game.registerOutput(this.output);
     this.output.subscribe(SnakeReplayEventType.gameEnded, () => this.updateStatus());
+    this.subscribeImportantEvents();
     this.game.start();
     this.render();
   }
@@ -425,10 +713,14 @@ class Snake01Page {
     }
 
     this.hasStarted = true;
+    this.isReplayMode = false;
     this.setSettingsDisabled(true);
     this.startButton.hidden = true;
     this.pauseButton.disabled = false;
     this.pauseButton.textContent = "暂停游戏";
+    this.exportButton.disabled = true;
+    this.replayButton.disabled = true;
+    this.replayFileInput.disabled = true;
     this.speedSelect.disabled = false;
     this.startTimer();
     this.updateStatus();
@@ -440,10 +732,10 @@ class Snake01Page {
     }
     if (this.isRunning) {
       this.stopTimer();
-      this.pauseButton.textContent = "继续游戏";
+      this.pauseButton.textContent = this.isReplayMode ? "继续回放" : "继续游戏";
     } else {
       this.startTimer();
-      this.pauseButton.textContent = "暂停游戏";
+      this.pauseButton.textContent = this.isReplayMode ? "暂停回放" : "暂停游戏";
     }
     this.updateStatus();
   }
@@ -473,6 +765,9 @@ class Snake01Page {
   }
 
   handleKeyDown(event) {
+    if (this.isReplayMode) {
+      return;
+    }
     if (event.target instanceof HTMLElement
       && event.target.closest("select, input, textarea, [contenteditable='true']")) {
       return;
@@ -496,12 +791,15 @@ class Snake01Page {
       if (this.output.isGameOver) {
         this.stopTimer();
         this.pauseButton.disabled = true;
-        this.pauseButton.textContent = "游戏结束";
+        this.pauseButton.textContent = this.isReplayMode ? "回放结束" : "游戏结束";
         this.speedSelect.disabled = true;
+        this.exportButton.disabled = false;
         const winner = this.output.players.find((player) => player.isWinner);
-        window.alert(winner
-          ? `玩家 ${winner.playerId.slice(-1)} 获胜！`
-          : "本局平局：所有玩家均已淘汰。");
+        if (!this.isReplayMode) {
+          window.alert(winner
+            ? `玩家 ${winner.playerId.slice(PLAYER_ID_PREFIX.length)} 获胜！`
+            : "本局平局：所有玩家均已淘汰。");
+        }
       }
       this.updateStatus();
     } catch (error) {
@@ -543,7 +841,7 @@ class Snake01Page {
       if (!player.isAlive) {
         continue;
       }
-      const imageNumber = PLAYER_IMAGES[playerIndex] ?? playerIndex + 1;
+      const imageNumber = PLAYER_IMAGES[playerIndex % PLAYER_IMAGES.length];
       for (const segment of player.segments) {
         const isHead = segment.equals(player.position);
         contents.set(segment.toKey(), {
@@ -586,24 +884,175 @@ class Snake01Page {
       const state = player.isWinner ? "胜利" : player.isAlive ? "存活" : "已淘汰";
       this.playerStatusElements[index].textContent = state;
       this.playerLengthElements[index].textContent = String(player.length);
+      this.playerHealthElements[index].textContent = String(player.health);
       this.playerBeansElements[index].textContent = String(player.beansEaten);
       this.playerTurnsElements[index].textContent = String(player.survivalTurns);
       this.playerEliminationsElements[index].textContent = String(player.eliminatedPlayers);
     }
   }
 
+  /**
+   * 订阅对局中需要展示的重要事件。
+   * @returns {void}
+   */
+  subscribeImportantEvents() {
+    this.output.subscribe(SnakeReplayEventType.playerAteBean, (event) => {
+      this.appendImportantEvent(
+        `第 ${event.turnNumber} 回合：${this.getPlayerDisplayName(event.playerId)} `
+          + `在 (${event.position.x}, ${event.position.y}) 吃到豆子，回复 `
+          + `${event.healthRestored} 点生命值。`
+      );
+    });
+    this.output.subscribe(SnakeReplayEventType.playerEliminated, (event) => {
+      const reason = ELIMINATION_REASON_LABELS[event.eliminationReason]
+        ?? ELIMINATION_REASON_LABELS[SnakeEliminationReason.unknown];
+      const killers = event.killerPlayerIds.length > 0
+        ? `（淘汰者：${event.killerPlayerIds
+          .map((playerId) => this.getPlayerDisplayName(playerId))
+          .join("、")}）`
+        : "";
+      this.appendImportantEvent(
+        `第 ${event.turnNumber} 回合：${this.getPlayerDisplayName(event.playerId)} `
+          + `因${reason}被淘汰${killers}。`
+      );
+    });
+    this.output.subscribe(SnakeReplayEventType.gameEnded, (event) => {
+      const winners = event.winnerPlayerIds.length > 0
+        ? event.winnerPlayerIds
+          .map((playerId) => this.getPlayerDisplayName(playerId))
+          .join("、")
+        : "无人获胜";
+      this.appendImportantEvent(`第 ${event.turnNumber} 回合：游戏结束，最终胜者：${winners}。`);
+    });
+  }
+
+  /**
+   * 根据玩家标识返回对局页面使用的玩家名称。
+   * @param {string} playerId 玩家标识。
+   * @returns {string} 玩家显示名称。
+   */
+  getPlayerDisplayName(playerId) {
+    const playerIndex = this.output.players.findIndex((player) => player.playerId === playerId);
+    return playerIndex < 0 ? playerId : `玩家 ${playerIndex + 1}`;
+  }
+
+  /**
+   * 清空重要事件记录并恢复空状态提示。
+   * @returns {void}
+   */
+  resetImportantEventLog() {
+    this.importantEventLog.replaceChildren();
+    const emptyMessage = document.createElement("p");
+    emptyMessage.className = "important-event-empty";
+    emptyMessage.textContent = "暂无重要事件。";
+    this.importantEventLog.append(emptyMessage);
+  }
+
+  /**
+   * 将重要事件文本追加到滚动记录框底部。
+   * @param {string} message 已格式化的事件文本。
+   * @returns {void}
+   */
+  appendImportantEvent(message) {
+    this.importantEventLog.querySelector(".important-event-empty")?.remove();
+    const entry = document.createElement("p");
+    entry.className = "important-event-entry";
+    entry.textContent = message;
+    this.importantEventLog.append(entry);
+    this.importantEventLog.scrollTop = this.importantEventLog.scrollHeight;
+  }
+
   updateStatus() {
+    if (this.isReplayMode && this.output !== null) {
+      if (this.output.isGameOver) {
+        this.status.textContent = "对局回放已完成。点击“重新开始”退出回放。";
+      } else if (this.isRunning) {
+        this.status.textContent = `对局回放中：第 ${this.output.turnCount} 回合。`;
+      } else {
+        this.status.textContent = `对局回放已暂停：第 ${this.output.turnCount} 回合。`;
+      }
+      return;
+    }
     if (this.output !== null && this.output.isGameOver) {
       const winner = this.output.players.find((player) => player.isWinner);
       this.status.textContent = winner
-        ? `玩家 ${winner.playerId.slice(-1)} 获胜！点击“重新开始”调整设置或再来一局。`
+        ? `玩家 ${winner.playerId.slice(PLAYER_ID_PREFIX.length)} 获胜！点击“重新开始”调整设置或再来一局。`
         : "本局平局：所有玩家均已淘汰。点击“重新开始”调整设置或再来一局。";
     } else if (this.isRunning) {
-      this.status.textContent = "游戏进行中：玩家 1 使用 WASD，玩家 2 使用方向键。";
+      const localControls = this.playerTypeSelects
+        .map((select, index) => {
+          if (select.value === PLAYER_TYPE_LOCAL_ONE) {
+            return `玩家 ${index + 1} 使用 WASD`;
+          }
+          if (select.value === PLAYER_TYPE_LOCAL_TWO) {
+            return `玩家 ${index + 1} 使用方向键`;
+          }
+          return null;
+        })
+        .filter((description) => description !== null);
+      this.status.textContent = localControls.length === 0
+        ? "游戏进行中：所有玩家均由机器人控制。"
+        : `游戏进行中：${localControls.join("，")}。`;
     } else if (!this.hasStarted) {
       this.status.textContent = "准备就绪：可在左侧设置地图与豆子参数，点击“开始游戏”创建对局。";
     } else {
       this.status.textContent = "游戏已暂停：点击“继续游戏”恢复。";
+    }
+  }
+
+  /**
+   * 将已结束对局的完整录像数据显示在可复制的文本面板中。
+   * @returns {void}
+   */
+  showReplayExport() {
+    if (this.game === null || this.output === null || !this.output.isGameOver) {
+      return;
+    }
+    const dataset = this.game.exportReplayDataset();
+    this.exportTextArea.value = dataset.toJson(new NativeJsonSerializer());
+    this.exportDialog.showModal();
+    this.exportTextArea.focus();
+    this.exportTextArea.select();
+  }
+
+  /**
+   * 验证并载入用户提供的录像文件，然后启动逐回合回放。
+   * @returns {Promise<void>}
+   */
+  async loadReplayFile() {
+    const file = this.replayFileInput.files?.[0];
+    if (file === undefined || this.hasStarted) {
+      return;
+    }
+
+    try {
+      const dataset = SnakeReplayDataset.fromJson(
+        await file.text(),
+        new NativeJsonSerializer()
+      );
+      if (!dataset.isGameStarted || !dataset.isGameOver) {
+        throw new RangeError("只能载入已结束且包含完整回合的对局录像。");
+      }
+      const replayGame = SnakeGame.createReplay(dataset);
+      this.isReplayMode = true;
+      this.applyReplayConfiguration(dataset);
+      this.createGame(null, replayGame);
+      this.hasStarted = true;
+      this.setSettingsDisabled(true);
+      this.startButton.hidden = true;
+      this.pauseButton.disabled = false;
+      this.pauseButton.textContent = "暂停回放";
+      this.exportButton.disabled = true;
+      this.replayButton.disabled = true;
+      this.replayFileInput.disabled = true;
+      this.speedSelect.disabled = false;
+      this.startTimer();
+      this.updateStatus();
+    } catch (error) {
+      this.resetToSetup();
+      this.status.textContent = `回放载入失败：${error.message}`;
+    } finally {
+      this.replayFileInput.value = "";
     }
   }
 }

@@ -13,6 +13,7 @@ import {
   SnakeGameConfiguration,
   SnakeGameInput,
   SnakeGameOutput,
+  SnakeEliminationReason,
   SnakePlayerDefinition,
   SnakeReplayDataset,
   SnakeReplayEventType,
@@ -113,8 +114,92 @@ test("starts with beans and grows a player when it eats one", () => {
   assert.equal(game.beansGenerated, 1);
   assert.equal(game.players[0].length, 2);
   assert.equal(game.players[0].beansEaten, 1);
+  assert.equal(game.players[0].health, 100);
   assert.deepEqual(game.players[0].position, new GridPosition(3, 1));
   assert.equal(game.beans.length, 0);
+});
+
+test("health decreases each turn and bean healing is capped at maximum health", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 0;
+  configuration.maximumBeansPerGeneration = 1;
+  configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
+  configuration.maximumHealth = 5;
+  configuration.beanHealthRestore = 3;
+  configuration.healthCostPerTurn = 1;
+  configuration.players = [player("player-1", 2, 2, SnakeDirection.right)];
+  const game = new SnakeGame(
+    configuration,
+    null,
+    new PlannedBeanGenerator([[new GridPosition(4, 2)], []])
+  );
+  registerPlayerDirections(game, {
+    "player-1": [
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.right,
+    ],
+  });
+
+  game.start();
+  assert.equal(game.players[0].health, 5);
+  game.advanceTurn();
+  assert.equal(game.players[0].health, 4);
+  game.advanceTurn();
+  assert.equal(game.players[0].health, 5);
+  game.advanceTurn();
+  assert.equal(game.players[0].health, 4);
+});
+
+test("a player is eliminated when turn health cost reduces health to zero", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 0;
+  configuration.maximumBeansPerGeneration = 0;
+  configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
+  configuration.maximumHealth = 2;
+  configuration.beanHealthRestore = 0;
+  configuration.healthCostPerTurn = 1;
+  configuration.players = [player("player-1", 2, 2, SnakeDirection.right)];
+  const game = new SnakeGame(configuration, null, new PlannedBeanGenerator([[]]));
+  const output = new SnakeGameOutput();
+  game.registerOutput(output);
+  const eliminatedEvents = [];
+  output.subscribe(SnakeReplayEventType.playerEliminated, (event) => {
+    eliminatedEvents.push(event);
+  });
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right],
+  });
+  game.start();
+
+  game.advanceTurn();
+  assert.equal(game.players[0].health, 1);
+  assert.equal(game.players[0].isAlive, true);
+
+  game.advanceTurn();
+  assert.equal(game.players[0].health, 0);
+  assert.equal(game.players[0].isAlive, false);
+  assert.equal(game.isGameOver, true);
+  assert.equal(eliminatedEvents[0].turnNumber, 2);
+  assert.equal(eliminatedEvents[0].eliminationReason, SnakeEliminationReason.healthDepleted);
+
+  const serializer = new NativeJsonSerializer();
+  const dataset = SnakeReplayDataset.fromJson(
+    game.exportReplayDataset().toJson(serializer),
+    serializer,
+  );
+  const replay = SnakeGame.createReplay(dataset);
+  replay.start();
+  replay.advanceTurn();
+  replay.advanceTurn();
+  assert.equal(replay.isGameOver, true);
+  assert.equal(replay.players[0].health, 0);
 });
 
 test("supports games with any player count from one through twelve", () => {
@@ -243,6 +328,12 @@ test("eliminates a player that moves into a body segment other than its vacating
     ],
     [[new GridPosition(3, 1), new GridPosition(4, 1)], [], []],
   );
+  const output = new SnakeGameOutput();
+  game.registerOutput(output);
+  const eliminatedEvents = [];
+  output.subscribe(SnakeReplayEventType.playerEliminated, (event) => {
+    eliminatedEvents.push(event);
+  });
   registerPlayerDirections(game, {
     "player-1": [
       SnakeDirection.right,
@@ -268,6 +359,7 @@ test("eliminates a player that moves into a body segment other than its vacating
   assert.equal(game.players[0].length, 3);
   assert.equal(game.players[0].eliminatedPlayers, 0);
   assert.equal(game.players[1].isWinner, true);
+  assert.equal(eliminatedEvents[0].eliminationReason, SnakeEliminationReason.bodyCollision);
 });
 
 test("a player can enter an opponent's tail cell when that tail moves away", () => {
@@ -477,6 +569,12 @@ test("eliminates every player when the longest collision length is tied", () => 
     player("player-1", 2, 2, SnakeDirection.right),
     player("player-2", 4, 2, SnakeDirection.left),
   ]);
+  const output = new SnakeGameOutput();
+  game.registerOutput(output);
+  const eliminatedEvents = [];
+  output.subscribe(SnakeReplayEventType.playerEliminated, (event) => {
+    eliminatedEvents.push(event);
+  });
   registerPlayerDirections(game, {
     "player-1": [SnakeDirection.right],
     "player-2": [SnakeDirection.left],
@@ -488,34 +586,217 @@ test("eliminates every player when the longest collision length is tied", () => 
   assert.equal(game.players.every((snapshot) => !snapshot.isAlive), true);
   assert.equal(game.players.some((snapshot) => snapshot.isWinner), false);
   assert.equal(game.isGameOver, true);
+  assert.equal(eliminatedEvents.length, 2);
+  assert.equal(
+    eliminatedEvents.every((event) => (
+      event.eliminationReason === SnakeEliminationReason.headCollision
+    )),
+    true,
+  );
 });
 
-test("serializes and replays a completed turn", () => {
+test("serializes and replays turn inputs, results, and generated bean positions", () => {
   const game = createGame([
     player("player-1", 2, 2, SnakeDirection.right),
     player("player-2", 7, 7, SnakeDirection.left),
-  ]);
+  ], [[new GridPosition(4, 2)], [new GridPosition(6, 2)]]);
   registerPlayerDirections(game, {
-    "player-1": [SnakeDirection.right],
-    "player-2": [SnakeDirection.left],
+    "player-1": [
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.right,
+    ],
+    "player-2": [
+      SnakeDirection.left,
+      SnakeDirection.left,
+      SnakeDirection.left,
+    ],
   });
   game.start();
-  game.advanceTurn();
+  for (let turn = 0; turn < 3; turn += 1) {
+    game.advanceTurn();
+  }
 
   const serializer = new NativeJsonSerializer();
   const dataset = SnakeReplayDataset.fromJson(
     game.exportReplayDataset().toJson(serializer),
     serializer,
   );
+  assert.deepEqual(
+    dataset.initialBeans.map(({ x, y }) => ({ x, y })),
+    [{ x: 4, y: 2 }],
+  );
+  assert.deepEqual(
+    dataset.turns[0].playerTurns.map(({ playerId, direction, toX, toY }) => ({
+      playerId,
+      direction,
+      toX,
+      toY,
+    })),
+    [
+      {
+        playerId: "player-1",
+        direction: SnakeDirection.right,
+        toX: 3,
+        toY: 2,
+      },
+      {
+        playerId: "player-2",
+        direction: SnakeDirection.left,
+        toX: 6,
+        toY: 7,
+      },
+    ],
+  );
+  assert.deepEqual(
+    dataset.turns[1].beans.map(({ x, y }) => ({ x, y })),
+    [{ x: 6, y: 2 }],
+  );
+  assert.equal(dataset.events.some((event) => (
+    event.type === SnakeReplayEventType.beanGenerated
+      && event.turnNumber === 2
+      && event.x === 6
+      && event.y === 2
+  )), true);
+
   const replay = SnakeGame.createReplay(dataset);
   replay.start();
-  replay.advanceTurn();
-
-  assert.equal(replay.turnCount, game.turnCount);
   assert.deepEqual(
-    replay.players.map(({ playerId, position, isAlive }) => ({ playerId, position, isAlive })),
-    game.players.map(({ playerId, position, isAlive }) => ({ playerId, position, isAlive })),
+    replay.beans.map(({ x, y }) => ({ x, y })),
+    dataset.initialBeans.map(({ x, y }) => ({ x, y })),
   );
+  for (let turn = 0; turn < dataset.turns.length; turn += 1) {
+    replay.advanceTurn();
+    assert.equal(replay.turnCount, turn + 1);
+    assert.deepEqual(
+      replay.beans.map(({ x, y }) => ({ x, y })),
+      dataset.turns[turn].beans.map(({ x, y }) => ({ x, y })),
+    );
+    assert.deepEqual(
+      replay.players.map(({ playerId, position, direction, health }) => ({
+        playerId,
+        position: { x: position.x, y: position.y },
+        direction,
+        health,
+      })),
+      dataset.turns[turn].players.map(({ playerId, x, y, direction, health }) => ({
+        playerId,
+        position: { x, y },
+        direction,
+        health,
+      })),
+    );
+  }
+});
+
+test("broadcasts and replays important events with turn, health, cause, and winners", () => {
+  const configuration = new SnakeGameConfiguration();
+  configuration.width = 9;
+  configuration.height = 9;
+  configuration.minimumBeansPerGeneration = 0;
+  configuration.maximumBeansPerGeneration = 2;
+  configuration.beanGenerationIntervalTurns = 0;
+  configuration.beanGenerationMaxLimit = 10;
+  configuration.maximumHealth = 6;
+  configuration.beanHealthRestore = 3;
+  configuration.healthCostPerTurn = 1;
+  configuration.players = [
+    player("player-1", 2, 2, SnakeDirection.right),
+    player("player-2", 6, 6, SnakeDirection.left),
+  ];
+  const game = new SnakeGame(
+    configuration,
+    null,
+    new PlannedBeanGenerator([[new GridPosition(4, 2)], []]),
+  );
+  registerPlayerDirections(game, {
+    "player-1": [
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.up,
+      SnakeDirection.up,
+      SnakeDirection.up,
+      SnakeDirection.up,
+    ],
+    "player-2": Array(6).fill(SnakeDirection.left),
+  });
+  const output = new SnakeGameOutput();
+  game.registerOutput(output);
+  const eatenEvents = [];
+  const eliminatedEvents = [];
+  const endedEvents = [];
+  output.subscribe(SnakeReplayEventType.playerAteBean, (event) => {
+    eatenEvents.push(event);
+  });
+  output.subscribe(SnakeReplayEventType.playerEliminated, (event) => {
+    eliminatedEvents.push(event);
+  });
+  output.subscribe(SnakeReplayEventType.gameEnded, (event) => {
+    endedEvents.push(event);
+  });
+
+  game.start();
+  while (!game.isGameOver) {
+    game.advanceTurn();
+  }
+
+  assert.equal(eatenEvents.length, 1);
+  assert.equal(eatenEvents[0].turnNumber, 2);
+  assert.deepEqual(eatenEvents[0].position, new GridPosition(4, 2));
+  assert.equal(eatenEvents[0].healthRestored, 2);
+  assert.equal(eliminatedEvents.length, 1);
+  assert.equal(eliminatedEvents[0].turnNumber, 6);
+  assert.equal(eliminatedEvents[0].eliminationReason, SnakeEliminationReason.wallCollision);
+  assert.equal(endedEvents.length, 1);
+  assert.equal(endedEvents[0].turnNumber, 6);
+  assert.deepEqual(endedEvents[0].winnerPlayerIds, ["player-1"]);
+
+  const serializer = new NativeJsonSerializer();
+  const json = game.exportReplayDataset().toJson(serializer);
+  const jsonObject = JSON.parse(json);
+  assert.equal(Object.keys(jsonObject).at(-1), "importantEvents");
+  assert.deepEqual(
+    jsonObject.importantEvents.map(({ type, turnNumber }) => ({ type, turnNumber })),
+    [
+      { type: SnakeReplayEventType.playerAteBean, turnNumber: 2 },
+      { type: SnakeReplayEventType.playerEliminated, turnNumber: 6 },
+      { type: SnakeReplayEventType.gameEnded, turnNumber: 6 },
+    ],
+  );
+  assert.equal(jsonObject.importantEvents[0].healthRestored, 2);
+  assert.equal(
+    jsonObject.importantEvents[1].eliminationReason,
+    SnakeEliminationReason.wallCollision,
+  );
+  assert.deepEqual(jsonObject.importantEvents[2].winnerPlayerIds, ["player-1"]);
+
+  const dataset = SnakeReplayDataset.fromJson(json, serializer);
+  dataset.importantEvents = "ignored by playback";
+  const replay = SnakeGame.createReplay(dataset);
+  const replayOutput = new SnakeGameOutput();
+  replay.registerOutput(replayOutput);
+  const replayedEvents = [];
+  for (const eventType of [
+    SnakeReplayEventType.playerAteBean,
+    SnakeReplayEventType.playerEliminated,
+    SnakeReplayEventType.gameEnded,
+  ]) {
+    replayOutput.subscribe(eventType, (event) => {
+      replayedEvents.push({ eventType, event });
+    });
+  }
+  replay.start();
+  while (!replay.isGameOver) {
+    replay.advanceTurn();
+  }
+
+  assert.equal(replayedEvents.length, 3);
+  assert.equal(replayedEvents[0].event.healthRestored, 2);
+  assert.equal(
+    replayedEvents[1].event.eliminationReason,
+    SnakeEliminationReason.wallCollision,
+  );
+  assert.deepEqual(replayedEvents[2].event.winnerPlayerIds, ["player-1"]);
 });
 
 test("SnakeGame does not inherit SnakeGameOutput and supports unrestricted multiple Output registrations", () => {

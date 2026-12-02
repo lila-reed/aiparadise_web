@@ -14,6 +14,9 @@
   --snake-color-7: #df4d4d;
   --snake-color-8: #ffffff;
   --snake-color-9: #e9c743;
+  --snake-color-10: #e05aa4;
+  --snake-color-11: #5da9a0;
+  --snake-color-12: #8d7a59;
 }
 
 * {
@@ -175,7 +178,8 @@ button {
   font-weight: 700;
 }
 
-.setting-field input {
+.setting-field input,
+.setting-field select {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid #b7c8b9;
@@ -185,12 +189,55 @@ button {
   font: inherit;
 }
 
-.setting-field input:focus-visible {
+.setting-field input:focus-visible,
+.setting-field select:focus-visible {
   outline: 3px solid #f0bb58;
   outline-offset: 2px;
 }
 
-.setting-field input:disabled {
+.setting-field input:disabled,
+.setting-field select:disabled {
+  background: #f2f6f0;
+  color: #66756a;
+  cursor: not-allowed;
+}
+
+.player-type-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.player-type-fields:empty {
+  display: none;
+}
+
+.player-type-field {
+  display: grid;
+  gap: 5px;
+}
+
+.player-type-field label {
+  color: #304c38;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.player-type-field select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #b7c8b9;
+  border-radius: 6px;
+  color: #23332c;
+  background: #fff;
+  font: inherit;
+}
+
+.player-type-field select:focus-visible {
+  outline: 3px solid #f0bb58;
+  outline-offset: 2px;
+}
+
+.player-type-field select:disabled {
   background: #f2f6f0;
   color: #66756a;
   cursor: not-allowed;
@@ -338,6 +385,54 @@ button {
   outline-offset: 2px;
 }
 
+.replay-export-dialog {
+  width: min(720px, calc(100% - 32px));
+  max-width: 720px;
+  padding: 22px;
+  border: 1px solid #b7c8b9;
+  border-radius: 12px;
+  color: #23332c;
+  box-shadow: 0 16px 48px rgb(22 43 29 / 24%);
+}
+
+.replay-export-dialog::backdrop {
+  background: rgb(20 35 25 / 48%);
+}
+
+.replay-export-dialog h2 {
+  margin: 0 0 8px;
+  color: #1c3e2d;
+}
+
+.replay-export-dialog p {
+  margin: 0 0 12px;
+  color: #5f7066;
+}
+
+.replay-export-dialog textarea {
+  display: block;
+  width: 100%;
+  min-height: 260px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid #b7c8b9;
+  border-radius: 7px;
+  color: #23332c;
+  background: #f7faf6;
+  font: 0.82rem/1.45 Consolas, "Cascadia Code", monospace;
+  resize: vertical;
+}
+
+.replay-export-dialog textarea:focus-visible {
+  outline: 3px solid #f0bb58;
+  outline-offset: 2px;
+}
+
+.replay-export-dialog form {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .info-panel {
   display: grid;
   gap: 12px;
@@ -359,8 +454,7 @@ button {
 }
 
 .summary-item span,
-.player-card dt,
-.help-text {
+.player-card dt {
   color: #657369;
   font-size: 0.88rem;
 }
@@ -378,12 +472,54 @@ button {
   border-radius: 8px;
 }
 
-.player-one {
-  --player-color: var(--snake-color-1);
+.player-cards {
+  display: grid;
+  gap: 12px;
 }
 
-.player-two {
-  --player-color: var(--snake-color-2);
+.important-event-card {
+  display: grid;
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid #dce5da;
+  border-radius: 8px;
+  background: #fbfcfa;
+}
+
+.important-event-card h2 {
+  margin: 0;
+  color: #244e33;
+  font-size: 1.05rem;
+}
+
+.important-event-log {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+  border: 1px solid #dce5da;
+  border-radius: 6px;
+  background: #fff;
+  scrollbar-gutter: stable;
+}
+
+.important-event-entry,
+.important-event-empty {
+  margin: 0;
+  color: #53665a;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.important-event-entry + .important-event-entry {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #edf1eb;
+}
+
+.important-event-empty {
+  color: #849087;
 }
 
 .player-card h2 {
@@ -446,11 +582,6 @@ button {
   font-weight: 700;
 }
 
-.help-text {
-  margin: 2px 2px 0;
-  line-height: 1.5;
-}
-
 noscript {
   display: block;
   margin-top: 16px;
@@ -488,8 +619,7 @@ noscript {
     grid-template-columns: 1fr 1fr;
   }
 
-  .summary-card,
-  .help-text {
+  .summary-card {
     grid-column: 1 / -1;
   }
 }
@@ -509,8 +639,7 @@ noscript {
     grid-template-columns: 1fr;
   }
 
-  .summary-card,
-  .help-text {
+  .summary-card {
     grid-column: auto;
   }
 }

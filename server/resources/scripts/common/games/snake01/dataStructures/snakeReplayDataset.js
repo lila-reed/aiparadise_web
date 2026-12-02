@@ -19,6 +19,9 @@ export class SnakeReplayDataset {
     this.maximumBeansPerGeneration = 0;
     this.beanGenerationIntervalTurns = 0;
     this.beanGenerationMaxLimit = 10;
+    this.maximumHealth = 100;
+    this.beanHealthRestore = 10;
+    this.healthCostPerTurn = 1;
     this.isGameStarted = false;
     this.isGameOver = false;
     this.turnCount = 0;
@@ -30,6 +33,7 @@ export class SnakeReplayDataset {
     this.initialBeans = [];
     this.turns = [];
     this.events = [];
+    this.importantEvents = [];
   }
 
   /**
@@ -68,6 +72,9 @@ export class SnakeReplayDataset {
     dataset.maximumBeansPerGeneration = value.maximumBeansPerGeneration;
     dataset.beanGenerationIntervalTurns = value.beanGenerationIntervalTurns;
     dataset.beanGenerationMaxLimit = value.beanGenerationMaxLimit;
+    dataset.maximumHealth = value.maximumHealth ?? dataset.maximumHealth;
+    dataset.beanHealthRestore = value.beanHealthRestore ?? dataset.beanHealthRestore;
+    dataset.healthCostPerTurn = value.healthCostPerTurn ?? dataset.healthCostPerTurn;
     dataset.isGameStarted = value.isGameStarted;
     dataset.isGameOver = value.isGameOver;
     dataset.turnCount = value.turnCount;
@@ -87,6 +94,7 @@ export class SnakeReplayDataset {
     dataset.events = Array.isArray(value.events)
       ? value.events.map(SnakeReplayEventRecord.fromObject)
       : value.events;
+    dataset.importantEvents = value.importantEvents ?? dataset.importantEvents;
     return dataset;
   }
 }

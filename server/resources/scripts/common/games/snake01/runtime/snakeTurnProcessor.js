@@ -12,6 +12,7 @@ import { SnakeTurnRuleResolution } from "../rules/snakeTurnRuleResolution.js";
 import { SnakePlayerSnapshot } from "../dataStructures/snakePlayerSnapshot.js";
 import { SnakePlayerAteBeanEvent } from "../events/snakePlayerAteBeanEvent.js";
 import { SnakePlayerEliminatedEvent } from "../events/snakePlayerEliminatedEvent.js";
+import { SnakeEliminationReason } from "../dataStructures/snakeEliminationReason.js";
 
 /**
  * 收集方向输入、调用规则组件并提交一个完整回合。
@@ -136,6 +137,7 @@ export class SnakeTurnProcessor {
     clone.direction = snapshot.direction;
     clone.length = snapshot.length;
     clone.segments = [...snapshot.segments];
+    clone.health = snapshot.health;
     clone.survivalTurns = snapshot.survivalTurns;
     clone.beansEaten = snapshot.beansEaten;
     clone.eliminatedPlayers = snapshot.eliminatedPlayers;
@@ -179,6 +181,8 @@ export class SnakeTurnProcessor {
       playerRecord.fromPosition = candidate.fromPosition;
       playerRecord.toPosition = candidate.toPosition;
       playerRecord.direction = candidate.direction;
+      playerRecord.eliminationReason =
+        resolutions.get(candidate.playerId).eliminationReason;
       playerRecord.wasEliminated = resolutions.get(candidate.playerId).isEliminated;
       playerRecord.eliminatedPlayerIds = [];
       turnRecord.players.push(playerRecord);
@@ -190,6 +194,7 @@ export class SnakeTurnProcessor {
       const resolution = resolutions.get(candidate.playerId);
       if (resolution.isEliminated && !resolution.isEliminatedByBodyCollision) {
         player.position = candidate.toPosition;
+        this._applyTurnHealth(state, player, false);
         player.eliminate();
         this._creditEliminations(
           state,
@@ -214,7 +219,20 @@ export class SnakeTurnProcessor {
         player.beansEaten += 1;
         state.beansEaten += 1;
       }
-      if (resolution.isEliminated) {
+      const healthResult = this._applyTurnHealth(
+        state,
+        player,
+        beanIndex >= 0
+      );
+      const playerRecord = recordsByPlayerId.get(player.playerId);
+      playerRecord.healthRestored = healthResult.healthRestored;
+      if (resolution.isEliminated || healthResult.isDepleted) {
+        if (healthResult.isDepleted && !resolution.isEliminated) {
+          resolution.eliminationReason = SnakeEliminationReason.healthDepleted;
+        }
+        resolution.isEliminated = true;
+        playerRecord.wasEliminated = true;
+        playerRecord.eliminationReason = resolution.eliminationReason;
         player.eliminate();
         this._creditEliminations(
           state,
@@ -227,6 +245,30 @@ export class SnakeTurnProcessor {
       player.survivalTurns += 1;
     }
     return turnRecord;
+  }
+
+  /**
+   * 扣除回合生命值消耗并应用吃豆回复，返回实际回复值和是否耗尽。
+   * @param {import("./snakeGameState.js").SnakeGameState} state 当前游戏状态。
+   * @param {import("./snakePlayerState.js").SnakePlayerState} player 当前玩家。
+   * @param {boolean} ateBean 玩家本回合是否吃到豆子。
+   * @returns {{isDepleted: boolean, healthRestored: number}} 生命值结算结果。
+   */
+  _applyTurnHealth(state, player, ateBean) {
+    const healthBeforeRestore = player.health - state.healthCostPerTurn;
+    const healthAfterRestore = Math.min(
+      state.maximumHealth,
+      healthBeforeRestore + (ateBean ? state.beanHealthRestore : 0)
+    );
+    const healthRestored = ateBean
+      ? Math.max(0, healthAfterRestore - healthBeforeRestore)
+      : 0;
+    player.health = healthAfterRestore;
+    if (player.health <= 0) {
+      player.health = 0;
+      return { isDepleted: true, healthRestored };
+    }
+    return { isDepleted: false, healthRestored };
   }
 
   _creditEliminations(state, eliminatedPlayerId, killerPlayerIds, recordsByPlayerId) {
@@ -258,7 +300,8 @@ export class SnakeTurnProcessor {
           new SnakePlayerAteBeanEvent(
             turnNumber,
             candidate.playerId,
-            candidate.toPosition
+            candidate.toPosition,
+            playerRecord.healthRestored
           )
         );
       }
@@ -268,7 +311,8 @@ export class SnakeTurnProcessor {
             turnNumber,
             candidate.playerId,
             candidate.toPosition,
-            [...resolution.killerPlayerIds]
+            [...resolution.killerPlayerIds],
+            playerRecord.eliminationReason
           )
         );
       }

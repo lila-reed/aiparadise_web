@@ -14,6 +14,7 @@ export class SnakePlayerSnapshot {
     this.direction = 0;
     this.length = 0;
     this.segments = [];
+    this.health = 0;
     this.survivalTurns = 0;
     this.beansEaten = 0;
     this.eliminatedPlayers = 0;

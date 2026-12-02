@@ -11,6 +11,8 @@ const maximumBoardCellCount = 2147483647;
 const maximumBeanCount = 2147483647;
 const maxBeanLimit = 2147483647;
 const minBeanLimit = 3;
+const maximumHealthLimit = 2147483647;
+const minimumHealth = 1;
 
 /**
  * 验证游戏配置完整性、玩家标识和初始位置。
@@ -47,6 +49,18 @@ export class SnakeGameConfigurationValidator {
       || configuration.beanGenerationMaxLimit > maxBeanLimit
       || configuration.beanGenerationMaxLimit < minBeanLimit) {
       throw new RangeError("最大豆子数量范围无效。");
+    }
+
+    if (!Number.isSafeInteger(configuration.maximumHealth)
+      || configuration.maximumHealth < minimumHealth
+      || configuration.maximumHealth > maximumHealthLimit
+      || !Number.isSafeInteger(configuration.beanHealthRestore)
+      || configuration.beanHealthRestore < 0
+      || configuration.beanHealthRestore > maximumHealthLimit
+      || !Number.isSafeInteger(configuration.healthCostPerTurn)
+      || configuration.healthCostPerTurn < minimumHealth
+      || configuration.healthCostPerTurn > maximumHealthLimit) {
+      throw new RangeError("生命值配置无效。");
     }
 
     if (!Array.isArray(configuration.players) || configuration.players.length === 0) {

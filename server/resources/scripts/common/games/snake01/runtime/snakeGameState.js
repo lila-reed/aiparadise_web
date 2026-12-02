@@ -19,6 +19,9 @@ export class SnakeGameState {
     this.maximumBeansPerGeneration = configuration.maximumBeansPerGeneration;
     this.beanGenerationIntervalTurns = configuration.beanGenerationIntervalTurns;
     this.beanGenerationMaxLimit = configuration.beanGenerationMaxLimit;
+    this.maximumHealth = configuration.maximumHealth;
+    this.beanHealthRestore = configuration.beanHealthRestore;
+    this.healthCostPerTurn = configuration.healthCostPerTurn;
     this.players = [];
     this.initialPlayers = [];
     this.beans = [];
@@ -39,7 +42,7 @@ export class SnakeGameState {
         definition.initialDirection
       );
       this.initialPlayers.push(playerCopy);
-      this.players.push(new SnakePlayerState(playerCopy));
+      this.players.push(new SnakePlayerState(playerCopy, this.maximumHealth));
     }
   }
 
@@ -100,6 +103,7 @@ export class SnakeGameState {
       snapshot.direction = player.direction;
       snapshot.length = player.length;
       snapshot.segments = [...player.segments];
+      snapshot.health = player.health;
       snapshot.survivalTurns = player.survivalTurns;
       snapshot.beansEaten = player.beansEaten;
       snapshot.eliminatedPlayers = player.eliminatedPlayers;

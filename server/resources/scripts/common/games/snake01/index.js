@@ -14,12 +14,14 @@ export { RandomBeanGenerator } from "./beanGeneration/randomBeanGenerator.js";
 export { SnakeBeanGenerationContext } from "./beanGeneration/snakeBeanGenerationContext.js";
 
 export { GridPosition } from "./dataStructures/gridPosition.js";
+export { SnakeEliminationReason } from "./dataStructures/snakeEliminationReason.js";
 export { SnakeDirection } from "./dataStructures/snakeDirection.js";
 export { SnakeGameConfiguration } from "./dataStructures/snakeGameConfiguration.js";
 export { SnakePlayerDefinition } from "./dataStructures/snakePlayerDefinition.js";
 export { SnakePlayerSnapshot } from "./dataStructures/snakePlayerSnapshot.js";
 export { SnakePlayerTurnRecord } from "./dataStructures/snakePlayerTurnRecord.js";
 export { SnakeReplayDataset } from "./dataStructures/snakeReplayDataset.js";
+export { SnakeImportantEventRecord } from "./dataStructures/snakeImportantEventRecord.js";
 export { SnakeReplayEventRecord } from "./dataStructures/snakeReplayEventRecord.js";
 export { SnakeReplayEventType } from "./dataStructures/snakeReplayEventType.js";
 export { SnakeReplayGridPosition } from "./dataStructures/snakeReplayGridPosition.js";

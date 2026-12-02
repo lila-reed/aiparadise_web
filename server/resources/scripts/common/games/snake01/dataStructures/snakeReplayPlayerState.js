@@ -15,6 +15,7 @@ export class SnakeReplayPlayerState {
     this.direction = 0;
     this.length = 0;
     this.segments = [];
+    this.health = 100;
     this.survivalTurns = 0;
     this.beansEaten = 0;
     this.eliminatedPlayers = 0;
@@ -32,6 +33,7 @@ export class SnakeReplayPlayerState {
     player.segments = Array.isArray(value.segments)
       ? value.segments.map(SnakeReplayGridPosition.fromObject)
       : value.segments;
+    player.health = value.health ?? player.health;
     player.survivalTurns = value.survivalTurns;
     player.beansEaten = value.beansEaten;
     player.eliminatedPlayers = value.eliminatedPlayers;

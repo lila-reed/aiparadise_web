@@ -1,5 +1,7 @@
 "use strict";
 
+import { SnakeEliminationReason } from "./snakeEliminationReason.js";
+
 /**
  * 保存一个回合中玩家的移动方向、位置和结果。
  */
@@ -12,7 +14,9 @@ export class SnakeReplayPlayerTurn {
     this.toY = 0;
     this.direction = 0;
     this.ateBean = false;
+    this.healthRestored = 0;
     this.wasEliminated = false;
+    this.eliminationReason = SnakeEliminationReason.unknown;
     this.eliminatedPlayerIds = [];
   }
 
@@ -25,7 +29,10 @@ export class SnakeReplayPlayerTurn {
     playerTurn.toY = value.toY;
     playerTurn.direction = value.direction;
     playerTurn.ateBean = value.ateBean;
+    playerTurn.healthRestored = value.healthRestored ?? playerTurn.healthRestored;
     playerTurn.wasEliminated = value.wasEliminated;
+    playerTurn.eliminationReason =
+      value.eliminationReason ?? playerTurn.eliminationReason;
     playerTurn.eliminatedPlayerIds = Array.isArray(value.eliminatedPlayerIds)
       ? [...value.eliminatedPlayerIds]
       : value.eliminatedPlayerIds;

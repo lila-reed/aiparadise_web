@@ -13,6 +13,9 @@ export class SnakeGameConfiguration {
     this.maximumBeansPerGeneration = 0;
     this.beanGenerationIntervalTurns = 0;
     this.beanGenerationMaxLimit = 10;
+    this.maximumHealth = 100;
+    this.beanHealthRestore = 10;
+    this.healthCostPerTurn = 1;
     this.players = [];
   }
 
@@ -24,6 +27,9 @@ export class SnakeGameConfiguration {
     configuration.maximumBeansPerGeneration = value.maximumBeansPerGeneration;
     configuration.beanGenerationIntervalTurns = value.beanGenerationIntervalTurns;
     configuration.beanGenerationMaxLimit = value.beanGenerationMaxLimit;
+    configuration.maximumHealth = value.maximumHealth ?? configuration.maximumHealth;
+    configuration.beanHealthRestore = value.beanHealthRestore ?? configuration.beanHealthRestore;
+    configuration.healthCostPerTurn = value.healthCostPerTurn ?? configuration.healthCostPerTurn;
     configuration.players = Array.isArray(value.players)
       ? value.players.map(SnakePlayerDefinition.fromObject)
       : value.players;

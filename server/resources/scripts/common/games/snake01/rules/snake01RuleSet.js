@@ -1,6 +1,7 @@
 "use strict";
 
 import { SnakeRuleSet } from "./snakeRuleSet.js";
+import { SnakeEliminationReason } from "../dataStructures/snakeEliminationReason.js";
 import { SnakeMoveResolution } from "./snakeMoveResolution.js";
 import { SnakeTurnRuleResolution } from "./snakeTurnRuleResolution.js";
 
@@ -27,6 +28,7 @@ export class Snake01RuleSet extends SnakeRuleSet {
       const resolution = resolutions[moveIndex];
       if (!this._isPlayableCell(move.toPosition, context.width, context.height)) {
         resolution.isEliminated = true;
+        resolution.eliminationReason = SnakeEliminationReason.wallCollision;
       }
     }
   }
@@ -64,6 +66,7 @@ export class Snake01RuleSet extends SnakeRuleSet {
           if (segment.equals(move.toPosition)) {
             resolution.isEliminated = true;
             resolution.isEliminatedByBodyCollision = true;
+            resolution.eliminationReason = SnakeEliminationReason.bodyCollision;
             if (ownerPlayerId !== move.playerId) {
               this._addUnique(resolution.killerPlayerIds, ownerPlayerId);
             }
@@ -95,6 +98,7 @@ export class Snake01RuleSet extends SnakeRuleSet {
       for (const candidateIndex of collidingIndexes) {
         if (longestIndex < 0 || candidateIndex !== longestIndex) {
           resolutions[candidateIndex].isEliminated = true;
+          resolutions[candidateIndex].eliminationReason = SnakeEliminationReason.headCollision;
           if (longestIndex >= 0) {
             this._addUnique(
               resolutions[candidateIndex].killerPlayerIds,

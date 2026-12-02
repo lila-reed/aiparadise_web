@@ -5,6 +5,7 @@ import {
   SnakeGame,
   SnakeGameConfiguration,
   SnakeGameInput,
+  SnakeGameOutput,
   SnakePlayerDefinition,
   SnakeReplayEventType,
 } from "../../../common/games/snake01/index.js";
@@ -13,15 +14,89 @@ const BOARD_SIZE = 9;
 const IMAGE_ROOT = "/image/snake01";
 const PLAYER_IMAGES = [1, 2];
 const BEAN_IMAGES = [1, 2, 3];
+const PLAYER_ONE_ID = "player-1";
+const PLAYER_TWO_ID = "player-2";
+const INITIAL_PLAYER_ONE_DIRECTION = SnakeDirection.right;
+const INITIAL_PLAYER_TWO_DIRECTION = SnakeDirection.left;
 
-class KeyboardGameInput extends SnakeGameInput {
-  constructor(directions) {
+const WASD_KEY_MAP = Object.freeze({
+  w: SnakeDirection.up,
+  d: SnakeDirection.right,
+  s: SnakeDirection.down,
+  a: SnakeDirection.left,
+});
+
+const ARROW_KEY_MAP = Object.freeze({
+  ArrowUp: SnakeDirection.up,
+  ArrowRight: SnakeDirection.right,
+  ArrowDown: SnakeDirection.down,
+  ArrowLeft: SnakeDirection.left,
+});
+
+/**
+ * 键盘输入控制器基类，负责维护单个玩家的当前方向并响应绑定按键。
+ */
+class KeyboardSnakeGameInput extends SnakeGameInput {
+  constructor(keyDirections, initialDirection) {
     super();
-    this.directions = directions;
+    this.keyDirections = keyDirections;
+    this.direction = initialDirection;
   }
 
-  getDirection(playerId, currentDirection) {
-    return this.directions.get(playerId) ?? currentDirection;
+  /**
+   * 重置控制器保存的当前方向。
+   * @param {number} direction 目标移动方向。
+   * @returns {void}
+   */
+  setDirection(direction) {
+    this.direction = direction;
+  }
+
+  /**
+   * 处理键盘按键事件，若命中本控制器映射则更新方向并返回 true。
+   * @param {string} key 按键名称。
+   * @returns {boolean} 是否命中并处理了该按键。
+   */
+  handleKey(key) {
+    const nextDirection = this.keyDirections[key];
+    if (nextDirection === undefined) {
+      return false;
+    }
+    this.direction = nextDirection;
+    return true;
+  }
+
+  /**
+   * 返回当前回合为所属玩家选择的移动方向。
+   * @param {string} _playerId 玩家标识。
+   * @param {number} currentDirection 玩家当前移动方向。
+   * @returns {number} 移动方向。
+   */
+  getDirection(_playerId, currentDirection) {
+    return this.direction ?? currentDirection;
+  }
+}
+
+/**
+ * 使用 WASD 按键操控的玩家输入控制器。
+ */
+class WasdSnakeGameInput extends KeyboardSnakeGameInput {
+  constructor(initialDirection) {
+    super(WASD_KEY_MAP, initialDirection);
+  }
+
+  handleKey(key) {
+    const normalizedKey = key.length === 1 ? key.toLowerCase() : key;
+    return super.handleKey(normalizedKey);
+  }
+}
+
+/**
+ * 使用方向键操控的玩家输入控制器。
+ */
+class ArrowKeySnakeGameInput extends KeyboardSnakeGameInput {
+  constructor(initialDirection) {
+    super(ARROW_KEY_MAP, initialDirection);
   }
 }
 
@@ -35,7 +110,11 @@ class Snake01Page {
     this.speedSelect = document.querySelector("#turn-speed");
     this.cells = new Map();
     this.beanImageByPosition = new Map();
-    this.directions = new Map();
+    this.player1Input = new WasdSnakeGameInput(INITIAL_PLAYER_ONE_DIRECTION);
+    this.player2Input = new ArrowKeySnakeGameInput(INITIAL_PLAYER_TWO_DIRECTION);
+    this.inputControllers = [this.player1Input, this.player2Input];
+    this.game = null;
+    this.output = null;
     this.timer = null;
     this.turnIntervalMs = Number(this.speedSelect.value);
     this.hasStarted = false;
@@ -71,11 +150,12 @@ class Snake01Page {
 
   createGame() {
     this.stopTimer();
+    if (this.game !== null && this.output !== null) {
+      this.game.unregisterOutput(this.output);
+    }
     this.beanImageByPosition.clear();
-    this.directions = new Map([
-      ["player-1", SnakeDirection.right],
-      ["player-2", SnakeDirection.left],
-    ]);
+    this.player1Input.setDirection(INITIAL_PLAYER_ONE_DIRECTION);
+    this.player2Input.setDirection(INITIAL_PLAYER_TWO_DIRECTION);
 
     const configuration = new SnakeGameConfiguration();
     configuration.width = BOARD_SIZE;
@@ -85,19 +165,23 @@ class Snake01Page {
     configuration.beanGenerationIntervalTurns = 8;
     configuration.players = [
       new SnakePlayerDefinition(
-        "player-1",
+        PLAYER_ONE_ID,
         new GridPosition(2, 2),
-        SnakeDirection.right,
+        INITIAL_PLAYER_ONE_DIRECTION,
       ),
       new SnakePlayerDefinition(
-        "player-2",
+        PLAYER_TWO_ID,
         new GridPosition(6, 6),
-        SnakeDirection.left,
+        INITIAL_PLAYER_TWO_DIRECTION,
       ),
     ];
 
     this.game = new SnakeGame(configuration, null, new RandomBeanGenerator());
-    this.game.subscribe(SnakeReplayEventType.gameEnded, () => this.updateStatus());
+    this.output = new SnakeGameOutput();
+    this.game.registerInput(PLAYER_ONE_ID, this.player1Input);
+    this.game.registerInput(PLAYER_TWO_ID, this.player2Input);
+    this.game.registerOutput(this.output);
+    this.output.subscribe(SnakeReplayEventType.gameEnded, () => this.updateStatus());
     this.game.start();
     this.hasStarted = false;
     this.startButton.hidden = false;
@@ -110,7 +194,7 @@ class Snake01Page {
   }
 
   startGame() {
-    if (this.hasStarted || this.game.isGameOver) {
+    if (this.hasStarted || this.output.isGameOver) {
       return;
     }
     this.hasStarted = true;
@@ -121,7 +205,7 @@ class Snake01Page {
   }
 
   togglePause() {
-    if (!this.hasStarted || this.game.isGameOver) {
+    if (!this.hasStarted || this.output.isGameOver) {
       return;
     }
     if (this.isRunning) {
@@ -135,7 +219,7 @@ class Snake01Page {
   }
 
   startTimer() {
-    if (this.timer !== null || this.game.isGameOver) {
+    if (this.timer !== null || this.output.isGameOver) {
       return;
     }
     this.isRunning = true;
@@ -164,36 +248,24 @@ class Snake01Page {
       return;
     }
 
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    const keyDirections = {
-      w: ["player-1", SnakeDirection.up],
-      d: ["player-1", SnakeDirection.right],
-      s: ["player-1", SnakeDirection.down],
-      a: ["player-1", SnakeDirection.left],
-      ArrowUp: ["player-2", SnakeDirection.up],
-      ArrowRight: ["player-2", SnakeDirection.right],
-      ArrowDown: ["player-2", SnakeDirection.down],
-      ArrowLeft: ["player-2", SnakeDirection.left],
-    };
-    const selection = keyDirections[key];
-    if (!selection) {
-      return;
+    for (const controller of this.inputControllers) {
+      if (controller.handleKey(event.key)) {
+        event.preventDefault();
+        break;
+      }
     }
-
-    event.preventDefault();
-    this.directions.set(selection[0], selection[1]);
   }
 
   advanceTurn() {
     try {
-      this.game.advanceTurn(new KeyboardGameInput(this.directions));
+      this.game.advanceTurn();
       this.render();
-      if (this.game.isGameOver) {
+      if (this.output.isGameOver) {
         this.stopTimer();
         this.pauseButton.disabled = true;
         this.pauseButton.textContent = "游戏结束";
         this.speedSelect.disabled = true;
-        const winner = this.game.players.find((player) => player.isWinner);
+        const winner = this.output.players.find((player) => player.isWinner);
         window.alert(winner
           ? `玩家 ${winner.playerId.slice(-1)} 获胜！`
           : "本局平局：所有玩家均已淘汰。");
@@ -211,7 +283,7 @@ class Snake01Page {
   render() {
     const contents = new Map();
     const beanPositions = new Set();
-    for (const bean of this.game.beans) {
+    for (const bean of this.output.beans) {
       const key = bean.toKey();
       beanPositions.add(key);
       if (!this.beanImageByPosition.has(key)) {
@@ -230,7 +302,7 @@ class Snake01Page {
       }
     }
 
-    for (const [playerIndex, player] of this.game.players.entries()) {
+    for (const [playerIndex, player] of this.output.players.entries()) {
       if (!player.isAlive) {
         continue;
       }
@@ -264,13 +336,13 @@ class Snake01Page {
       }
     }
 
-    document.querySelector("#turn-count").textContent = this.game.turnCount;
-    document.querySelector("#beans-eaten").textContent = this.game.beansEaten;
+    document.querySelector("#turn-count").textContent = this.output.turnCount;
+    document.querySelector("#beans-eaten").textContent = this.output.beansEaten;
     this.updatePlayerStats();
   }
 
   updatePlayerStats() {
-    for (const [index, player] of this.game.players.entries()) {
+    for (const [index, player] of this.output.players.entries()) {
       const number = index + 1;
       const state = player.isWinner ? "胜利" : player.isAlive ? "存活" : "已淘汰";
       document.querySelector(`#player-${number}-status`).textContent = state;
@@ -283,8 +355,8 @@ class Snake01Page {
   }
 
   updateStatus() {
-    if (this.game.isGameOver) {
-      const winner = this.game.players.find((player) => player.isWinner);
+    if (this.output.isGameOver) {
+      const winner = this.output.players.find((player) => player.isWinner);
       this.status.textContent = winner
         ? `玩家 ${winner.playerId.slice(-1)} 获胜！点击“重新开始”再来一局。`
         : "本局平局：所有玩家均已淘汰。点击“重新开始”再来一局。";

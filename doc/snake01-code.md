@@ -14,7 +14,7 @@ Snake01 的 JavaScript 实现使用原生 ECMAScript Modules，不依赖 Unity�
 - `index.js`：公开模块入口。
 - `test`：使用 Node.js 内建测试运行器的行为测试。
 
-游戏输入、输出、规则集、豆子生成器和 JSON 序列化器均以 class 契约表示。接入方通过继承对应基类并实现约定方法来提供行为；游戏状态通过 `SnakeGameOutput` 的只读 getter 和 `subscribe` 事件订阅读取。
+游戏输入、输出、Bot、规则集、豆子生成器和 JSON 序列化器均以 class 契约表示。`SnakeGameInput` 按目标玩家位置注册到 `SnakeGame`；任意数量的 `SnakeGameOutput` 可直接注册到 `SnakeGame` 读取只读状态与订阅事件；`SnakeGameBotBase` 继承 `SnakeGameInput` 并持有自己的 `SnakeGameOutput` 实例，支持同时注册二者并由子类实现决策算法。
 
 ## 使用示例
 
@@ -27,6 +27,7 @@ import {
   SnakeGame,
   SnakeGameConfiguration,
   SnakeGameInput,
+  SnakeGameOutput,
   SnakePlayerDefinition,
   SnakeReplayDataset,
   SnakeReplayEventType
@@ -53,21 +54,24 @@ configuration.players = [
 ];
 
 const game = new SnakeGame(configuration, null, new RandomBeanGenerator(42));
-game.subscribe(SnakeReplayEventType.gameStarted, (event) => {
+const output = new SnakeGameOutput();
+game.registerOutput(output);
+game.registerInput("player-1", new HumanInput());
+output.subscribe(SnakeReplayEventType.gameStarted, (event) => {
   console.log(`游戏已启动，棋盘大小：${event.width}x${event.height}`);
 });
 game.start();
-game.advanceTurn(new HumanInput());
+game.advanceTurn();
 
 const serializer = new NativeJsonSerializer();
 const json = game.exportReplayDataset().toJson(serializer);
 const dataset = SnakeReplayDataset.fromJson(json, serializer);
 const replay = SnakeGame.createReplay(dataset);
 replay.start();
-replay.advanceTurn(new HumanInput());
+replay.advanceTurn();
 ```
 
-`advanceTurn` 在普通模式中会向输入对象请求每个存活玩家的方向；回放模式仍要求传入符合输入契约的对象，但不会调用其方向方法。回放逐回合恢复录像快照，并按原顺序重新发布生命周期事件。
+`advanceTurn` 在普通模式中会向每个存活玩家已注册的 `SnakeGameInput` 请求方向；回放模式无需注册输入，逐回合恢复录像快照，并按原顺序重新发布生命周期事件。
 
 ## 验证
 

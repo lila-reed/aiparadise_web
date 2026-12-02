@@ -32,8 +32,11 @@ export class SnakeTurnProcessor {
     this._eventDispatcher = eventDispatcher;
   }
 
-  processTurn(state, input) {
-    const candidates = this._createMoveCandidates(state, input);
+  processTurn(state, inputs) {
+    if (!(inputs instanceof Map)) {
+      throw new TypeError("必须提供有效的玩家输入映射。");
+    }
+    const candidates = this._createMoveCandidates(state, inputs);
     state.previousTurnBodyPositionKeys = new Set(
       state.players
         .filter((player) => player.isAlive)
@@ -86,11 +89,15 @@ export class SnakeTurnProcessor {
     state.turnHistory.addReplayTurn(SnakeReplayDatasetFactory.createTurn(state, turnRecord));
   }
 
-  _createMoveCandidates(state, input) {
+  _createMoveCandidates(state, inputs) {
     const candidates = [];
     for (const player of state.players) {
       if (!player.isAlive) {
         continue;
+      }
+      const input = inputs.get(player.playerId);
+      if (input === undefined || input === null || typeof input?.getDirection !== "function") {
+        throw new Error(`玩家 ${player.playerId} 尚未注册有效的游戏输入。`);
       }
       const direction = input.getDirection(player.playerId, player.direction);
       if (!SnakeDirection.isValid(direction)) {

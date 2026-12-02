@@ -7,10 +7,13 @@ import {
   RandomBeanGenerator,
   SnakeDirection,
   SnakeGame,
+  SnakeGameBotBase,
   SnakeGameConfiguration,
   SnakeGameInput,
+  SnakeGameOutput,
   SnakePlayerDefinition,
   SnakeReplayDataset,
+  SnakeReplayEventType,
 } from "../index.js";
 
 class PlannedBeanGenerator extends BeanGenerator {
@@ -40,14 +43,20 @@ class RecordingBeanGenerator extends BeanGenerator {
   }
 }
 
-class DirectionInput extends SnakeGameInput {
-  constructor(directions = {}) {
+class PlayerDirectionInput extends SnakeGameInput {
+  constructor(directions = []) {
     super();
-    this.directions = directions;
+    this.directions = Array.isArray(directions) ? [...directions] : [directions];
   }
 
-  getDirection(playerId, currentDirection) {
-    return this.directions[playerId] ?? currentDirection;
+  getDirection(_playerId, currentDirection) {
+    return this.directions.length > 0 ? this.directions.shift() : currentDirection;
+  }
+}
+
+function registerPlayerDirections(game, directionsByPlayer) {
+  for (const [playerId, directions] of Object.entries(directionsByPlayer)) {
+    game.registerInput(playerId, new PlayerDirectionInput(directions));
   }
 }
 
@@ -82,20 +91,18 @@ test("starts with beans and grows a player when it eats one", () => {
     ],
     [[new GridPosition(3, 1)], []],
   );
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right],
+    "player-2": [SnakeDirection.left, SnakeDirection.left],
+  });
 
   game.start();
   assert.equal(game.beans.length, 1);
   assert.equal(game.players[0].length, 1);
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
   assert.equal(game.players[0].length, 1);
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
 
   assert.equal(game.turnCount, 2);
   assert.equal(game.beansEaten, 1);
@@ -135,10 +142,13 @@ test("a length-one player can turn around without hitting its previous head cell
   const game = createGame([
     player("player-1", 2, 2, SnakeDirection.right),
   ]);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.left],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({ "player-1": SnakeDirection.right }));
-  game.advanceTurn(new DirectionInput({ "player-1": SnakeDirection.left }));
+  game.advanceTurn();
+  game.advanceTurn();
 
   assert.equal(game.players[0].isAlive, true);
   assert.equal(game.players[0].length, 1);
@@ -150,12 +160,13 @@ test("eliminates a player that reaches the wall and declares the survivor winner
     player("player-1", 1, 1, SnakeDirection.left),
     player("player-2", 7, 7, SnakeDirection.left),
   ]);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.left],
+    "player-2": [SnakeDirection.left],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.left,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
 
   assert.equal(game.players[0].isAlive, false);
   assert.deepEqual(game.players[0].segments, []);
@@ -172,24 +183,26 @@ test("eliminates a player that moves into a body segment other than its vacating
     ],
     [[new GridPosition(3, 1), new GridPosition(4, 1)], [], []],
   );
+  registerPlayerDirections(game, {
+    "player-1": [
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.left,
+    ],
+    "player-2": [
+      SnakeDirection.left,
+      SnakeDirection.left,
+      SnakeDirection.left,
+      SnakeDirection.left,
+    ],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.left,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
+  game.advanceTurn();
+  game.advanceTurn();
+  game.advanceTurn();
 
   assert.equal(game.players[0].isAlive, false);
   assert.equal(game.players[0].length, 3);
@@ -205,20 +218,15 @@ test("a player can enter an opponent's tail cell when that tail moves away", () 
     ],
     [[new GridPosition(4, 3)], []],
   );
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right, SnakeDirection.right],
+    "player-2": [SnakeDirection.up, SnakeDirection.up, SnakeDirection.right],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.up,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.up,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.right,
-  }));
+  game.advanceTurn();
+  game.advanceTurn();
+  game.advanceTurn();
 
   assert.equal(game.players[1].isAlive, true);
   assert.deepEqual(game.players[1].position, new GridPosition(3, 3));
@@ -232,20 +240,15 @@ test("eating a bean keeps the tail and eliminates a player that enters it", () =
     ],
     [[new GridPosition(4, 3), new GridPosition(5, 3)], [], []],
   );
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right, SnakeDirection.right],
+    "player-2": [SnakeDirection.up, SnakeDirection.up, SnakeDirection.right],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.up,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.up,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.right,
-  }));
+  game.advanceTurn();
+  game.advanceTurn();
+  game.advanceTurn();
 
   assert.equal(game.players[0].length, 3);
   assert.equal(game.players[1].isAlive, false);
@@ -263,6 +266,14 @@ test("bean generation excludes previous body cells and neighbors of each current
   configuration.players = [player("player-1", 2, 3, SnakeDirection.right)];
   const generator = new RecordingBeanGenerator([[new GridPosition(5, 3)]]);
   const game = new SnakeGame(configuration, null, generator);
+  registerPlayerDirections(game, {
+    "player-1": [
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.right,
+      SnakeDirection.right,
+    ],
+  });
   game.start();
 
   const startCells = generator.calls[0].emptyCellKeys;
@@ -271,7 +282,7 @@ test("bean generation excludes previous body cells and neighbors of each current
   }
 
   for (let turn = 0; turn < 4; turn += 1) {
-    game.advanceTurn(new DirectionInput({ "player-1": SnakeDirection.right }));
+    game.advanceTurn();
   }
 
   const fourthTurnCall = generator.calls.find((call) => call.turnNumber === 4);
@@ -294,20 +305,15 @@ test("the unique longest player survives a head-on collision", () => {
     ],
     [[new GridPosition(4, 2)], []],
   );
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right, SnakeDirection.right],
+    "player-2": [SnakeDirection.down, SnakeDirection.down, SnakeDirection.down],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.down,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.down,
-  }));
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.down,
-  }));
+  game.advanceTurn();
+  game.advanceTurn();
+  game.advanceTurn();
 
   assert.equal(game.players[0].length, 2);
   assert.equal(game.players[0].isAlive, true);
@@ -321,12 +327,13 @@ test("eliminates every player when the longest collision length is tied", () => 
     player("player-1", 2, 2, SnakeDirection.right),
     player("player-2", 4, 2, SnakeDirection.left),
   ]);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right],
+    "player-2": [SnakeDirection.left],
+  });
   game.start();
 
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
 
   assert.equal(game.players.every((snapshot) => !snapshot.isAlive), true);
   assert.equal(game.players.some((snapshot) => snapshot.isWinner), false);
@@ -338,11 +345,12 @@ test("serializes and replays a completed turn", () => {
     player("player-1", 2, 2, SnakeDirection.right),
     player("player-2", 7, 7, SnakeDirection.left),
   ]);
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right],
+    "player-2": [SnakeDirection.left],
+  });
   game.start();
-  game.advanceTurn(new DirectionInput({
-    "player-1": SnakeDirection.right,
-    "player-2": SnakeDirection.left,
-  }));
+  game.advanceTurn();
 
   const serializer = new NativeJsonSerializer();
   const dataset = SnakeReplayDataset.fromJson(
@@ -351,11 +359,176 @@ test("serializes and replays a completed turn", () => {
   );
   const replay = SnakeGame.createReplay(dataset);
   replay.start();
-  replay.advanceTurn(new DirectionInput());
+  replay.advanceTurn();
 
   assert.equal(replay.turnCount, game.turnCount);
   assert.deepEqual(
     replay.players.map(({ playerId, position, isAlive }) => ({ playerId, position, isAlive })),
     game.players.map(({ playerId, position, isAlive }) => ({ playerId, position, isAlive })),
   );
+});
+
+test("SnakeGame does not inherit SnakeGameOutput and supports unrestricted multiple Output registrations", () => {
+  const game = createGame(
+    [
+      player("player-1", 2, 2, SnakeDirection.right),
+      player("player-2", 6, 7, SnakeDirection.left),
+    ],
+    [[new GridPosition(4, 2)], []],
+  );
+  assert.equal(game instanceof SnakeGameOutput, false);
+
+  const outputBeforeStart = new SnakeGameOutput();
+  assert.throws(() => outputBeforeStart.width, /尚未注册/);
+
+  const sub1 = game.registerOutput(outputBeforeStart);
+  assert.equal(outputBeforeStart.isRegistered, true);
+  assert.equal(outputBeforeStart.width, 9);
+  assert.equal(outputBeforeStart.height, 9);
+  assert.equal(outputBeforeStart.isGameStarted, false);
+
+  const eventsFromFirst = [];
+  outputBeforeStart.subscribe(SnakeReplayEventType.gameStarted, (event) => {
+    eventsFromFirst.push(event);
+  });
+
+  registerPlayerDirections(game, {
+    "player-1": [SnakeDirection.right, SnakeDirection.right, SnakeDirection.right],
+    "player-2": [SnakeDirection.left, SnakeDirection.left, SnakeDirection.up],
+  });
+  game.start();
+
+  const outputAfterStart = new SnakeGameOutput();
+  game.registerOutput(outputAfterStart);
+  const eventsFromSecond = [];
+  outputAfterStart.subscribe(SnakeReplayEventType.playerAteBean, (event) => {
+    eventsFromSecond.push(event);
+  });
+
+  game.advanceTurn();
+  game.advanceTurn();
+
+  assert.equal(eventsFromFirst.length, 1);
+  assert.equal(eventsFromSecond.length, 1);
+  assert.equal(outputBeforeStart.turnCount, 2);
+  assert.equal(outputAfterStart.turnCount, 2);
+  assert.equal(outputAfterStart.beansEaten, 1);
+  assert.equal(outputAfterStart.players[0].length, 2);
+
+  sub1.cancel();
+  assert.equal(outputBeforeStart.isRegistered, false);
+  assert.throws(() => outputBeforeStart.turnCount, /尚未注册/);
+
+  const otherGame = createGame([player("player-1", 2, 2, SnakeDirection.right)]);
+  assert.throws(() => otherGame.registerOutput(outputAfterStart), /已经注册/);
+
+  assert.equal(game.unregisterOutput(outputAfterStart), true);
+  otherGame.registerOutput(outputAfterStart);
+  assert.equal(outputAfterStart.isRegistered, true);
+
+  game.advanceTurn();
+  assert.equal(game.isGameOver, true);
+  const outputAfterGameOver = new SnakeGameOutput();
+  game.registerOutput(outputAfterGameOver);
+  assert.equal(outputAfterGameOver.isGameOver, true);
+  assert.equal(outputAfterGameOver.turnCount, 3);
+});
+
+test("registerInput validates target player position existence and manages player input lifecycle", () => {
+  const game = createGame([
+    player("player-1", 2, 2, SnakeDirection.right),
+    player("player-2", 6, 6, SnakeDirection.left),
+  ]);
+
+  assert.throws(
+    () => game.registerInput("player-3", new PlayerDirectionInput(SnakeDirection.up)),
+    RangeError,
+  );
+  assert.throws(
+    () => game.registerInput(2, new PlayerDirectionInput(SnakeDirection.up)),
+    RangeError,
+  );
+  assert.throws(
+    () => game.registerInput(-1, new PlayerDirectionInput(SnakeDirection.up)),
+    RangeError,
+  );
+
+  const p1Sub = game.registerInput(0, new PlayerDirectionInput(SnakeDirection.right));
+  assert.equal(game.hasRegisteredInput("player-1"), true);
+  assert.equal(game.hasRegisteredInput("player-2"), false);
+
+  game.start();
+  assert.throws(() => game.advanceTurn(), /尚未注册/);
+  assert.equal(game.turnCount, 0);
+
+  game.registerInput("player-2", new PlayerDirectionInput(SnakeDirection.left));
+  game.advanceTurn();
+  assert.equal(game.turnCount, 1);
+
+  p1Sub.cancel();
+  assert.equal(game.hasRegisteredInput("player-1"), false);
+  assert.throws(() => game.advanceTurn(), /尚未注册/);
+});
+
+test("SnakeGameBotBase inherits Input, owns Output, has no default algorithm, and subclasses decide via Output", () => {
+  const baseBot = new SnakeGameBotBase();
+  assert.equal(baseBot instanceof SnakeGameInput, true);
+  assert.equal(baseBot.output instanceof SnakeGameOutput, true);
+  assert.throws(() => baseBot.getDirection("player-1", SnakeDirection.right), /实现 getDirection/);
+
+  class BeanChasingBot extends SnakeGameBotBase {
+    getDirection(playerId, currentDirection) {
+      const me = this.output.players.find((item) => item.playerId === playerId);
+      const targetBean = this.output.beans[0];
+      if (!me || !targetBean) {
+        return currentDirection;
+      }
+      if (targetBean.x > me.position.x) {
+        return SnakeDirection.right;
+      }
+      if (targetBean.x < me.position.x) {
+        return SnakeDirection.left;
+      }
+      if (targetBean.y > me.position.y) {
+        return SnakeDirection.up;
+      }
+      if (targetBean.y < me.position.y) {
+        return SnakeDirection.down;
+      }
+      return currentDirection;
+    }
+  }
+
+  const game = createGame(
+    [
+      player("player-1", 2, 2, SnakeDirection.up),
+      player("player-2", 6, 6, SnakeDirection.left),
+    ],
+    [[new GridPosition(4, 2)], []],
+  );
+
+  const bot = new BeanChasingBot();
+  assert.throws(() => bot.registerToGame(game, "missing-player"), RangeError);
+  assert.equal(bot.isRegistered, false);
+  assert.equal(bot.output.isRegistered, false);
+
+  const botRegistration = bot.registerToGame(game, "player-1");
+  game.registerInput("player-2", new PlayerDirectionInput([SnakeDirection.left, SnakeDirection.left]));
+  assert.equal(bot.isRegistered, true);
+  assert.equal(bot.output.isRegistered, true);
+  assert.equal(game.hasRegisteredInput("player-1"), true);
+
+  game.start();
+  game.advanceTurn();
+  game.advanceTurn();
+
+  assert.equal(bot.output.turnCount, 2);
+  assert.equal(bot.output.players[0].length, 2);
+  assert.equal(bot.output.players[0].beansEaten, 1);
+  assert.deepEqual(bot.output.players[0].position, new GridPosition(4, 2));
+
+  botRegistration.cancel();
+  assert.equal(bot.isRegistered, false);
+  assert.equal(bot.output.isRegistered, false);
+  assert.equal(game.hasRegisteredInput("player-1"), false);
 });

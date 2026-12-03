@@ -1,0 +1,38 @@
+{
+  "get_game_spec": {
+    "description": "读取本游戏规则和允许查看的 Bot 接口源码、基准 Bot 源码。首次写代码前调用。",
+    "handler": "read_game_spec",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+    "outputSchema": {
+      "type": "object", "properties": { "rules": { "type": "string" }, "botInterface": { "type": "string" }, "exampleBot": { "type": "string" } },
+      "required": ["rules", "botInterface", "exampleBot"]
+    }
+  },
+  "read_bot": {
+    "description": "读取当前任务工作区内的候选 bot.js。",
+    "handler": "read_bot",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+    "outputSchema": { "type": "object", "properties": { "source": { "type": "string" } }, "required": ["source"] }
+  },
+  "save_bot": {
+    "description": "保存完整 JavaScript 源码到当前工作区的 bot.js，返回版本哈希。每次覆盖后需要重新测试。",
+    "handler": "save_bot",
+    "inputSchema": {
+      "type": "object", "properties": { "source": { "type": "string", "minLength": 1 }, "summary": { "type": "string", "maxLength": 500 } },
+      "required": ["source", "summary"], "additionalProperties": false
+    },
+    "outputSchema": { "type": "object", "properties": { "hash": { "type": "string" } }, "required": ["hash"] }
+  },
+  "test_bot": {
+    "description": "对当前候选运行固定种子的单人测试与双人基准对照，返回胜负、存活回合、豆子和出局原因。",
+    "handler": "test_bot",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+    "outputSchema": { "type": "object", "properties": { "passed": { "type": "boolean" }, "report": { "type": "string" } }, "required": ["passed", "report"] }
+  },
+  "submit_bot": {
+    "description": "提交已在最新源码版本上通过单人和双人对照的候选。提交后工作区只读。",
+    "handler": "submit_bot",
+    "inputSchema": { "type": "object", "properties": { "summary": { "type": "string", "minLength": 1, "maxLength": 2000 } }, "required": ["summary"], "additionalProperties": false },
+    "outputSchema": { "type": "object", "properties": { "hash": { "type": "string" } }, "required": ["hash"] }
+  }
+}

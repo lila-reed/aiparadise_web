@@ -52,6 +52,11 @@ export class SnakeGame {
     return this._replayDataset !== null;
   }
 
+  /** @returns {boolean} 回放是否已播完所有录制回合。 */
+  get isReplayFinished() {
+    return this.isReplay && this.isGameStarted && this.turnCount === this._replayDataset.turnCount;
+  }
+
   get isGameStarted() {
     return this._state.isGameStarted;
   }

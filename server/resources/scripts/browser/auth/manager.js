@@ -1,10 +1,11 @@
+import { managerRequest } from './manager_request.js';
+
 const USERS_ENDPOINT = '/api/manager/users';
 const AI_USERS_ENDPOINT = '/api/manager/ai-users';
+const CREATE_AI_ROLE_ACTION = 'create-role';
 const RESET_ENDPOINT = '/api/manager/reset-database';
 const SHUTDOWN_ENDPOINT = '/api/manager/shutdown';
 const MANAGER_LOGIN_PATH = '/html/manager-login.html';
-const TOKEN_EXPIRED_STATUS = 401;
-const FORBIDDEN_STATUS = 403;
 const HTTP_METHOD_GET = 'GET';
 const HTTP_METHOD_POST = 'POST';
 const HTTP_METHOD_DELETE = 'DELETE';
@@ -17,6 +18,7 @@ const SHUTDOWN_BUTTON_ID = 'shutdown-server';
 const AI_DETAIL_DIALOG_ID = 'ai-detail-dialog';
 const AI_DETAIL_MESSAGE_ID = 'ai-detail-message';
 const DEFAULT_AVATAR_PATH = '/image/auth/head.png';
+const AI_AGENT_ROLE = 'ai_agent';
 const ROLE_NAMES = {
   super_administrator: '超级管理员',
   ordinary_user: '普通用户',
@@ -31,37 +33,21 @@ const GENDER_ICONS = {
 };
 
 let activeAIUser;
+let usersRefreshVersion = 0;
 const aiResourceCache = new Map();
 const expandedAIGroups = new Set();
-
-async function managerRequest(url, options = {}) {
-  const response = await fetch(url, { credentials: 'same-origin', ...options });
-  if (response.status === TOKEN_EXPIRED_STATUS) {
-    const result = await response.json();
-    window.alert(result.error || '登录已过期，请重新登录管理界面。');
-    window.location.replace(MANAGER_LOGIN_PATH);
-    throw new Error('管理员 Token 已过期');
-  }
-  if (response.status === FORBIDDEN_STATUS) {
-    window.alert('当前 Token 没有管理员权限，请重新登录管理界面。');
-    window.location.replace(MANAGER_LOGIN_PATH);
-    throw new Error('Token 无管理员权限');
-  }
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || '管理请求失败');
-  return result;
-}
 
 function showMessage(message) {
   document.getElementById(MESSAGE_ID).textContent = message;
 }
 
-function createUserActionButton(label, action, userId, dangerous = false) {
+/** 创建管理列表中的操作按钮。 */
+function createUserActionButton(label, action, dangerous = false) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = dangerous ? 'danger-button user-action-button' : 'user-action-button';
   button.textContent = label;
-  button.addEventListener('click', () => action(userId));
+  button.addEventListener('click', action);
   return button;
 }
 
@@ -88,11 +74,11 @@ function renderUsers(users) {
     const profileLink = document.createElement('a');
     profileLink.className = 'user-profile-link';
     profileLink.href = `/html/userprofile.html?id=${encodeURIComponent(user.id)}`;
-    profileLink.textContent = '查看资料';
+    profileLink.textContent = user.role === AI_AGENT_ROLE ? '编辑资料' : '查看资料';
     actionsCell.append(
       profileLink,
-      createUserActionButton('清空 Token', clearUserTokens, user.id),
-      createUserActionButton('删除用户', deleteUser, user.id, true),
+      createUserActionButton('清空 Token', () => clearUserTokens(user.id)),
+      createUserActionButton('删除用户', () => deleteUser(user.id), true),
     );
     row.append(avatarCell, usernameCell, nicknameCell, genderCell, roleCell, actionsCell);
     tableBody.append(row);
@@ -100,12 +86,14 @@ function renderUsers(users) {
 }
 
 async function refreshUsers() {
+  const version = ++usersRefreshVersion;
   try {
     const result = await managerRequest(USERS_ENDPOINT, { method: HTTP_METHOD_GET });
+    if (version !== usersRefreshVersion) return;
     renderUsers(result.users);
     showMessage(`共 ${result.users.length} 位用户`);
   } catch (error) {
-    showMessage(error.message);
+    if (version === usersRefreshVersion) showMessage(error.message);
   }
 }
 
@@ -231,15 +219,31 @@ function renderAIUsers(entries) {
         createAIImageCell(portraitPath, 'ai-portrait-thumbnail', `${aiUser.base.name} 立绘`),
       );
       const actionCell = document.createElement('td');
-      const detailButton = document.createElement('button');
-      detailButton.type = 'button';
-      detailButton.className = 'user-action-button';
-      detailButton.textContent = '查看详情';
-      detailButton.addEventListener('click', () => openAIDetails(entry));
-      actionCell.append(detailButton);
+      actionCell.className = 'ai-user-actions';
+      actionCell.append(
+        createUserActionButton('查看详情', () => openAIDetails(entry)),
+        createUserActionButton('创建角色', (event) => createAIRole(aiUser.base.id, event.currentTarget)),
+      );
       row.append(actionCell);
       tableBody.append(row);
     }
+  }
+}
+
+/** 根据 AI 列表中的一项创建角色，并刷新用户列表。 */
+async function createAIRole(aiUserId, button) {
+  const message = document.getElementById(AI_MESSAGE_ID);
+  button.disabled = true;
+  message.textContent = '正在创建角色…';
+  try {
+    const endpoint = `${AI_USERS_ENDPOINT}/${encodeURIComponent(aiUserId)}/${CREATE_AI_ROLE_ACTION}`;
+    const { user } = await managerRequest(endpoint, { method: HTTP_METHOD_POST });
+    await refreshUsers();
+    message.textContent = `已创建角色「${user.nickname}」`;
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 }
 

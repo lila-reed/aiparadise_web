@@ -380,7 +380,7 @@
         "name": "Aliyun Qwen",
         "base_url": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com",
         "api_key_env": "API_KEY_ALIYUN",
-        "default_model": "kimi-k3.1-pro",
+        "default_model": "qwen4-max",
         "documentation_url": "https://platform.kimi.ai/docs/models",
         "notes": "千问使用阿里云生成的私有访问地址。",
         "client_urls": {

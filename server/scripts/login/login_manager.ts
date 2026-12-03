@@ -1,16 +1,29 @@
 ﻿import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { MAX_REPLAY_PLAYERS } from '../../resources/scripts/common/agent_lab_protocol.js';
 import { EUserRole, UserRow, LoginSessionRow } from '../sqlite/user.data.js'
 import { getSqliteManager } from '../sqlite/sqlite_manager.js';
 import type { SqliteManager } from '../sqlite/sqlite_manager.js';
+import { getLogManager } from '../utility/log_manager.js';
 import { getUploadManager } from '../utility/upload_manager.js';
 
 /** 登录请求 JSON 的数据结构。 */
 interface LoginRequestBody {
   username?: unknown;
+  usernames?: unknown;
   nickname?: unknown;
   gender?: unknown;
   bio?: unknown;
+}
+
+/** 用户可编辑的文本资料。 */
+interface UserProfileFields {
+  /** 显示昵称。 */
+  nickname: string;
+  /** 资料页显示的性别。 */
+  gender: string;
+  /** 资料页显示的个性签名。 */
+  bio: string;
 }
 
 /** 登录器返回给 HTTP 服务器的响应数据。 */
@@ -38,6 +51,8 @@ const SESSION_COOKIE_HEADER = 'Set-Cookie';
 const CONTENT_TYPE_HEADER = 'Content-Type';
 const AUTHORIZATION_HEADER = 'authorization';
 const BEARER_TOKEN_PREFIX = 'Bearer ';
+const REPLAY_PROFILE_HEADERS = { [CONTENT_TYPE_HEADER]: authConfig.jsonContentType, 'Cache-Control': 'no-store' };
+const LOG_SOURCE_FILE = 'login_manager.ts';
 
 /** 处理登录 HTTP 请求并通过注入的数据库访问登录数据。 */
 class LoginManager {
@@ -171,6 +186,29 @@ class LoginManager {
       : this.createResponse(authConfig.successStatusCode, { user });
   }
 
+  /** 只查询回放所需的 AI 用户及当前登录用户昵称。 */
+  public async handleReplayNicknamesRequest(request: IncomingMessage): Promise<HTTPResponse> {
+    const viewer = this.getAuthenticatedUser(request);
+    if (!viewer) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
+
+    let usernames: unknown;
+    try { usernames = (await this.readRequestBody(request))?.usernames; }
+    catch { return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidRequestBodyError }); }
+    if (!Array.isArray(usernames) || usernames.length > MAX_REPLAY_PLAYERS
+      || usernames.some((username) => typeof username !== 'string' || !username.trim())) {
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidRequestBodyError });
+    }
+
+    const players = [];
+    for (const username of new Set(usernames)) {
+      const user = this.sqliteManager.findUser(username);
+      if (user && (user.id === viewer.user_id || user.role === EUserRole.AIAgent)) {
+        players.push({ username: user.username, nickname: user.nickname });
+      }
+    }
+    return this.createResponse(authConfig.successStatusCode, { players }, REPLAY_PROFILE_HEADERS);
+  }
+
   /** 超级管理员按用户编号查看其他用户资料。 */
   public handleGetUserProfileRequest(request: IncomingMessage, userId: number): HTTPResponse {
     const deniedResponse = this.authorizeAdminRequest(request);
@@ -179,6 +217,92 @@ class LoginManager {
     return user === undefined
       ? this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.userNotFoundError })
       : this.createResponse(authConfig.successStatusCode, { user });
+  }
+
+  /** 允许超级管理员更新 AI Agent 的文本资料。 */
+  public async handleUpdateUserProfileRequest(request: IncomingMessage, userId: number): Promise<HTTPResponse> {
+    const deniedResponse = this.authorizeAdminRequest(request);
+    if (deniedResponse !== undefined) return deniedResponse;
+
+    let body: LoginRequestBody;
+    try {
+      body = await this.readRequestBody(request);
+    } catch {
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidProfileError });
+    }
+    if (!this.isValidProfile(body)) {
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidProfileError });
+    }
+
+    const currentDeniedResponse = this.authorizeAdminRequest(request);
+    if (currentDeniedResponse !== undefined) return currentDeniedResponse;
+    const user = this.getEditableAIUser(userId);
+    if ('statusCode' in user) return user;
+    const { nickname, gender, bio } = body;
+    this.sqliteManager.updateUserProfile(userId, nickname, gender, bio);
+    return this.createAdminOperationResponse({ user: { ...user, nickname, gender, bio } });
+  }
+
+  /** 允许超级管理员替换 AI Agent 的头像，并清理被替换的上传文件。 */
+  public async handleUploadUserAvatarRequest(request: IncomingMessage, userId: number): Promise<HTTPResponse> {
+    const deniedResponse = this.authorizeAdminRequest(request);
+    if (deniedResponse !== undefined) return deniedResponse;
+    const user = this.getEditableAIUser(userId);
+    if ('statusCode' in user) return user;
+
+    let avatarPath: string;
+    try {
+      const uploadedAvatar = await this.uploadManager.saveAvatar(request, user.username);
+      avatarPath = uploadedAvatar.relativePath;
+    } catch {
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.uploadFailedError });
+    }
+
+    let saved = false;
+    try {
+      const currentDeniedResponse = this.authorizeAdminRequest(request);
+      if (currentDeniedResponse !== undefined) return currentDeniedResponse;
+      // 上传期间可能发生头像更换或用户删除。更新前重新读取当前记录。
+      const currentUser = this.getEditableAIUser(userId);
+      if ('statusCode' in currentUser) return currentUser;
+      if (currentUser.username !== user.username) {
+        return this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.userNotFoundError });
+      }
+
+      this.sqliteManager.updateUserAvatar(userId, avatarPath);
+      saved = true;
+      if (currentUser.avatar_path !== null) await this.discardAvatar(currentUser.avatar_path);
+      return this.createAdminOperationResponse({ user: { ...currentUser, avatar_path: avatarPath } });
+    } finally {
+      if (!saved) await this.discardAvatar(avatarPath);
+    }
+  }
+
+  /** 读取允许通过管理界面编辑的 AI Agent 用户。 */
+  private getEditableAIUser(userId: number): UserRow | HTTPResponse {
+    const user = this.sqliteManager.findUserById(userId);
+    if (user === undefined) {
+      return this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.userNotFoundError });
+    }
+    if (user.role !== EUserRole.AIAgent) {
+      return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidAIUserProfileError });
+    }
+    return user;
+  }
+
+  /** 校验更新请求中的文本资料。 */
+  private isValidProfile(body: LoginRequestBody): body is UserProfileFields {
+    return body !== null && typeof body.nickname === 'string' && typeof body.gender === 'string' &&
+      typeof body.bio === 'string' && authConfig.allowedGenders.includes(body.gender);
+  }
+
+  /** 清理不用的上传头像，记录文件系统错误。 */
+  private async discardAvatar(avatarPath: string): Promise<void> {
+    try {
+      await this.uploadManager.deleteAvatar(avatarPath);
+    } catch (error) {
+      getLogManager().warn(LOG_SOURCE_FILE, 'Failed to remove unused avatar file', { avatarPath, error });
+    }
   }
 
   /** 修改当前用户的昵称、性别和个性签名。 */
@@ -191,8 +315,7 @@ class LoginManager {
     if (session === undefined) return this.createResponse(authConfig.expiredStatusCode, { error: authConfig.expiredError });
     try {
       const body = await this.readRequestBody(request);
-      if (typeof body.nickname !== 'string' || typeof body.gender !== 'string' ||
-        typeof body.bio !== 'string' || !authConfig.allowedGenders.includes(body.gender)) {
+      if (!this.isValidProfile(body)) {
         return this.createResponse(authConfig.invalidRequestStatusCode, { error: authConfig.invalidProfileError });
       }
       this.sqliteManager.updateUserProfile(session.user_id, body.nickname, body.gender, body.bio);
@@ -268,6 +391,13 @@ class LoginManager {
       ? { valid: false }
       : { valid: true, userId: session.user_id, username: session.username, role: session.role, nickname: session.nickname, gender: session.gender, bio: session.bio, avatarPath: session.avatar_path };
     return this.createResponse(authConfig.successStatusCode, validationResult);
+  }
+
+  /** 读取有效登录会话，并刷新此用户的访问时间。 */
+  public getAuthenticatedUser(request: IncomingMessage): LoginSessionRow | undefined {
+    const sessionId = this.getSessionId(request);
+    if (sessionId === undefined || this.filterRequest(request) !== undefined) return undefined;
+    return this.sqliteManager.findLoginSession(sessionId);
   }
 
   /** 删除请求中的登录临时 ID，并清除浏览器 Cookie。 */

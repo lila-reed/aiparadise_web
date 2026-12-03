@@ -179,7 +179,8 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
-            "imageDirectoryName": "fable"
+            "imageDirectoryName": "fable",
+            "modelList": ["claude-fable-5-2"]
         },
         "claude-opus": {
             "id": "claude-opus",
@@ -190,7 +191,8 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
-            "imageDirectoryName": "opus"
+            "imageDirectoryName": "opus",
+            "modelList": ["claude-opus-5-5"]
         },
         "claude-sonnet": {
             "id": "claude-sonnet",
@@ -201,7 +203,8 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
-            "imageDirectoryName": "sonnet"
+            "imageDirectoryName": "sonnet",
+            "modelList": ["claude-sonnet-5-5"]
         },
         "claude-haiku": {
             "id": "claude-haiku",
@@ -212,7 +215,8 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
-            "imageDirectoryName": "haiku"
+            "imageDirectoryName": "haiku",
+            "modelList": ["claude-haiku-5-5"]
         },
         "chatgpt": {
             "id": "chatgpt",
@@ -234,7 +238,8 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
-            "imageDirectoryName": "astra"
+            "imageDirectoryName": "astra",
+            "modelList": ["gpt-6.2-astra"]
         },
         "chatgpt-sol": {
             "id": "chatgpt-sol",
@@ -245,7 +250,8 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
-            "imageDirectoryName": "sol"
+            "imageDirectoryName": "sol",
+            "modelList": ["gpt-6.2-sol"]
         },
         "chatgpt-terra": {
             "id": "chatgpt-terra",
@@ -256,7 +262,8 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
-            "imageDirectoryName": "terra"
+            "imageDirectoryName": "terra",
+            "modelList": ["gpt-6.1-terra"]
         },
         "chatgpt-luna": {
             "id": "chatgpt-luna",
@@ -267,7 +274,8 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
-            "imageDirectoryName": "luna"
+            "imageDirectoryName": "luna",
+            "modelList": ["gpt-6-luna"]
         },
         "gemini": {
             "id": "gemini",

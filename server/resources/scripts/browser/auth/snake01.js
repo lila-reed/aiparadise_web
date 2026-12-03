@@ -21,7 +21,8 @@ async function requireLogin() {
   renderUserBar(result, true);
 
   try {
-    await import(GAME_SCRIPT_PATH);
+    const { initializeSnake01Page } = await import(GAME_SCRIPT_PATH);
+    initializeSnake01Page({ username: result.username, nickname: result.nickname });
   } catch (error) {
     console.error('Failed to load snake01 game script:', error);
     const statusElement = document.querySelector(GAME_STATUS_SELECTOR);

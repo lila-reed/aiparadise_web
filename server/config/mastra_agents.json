@@ -1,0 +1,16 @@
+{
+  "games": ["snake01"],
+  "workspaceDirectory": "agent_workspaces",
+  "runTimeoutMs": 240000,
+  "maxConcurrentRuns": 3,
+  "maxConcurrentTests": 3,
+  "maxSourceBytes": 48000,
+  "taskPrompt": "请读取所选游戏的资料，在本任务工作区实现 Bot，验证并根据结果改进。通过测试后使用提交工具交付最终代码。",
+  "modelMaxRetries": 1,
+  "providerOptions": { "deepseek": { "thinking": { "type": "disabled" } } },
+  "http": {
+    "maxRequestBytes": 4096,
+    "runPageSize": 50,
+    "eventPageSize": 200
+  }
+}

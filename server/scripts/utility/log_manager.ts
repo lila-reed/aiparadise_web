@@ -1,5 +1,5 @@
 ﻿import { createWriteStream } from 'node:fs';
-import { mkdir, rename, stat } from 'node:fs/promises';
+import { mkdir, open, rename, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Writable } from 'node:stream';
 import winston from 'winston';
@@ -31,7 +31,6 @@ class RotatingLogStream extends Writable {
   public static async prepare(options: LogManagerOptions): Promise<RotatingLogStream> {
     await mkdir(options.directory, { recursive: true });
     const filePath = join(options.directory, options.fileName);
-    let currentSize = 0;
     try {
       const fileStats = await stat(filePath);
       if (fileStats.isFile()) {
@@ -40,12 +39,14 @@ class RotatingLogStream extends Writable {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    const file = await open(filePath, 'a');
     try {
-      currentSize = (await stat(filePath)).size;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const fileStats = await file.stat();
+      if (!fileStats.isFile()) throw new Error('日志文件路径必须指向普通文件');
+      return new RotatingLogStream(options.directory, options.fileName, options.maxFileSizeBytes, fileStats.size);
+    } finally {
+      await file.close();
     }
-    return new RotatingLogStream(options.directory, options.fileName, options.maxFileSizeBytes, currentSize);
   }
 
   private static async renameWithTimestamp(directory: string, filePath: string, fileName: string): Promise<void> {
@@ -94,13 +95,9 @@ class RotatingLogStream extends Writable {
 /** 统一管理控制台和文件日志，并在启动及达到文件大小上限时归档日志*/
 class LogManager {
   private readonly logger: winston.Logger;
-  private readonly options: LogManagerOptions;
 
-  public constructor(options: LogManagerOptions) {
-    if (!Number.isInteger(options.maxFileSizeBytes) || options.maxFileSizeBytes <= 0) {
-      throw new Error('maxFileSizeBytes must be a positive integer');
-    }
-    this.options = options;
+  /** 创建可在文件日志初始化前使用的控制台日志。 */
+  public constructor() {
     this.logger = winston.createLogger({
       levels: winston.config.npm.levels,
       level: 'info',
@@ -113,15 +110,24 @@ class LogManager {
           return `${timestamp} [${source}] ${level}: ${message}${details}`;
         }),
       ),
-      transports: [new winston.transports.Console()],
+      transports: [new winston.transports.Console({ stderrLevels: ['error'] })],
     });
   }
 
-  /** 准备日志目录、归档上次运行的日志并挂载文件输出*/
-  public async initialize(): Promise<void> {
-    const stream = await RotatingLogStream.prepare(this.options);
-    this.logger.add(new winston.transports.Stream({ stream }));
-    this.info(LOG_SOURCE_FILE, '日志管理器已初始化', { directory: this.options.directory, fileName: this.options.fileName });
+  /** 准备日志目录、归档上次运行的日志并挂载文件输出。 */
+  public async initialize(options: LogManagerOptions): Promise<void> {
+    if (!Number.isInteger(options.maxFileSizeBytes) || options.maxFileSizeBytes <= 0) {
+      throw new Error('maxFileSizeBytes must be a positive integer');
+    }
+    const stream = await RotatingLogStream.prepare(options);
+    const transport = new winston.transports.Stream({ stream });
+    const { directory, fileName } = options;
+    stream.once('error', (error) => {
+      this.logger.remove(transport);
+      this.error(LOG_SOURCE_FILE, '写入日志文件失败', { directory, fileName, error });
+    });
+    this.logger.add(transport);
+    this.info(LOG_SOURCE_FILE, '日志管理器已初始化', { directory, fileName });
   }
 
   public error(source: string, message: string, metadata?: LogMetadata): void { this.write('error', source, message, metadata); }
@@ -134,25 +140,31 @@ class LogManager {
   private write(level: LogLevel, source: string, message: string, metadata?: LogMetadata): void {
     const safeMetadata = Object.fromEntries(Object.entries(metadata ?? {}).map(([key, value]) => [
       key,
-      value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value,
+      value instanceof Error
+        ? { name: value.name, message: value.message, code: (value as NodeJS.ErrnoException).code, stack: value.stack }
+        : value,
     ]));
     this.logger.log(level, message, { ...safeMetadata, source });
   }
 }
 
-let logManager: LogManager | undefined;
+const logManager = new LogManager();
+let initializationStarted = false;
 
-/** 使用给定配置创建并初始化唯一日志管理器。 */
+/** 使用给定配置初始化文件日志。失败后仍可通过同一管理器输出到控制台。 */
 async function initializeLogManager(options: LogManagerOptions): Promise<void> {
-  if (logManager !== undefined) throw new Error('LogManager has already been initialized');
-  const manager = new LogManager(options);
-  await manager.initialize();
-  logManager = manager;
+  if (initializationStarted) throw new Error('LogManager initialization has already started');
+  initializationStarted = true;
+  try {
+    await logManager.initialize(options);
+  } catch (error) {
+    initializationStarted = false;
+    throw error;
+  }
 }
 
-/** 获取已初始化的唯一日志管理器。 */
+/** 获取唯一日志管理器，启动过程中也可写入控制台日志。 */
 function getLogManager(): LogManager {
-  if (logManager === undefined) throw new Error('LogManager has not been initialized');
   return logManager;
 }
 

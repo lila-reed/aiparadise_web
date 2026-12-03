@@ -1,12 +1,29 @@
 const VERIFY_ENDPOINT = '/api/login/verify';
 const LOGOUT_ENDPOINT = '/api/login/logout';
 const LOGIN_ENDPOINT = '/api/login';
+const REPLAY_NICKNAMES_ENDPOINT = '/api/profile/replay-nicknames';
 const LOGIN_PAGE_PATH = '/html/login.html';
 const HOME_PAGE_PATH = '/index.html';
 const SNAKE_PAGE_PATH = '/html/snake01.html';
 const POST_METHOD = 'POST';
 const JSON_CONTENT_TYPE = 'application/json';
 const TOKEN_EXPIRED_STATUS_CODE = 401;
+const REPLAY_NICKNAMES_TIMEOUT_MS = 2_000;
+
+/** 查询回放中已知账号的显示昵称。 */
+async function lookupReplayNicknames(usernames) {
+  if (usernames.length === 0) return new Map();
+  const response = await fetch(REPLAY_NICKNAMES_ENDPOINT, {
+    method: POST_METHOD,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': JSON_CONTENT_TYPE },
+    body: JSON.stringify({ usernames }),
+    signal: AbortSignal.timeout(REPLAY_NICKNAMES_TIMEOUT_MS),
+  });
+  if (!response.ok) return new Map();
+  const { players } = await response.json();
+  return new Map(players.map(({ username, nickname }) => [username, nickname]));
+}
 
 /** 向服务器验证浏览器自动附带的 HttpOnly 登录 Cookie。 */
 async function verifyLogin() {
@@ -57,5 +74,6 @@ export {
   SNAKE_PAGE_PATH,
   login,
   logout,
+  lookupReplayNicknames,
   verifyLogin,
 };

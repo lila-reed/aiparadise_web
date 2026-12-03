@@ -55,6 +55,8 @@ export class SnakeReplayDatasetFactory {
     for (const player of state.initialPlayers) {
       const definition = new SnakeReplayPlayerDefinition();
       definition.playerId = player.playerId;
+      definition.username = player.username;
+      definition.nickname = player.nickname;
       definition.initialX = player.initialPosition.x;
       definition.initialY = player.initialPosition.y;
       definition.initialDirection = player.initialDirection;
@@ -154,7 +156,9 @@ export class SnakeReplayDatasetFactory {
       return new SnakePlayerDefinition(
         player.playerId,
         new GridPosition(player.initialX, player.initialY),
-        player.initialDirection
+        player.initialDirection,
+        player.username,
+        player.nickname
       );
     });
     return configuration;

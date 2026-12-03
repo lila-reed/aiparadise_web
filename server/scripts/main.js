@@ -1,29 +1,18 @@
 const fs = require('node:fs');
+const { once } = require('node:events');
 const http = require('node:http');
 const path = require('node:path');
-const authConfig = require('../config/auth.json');
-const mainConfig = require('../config/main.json');
 require('tsx/cjs');
 
 const { initializeLogManager, getLogManager } = require('./utility/log_manager.ts');
-const { initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
-const { initializeUploadManager, getUploadManager } = require('./utility/upload_manager.ts');
-const { initializeShutdownLifecycleManager, getShutdownLifecycleManager } = require('./utility/shutdown_lifecycle_manager.ts');
-const { initializeLoginManager, getLoginManager } = require('./login/login_manager.ts');
-const { initializeAdminOperationManager, getAdminOperationManager } = require('./login/admin_operation_manager.ts');
-const { initializeAIUserManager, getAIUserManager } = require('./ai_user/ai_user_manager.ts');
 
 const LOG_SOURCE_FILE = 'main.js';
-
-const resourceRoot = path.resolve(__dirname, mainConfig.resourceRoot);
-const databaseRoot = path.resolve(__dirname, mainConfig.databaseRoot);
-const databasePath = path.join(databaseRoot, mainConfig.databaseFileName);
-const uploadRoot = path.resolve(__dirname, mainConfig.uploadRoot);
-const logOptions = {
-  directory: path.resolve(__dirname, mainConfig.logRoot),
-  fileName: mainConfig.logFileName,
-  maxFileSizeBytes: mainConfig.logMaxFileSizeBytes,
-};
+const MAIN_CONFIG_PATH = '../config/main.json';
+const AUTH_CONFIG_PATH = '../config/auth.json';
+const HTTP_LISTEN_HOST = '0.0.0.0';
+const HTTP_LISTEN_STAGE = '监听 HTTP 端口';
+const HTTP_ADDRESS_IN_USE = 'EADDRINUSE';
+const MAX_PORT = 65535;
 
 const HTTP_METHOD_GET = 'GET';
 const HTTP_METHOD_HEAD = 'HEAD';
@@ -66,7 +55,7 @@ function parseRequestUrl(request) {
   return new URL(request.url, `${URL_SCHEME_HTTP}${requestHost}`);
 }
 
-async function serveResource(request, response, realResourceRoot) {
+async function serveResource(request, response, realResourceRoot, mainConfig) {
   let pathname;
   try {
     pathname = decodeURIComponent(parseRequestUrl(request).pathname);
@@ -150,8 +139,8 @@ async function serveResource(request, response, realResourceRoot) {
   fileStream.pipe(response);
 }
 
-async function serveUploadedFile(request, response, uploadRoot, requestPath) {
-  const filePath = getUploadManager().resolvePublicPath(requestPath);
+async function serveUploadedFile(request, response, uploadRoot, requestPath, mainConfig, uploadManager) {
+  const filePath = uploadManager.resolvePublicPath(requestPath);
   if (filePath === undefined) {
     response.writeHead(mainConfig.forbiddenStatusCode).end(mainConfig.forbiddenError);
     return;
@@ -176,47 +165,117 @@ async function serveUploadedFile(request, response, uploadRoot, requestPath) {
   else fs.createReadStream(realFilePath).pipe(response);
 }
 
-async function startServer() {
-  // 启动日志管理器
-  await initializeLogManager(logOptions);
-  getLogManager().info(LOG_SOURCE_FILE, 'Starting HTTP server');
+/** 按顺序初始化服务器组件，并记录当前启动阶段及相关配置。 */
+async function startServer(startup) {
+  const logManager = getLogManager();
+  const mainConfig = require(MAIN_CONFIG_PATH);
 
-  // 启动数据库管理器
+  startup.stage = '初始化文件日志';
+  startup.details = { logRoot: mainConfig.logRoot, logFileName: mainConfig.logFileName };
+  const logOptions = {
+    directory: path.resolve(__dirname, mainConfig.logRoot),
+    fileName: mainConfig.logFileName,
+    maxFileSizeBytes: mainConfig.logMaxFileSizeBytes,
+  };
+  startup.details = logOptions;
+  await initializeLogManager(logOptions);
+
+  startup.stage = '检查 HTTP 监听配置';
+  startup.details = {
+    portSource: process.env.PORT === undefined ? MAIN_CONFIG_PATH : 'PORT',
+    port: process.env.PORT ?? mainConfig.port,
+  };
+  const port = process.env.PORT === undefined ? mainConfig.port : Number(process.env.PORT);
+  if (!Number.isInteger(port) || port < 0 || port > MAX_PORT) {
+    throw new Error(mainConfig.invalidPortError);
+  }
+  logManager.info(LOG_SOURCE_FILE, '开始启动 HTTP 服务器', { host: HTTP_LISTEN_HOST, port });
+
+  startup.stage = '读取登录配置';
+  startup.details = { configPath: path.resolve(__dirname, AUTH_CONFIG_PATH) };
+  const authConfig = require(AUTH_CONFIG_PATH);
+
+  startup.stage = '检查静态资源目录';
+  startup.details = { resourceRoot: mainConfig.resourceRoot };
+  const resourceRoot = path.resolve(__dirname, mainConfig.resourceRoot);
+  startup.details = { resourceRoot };
+  const realResourceRoot = await fs.promises.realpath(resourceRoot);
+  if (!(await fs.promises.stat(realResourceRoot)).isDirectory()) {
+    throw new Error('静态资源路径必须指向目录');
+  }
+
+  startup.stage = '初始化 SQLite 数据库';
+  startup.details = { databaseRoot: mainConfig.databaseRoot, databaseFileName: mainConfig.databaseFileName };
+  const databaseRoot = path.resolve(__dirname, mainConfig.databaseRoot);
+  const databasePath = path.join(databaseRoot, mainConfig.databaseFileName);
+  startup.details = { databasePath };
+  const { initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
   await fs.promises.mkdir(databaseRoot, { recursive: true });
   const databaseAlreadyExists = fs.existsSync(databasePath);
   initializeSqliteManager(databasePath);
-  if (!databaseAlreadyExists) {
-    getLogManager().info(LOG_SOURCE_FILE, 'Created and initialized SQLite database', { databasePath });
-  } else {
-    getLogManager().info(LOG_SOURCE_FILE, 'SQLite Database initialized');
-  }
+  logManager.info(LOG_SOURCE_FILE, 'SQLite 数据库已初始化', { databasePath, created: !databaseAlreadyExists });
 
-  // 启动上传文件管理器
+  startup.stage = '初始化上传目录';
+  startup.details = { uploadRoot: mainConfig.uploadRoot };
+  const uploadRoot = path.resolve(__dirname, mainConfig.uploadRoot);
+  startup.details = { uploadRoot };
+  const { initializeUploadManager, getUploadManager } = require('./utility/upload_manager.ts');
   await fs.promises.mkdir(uploadRoot, { recursive: true });
   initializeUploadManager(uploadRoot);
+  const uploadManager = getUploadManager();
+  logManager.info(LOG_SOURCE_FILE, '上传目录已就绪', { uploadRoot });
 
-  // 启动其他管理器
+  startup.stage = '初始化停机生命周期管理器';
+  startup.details = {};
+  const { initializeShutdownLifecycleManager, getShutdownLifecycleManager } = require('./utility/shutdown_lifecycle_manager.ts');
   initializeShutdownLifecycleManager();
+
+  startup.stage = '初始化登录管理器';
+  startup.details = { databasePath };
+  const { initializeLoginManager, getLoginManager } = require('./login/login_manager.ts');
   initializeLoginManager();
+
+  startup.stage = '初始化管理员操作管理器';
+  startup.details = {};
+  const { initializeAdminOperationManager, getAdminOperationManager } = require('./login/admin_operation_manager.ts');
   initializeAdminOperationManager();
-  initializeAIUserManager()
 
-  const port = process.env.PORT === undefined ? mainConfig.port : Number(process.env.PORT);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(mainConfig.invalidPortError);
-  }
+  startup.stage = '初始化 AI 用户管理器';
+  startup.details = { configPath: path.resolve(__dirname, '../config/ai_user.json') };
+  const { initializeAIUserManager, getAIUserManager } = require('./ai_user/ai_user_manager.ts');
+  initializeAIUserManager();
 
-  const realResourceRoot = await fs.promises.realpath(resourceRoot);
+  startup.stage = '初始化游戏 Agent 工作台';
+  startup.details = {};
+  const { initializeAgentManager } = require('./agent_tools/mastra/agent_manager.ts');
+  const { AgentLab, API_ROOT: agentLabPath } = require('./agent_tools/mastra/agent_lab.ts');
+  await initializeAgentManager();
+  const agentLab = new AgentLab();
+  getShutdownLifecycleManager().registerShutdownHandler(() => agentLab.stop());
+
+  startup.stage = HTTP_LISTEN_STAGE;
+  startup.details = { host: HTTP_LISTEN_HOST, port };
   const server = http.createServer((request, response) => {
+    let requestUrl;
     let requestPath;
     try {
-      requestPath = parseRequestUrl(request).pathname;
+      requestUrl = parseRequestUrl(request);
+      requestPath = requestUrl.pathname;
     } catch {
       response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
       return;
     }
 
-    if ([authConfig.loginPath, authConfig.verifyPath, authConfig.logoutPath].includes(requestPath)) {
+    if (requestPath === agentLabPath || requestPath.startsWith(`${agentLabPath}/`)) {
+      agentLab.handle(request, requestUrl).then((result) => sendLoginResponse(response, result)).catch((error) => {
+        logManager.error(LOG_SOURCE_FILE, 'Agent 工作台请求失败', { method: request.method, path: requestPath, error });
+        if (!response.headersSent) response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+        else response.destroy();
+      });
+      return;
+    }
+
+    if ([authConfig.loginPath, authConfig.verifyPath, authConfig.logoutPath, authConfig.replayNicknamesPath].includes(requestPath)) {
       if (request.method !== authConfig.requestMethod) {
         response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
         return;
@@ -227,6 +286,9 @@ async function startServer() {
         }
         if (requestPath === authConfig.verifyPath) {
           return getLoginManager().handleVerifyRequest(request);
+        }
+        if (requestPath === authConfig.replayNicknamesPath) {
+          return getLoginManager().handleReplayNicknamesRequest(request);
         }
         return getLoginManager().handleLogoutRequest(request);
       }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
@@ -290,29 +352,51 @@ async function startServer() {
     }
 
     let managerResponse;
-    const aiUserResourceMatch = requestPath.match(new RegExp(`^${authConfig.managerAIUsersPath}/([A-Za-z0-9_-]+)/(${authConfig.managerAIUserCartoonActionsAction}|${authConfig.managerAIUserChibiAnimationsAction})$`));
+    const aiUserActionMatch = requestPath.match(new RegExp(`^${authConfig.managerAIUsersPath}/([A-Za-z0-9_-]+)/(${authConfig.managerAIUserCartoonActionsAction}|${authConfig.managerAIUserChibiAnimationsAction}|${authConfig.managerAIUserCreateRoleAction})$`));
     if (requestPath === authConfig.managerAIUsersPath && request.method === HTTP_METHOD_GET) {
       managerResponse = getAIUserManager().handleListAIUsersRequest(request);
-    } else if (aiUserResourceMatch !== null && request.method === HTTP_METHOD_GET) {
-      const resourceType = aiUserResourceMatch[2] === authConfig.managerAIUserCartoonActionsAction
-        ? authConfig.managerAIUserCartoonActionsAction
-        : authConfig.managerAIUserChibiAnimationsAction;
-      managerResponse = getAIUserManager().handleGetAIUserResourcesRequest(request, aiUserResourceMatch[1], resourceType);
+    } else if (aiUserActionMatch !== null) {
+      const [, aiUserId, action] = aiUserActionMatch;
+      if (action === authConfig.managerAIUserCreateRoleAction) {
+        if (request.method !== authConfig.requestMethod) {
+          sendLoginResponse(response, {
+            statusCode: mainConfig.methodNotAllowedStatusCode,
+            headers: { [HTTP_HEADER_ALLOW]: authConfig.requestMethod, [HTTP_HEADER_CONTENT_TYPE]: authConfig.jsonContentType },
+            body: JSON.stringify({ error: mainConfig.methodNotAllowedError }),
+          });
+          return;
+        }
+        managerResponse = getAIUserManager().handleCreateAIUserRoleRequest(request, aiUserId);
+      } else if ((action === authConfig.managerAIUserCartoonActionsAction || action === authConfig.managerAIUserChibiAnimationsAction) &&
+        request.method === HTTP_METHOD_GET) {
+        managerResponse = getAIUserManager().handleGetAIUserResourcesRequest(request, aiUserId, action);
+      }
     }
-    const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}))?$`));
+    const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}|${authConfig.userAvatarAction}))?$`));
     if (managerResponse === undefined && requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
       managerResponse = getLoginManager().handleListUsersRequest(request);
     } else if (userPathMatch !== null && request.method === authConfig.deleteMethod && userPathMatch[2] === undefined) {
       managerResponse = getLoginManager().handleDeleteUserRequest(request, Number(userPathMatch[1]));
-    } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] !== undefined) {
+    } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] === authConfig.clearTokensAction) {
       managerResponse = getLoginManager().handleClearUserTokensRequest(request, Number(userPathMatch[1]));
     } else if (userPathMatch !== null && request.method === HTTP_METHOD_GET && userPathMatch[2] === authConfig.viewUserProfileAction) {
       managerResponse = getLoginManager().handleGetUserProfileRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === HTTP_METHOD_PATCH && userPathMatch[2] === authConfig.viewUserProfileAction) {
+      managerResponse = getLoginManager().handleUpdateUserProfileRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] === authConfig.userAvatarAction) {
+      managerResponse = getLoginManager().handleUploadUserAvatarRequest(request, Number(userPathMatch[1]));
     } else if (requestPath === authConfig.managerResetDatabasePath && request.method === authConfig.requestMethod) {
       managerResponse = getAdminOperationManager().handleResetDatabaseRequest(request);
     }
     if (managerResponse !== undefined) {
-      sendLoginResponse(response, managerResponse);
+      Promise.resolve(managerResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
+        getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle manager request', { error, method: request.method, url: request.url });
+        if (!response.headersSent) {
+          sendLoginResponse(response, getLoginManager().createAdminOperationErrorResponse());
+        } else {
+          response.destroy(error);
+        }
+      });
       return;
     }
 
@@ -344,8 +428,8 @@ async function startServer() {
     }
 
     const resourceResponse = requestPath.startsWith(mainConfig.uploadUrlPrefix)
-      ? serveUploadedFile(request, response, uploadRoot, requestPath)
-      : serveResource(request, response, realResourceRoot);
+      ? serveUploadedFile(request, response, uploadRoot, requestPath, mainConfig, uploadManager)
+      : serveResource(request, response, realResourceRoot, mainConfig);
     resourceResponse.catch((error) => {
       getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle request', { error, method: request.method, url: request.url });
       if (!response.headersSent) {
@@ -356,18 +440,23 @@ async function startServer() {
     });
   });
 
+  await once(server.listen(port, HTTP_LISTEN_HOST), 'listening');
+  const address = server.address();
   server.on('error', (error) => {
-    getLogManager().error(LOG_SOURCE_FILE, 'HTTP server failed', { error });
+    logManager.error(LOG_SOURCE_FILE, 'HTTP 服务器运行错误', { host: address.address, port: address.port, error });
     process.exitCode = 1;
   });
-  server.listen(port, '0.0.0.0', () => {
-    const address = server.address();
-    console.log(`${SERVER_READY_PREFIX}${address.port}`);
-    getLogManager().info(LOG_SOURCE_FILE, `HTTP server listening on http://localhost:${address.port}`);
-  });
+  // 保留供 VS Code 启动配置识别的就绪信号。
+  console.log(`${SERVER_READY_PREFIX}${address.port}`);
+  logManager.info(LOG_SOURCE_FILE, 'HTTP 服务器已开始监听', { host: address.address, port: address.port });
 }
 
-startServer().catch((error) => {
-  getLogManager().error(LOG_SOURCE_FILE, 'Failed to start HTTP server', { error });
+const startup = { stage: '读取主配置', details: { configPath: path.resolve(__dirname, MAIN_CONFIG_PATH) } };
+startServer(startup).catch((error) => {
+  const portIsInUse = startup.stage === HTTP_LISTEN_STAGE && error?.code === HTTP_ADDRESS_IN_USE;
+  const message = portIsInUse
+    ? `HTTP 服务器启动失败，端口 ${startup.details.port} 已被占用`
+    : `HTTP 服务器启动失败，${startup.stage}时出错`;
+  getLogManager().error(LOG_SOURCE_FILE, message, { stage: startup.stage, ...startup.details, error });
   process.exitCode = 1;
 });

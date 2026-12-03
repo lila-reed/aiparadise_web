@@ -64,6 +64,11 @@ export class SnakeReplayDataset {
   }
 
   static fromObject(value) {
+    // 实验台早期下载的 JSON 将录像数据集封装在 replay 字段中。
+    if (!Object.hasOwn(value, "formatVersion") && value.replay !== null
+      && typeof value.replay === "object" && !Array.isArray(value.replay)) {
+      value = value.replay;
+    }
     const dataset = new SnakeReplayDataset();
     dataset.formatVersion = value.formatVersion;
     dataset.width = value.width;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { normalize } from 'node:path';
 import aiUserConfig from '../../config/ai_user.json';
@@ -6,12 +7,16 @@ import { AIUserBase } from './ai_user.js';
 import type { AIBaseGroup, AIBaseInfo } from './ai_user.config.js';
 import { getLoginManager } from '../login/login_manager.js';
 import type { HTTPResponse, LoginManager } from '../login/login_manager.js';
+import { getSqliteManager, type SqliteManager } from '../sqlite/sqlite_manager.js';
+import { EUserRole, type UserRow } from '../sqlite/user.data.js';
 
 interface AIUserConfiguration {
   constants: {
     base_dir: string;
     icon_images: {
       logo: string;
+      /** 角色资料使用的头像路径。 */
+      headicon: string;
       portrait: string;
       chibi_waiting: string;
     };
@@ -31,14 +36,18 @@ interface AIUserListEntry {
 
 const AI_USER_CONFIG = aiUserConfig as AIUserConfiguration;
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
+const AI_USER_GENDERS = new Map([['female', '女'], ['male', '男'], ['other', '其他']]);
 
 /** 管理 AI 基础资料，并提供仅管理员可访问的资料和图片接口。 */
 class AIUserManager {
   private readonly loginManager: LoginManager;
+  /** 存储从 AI 基础资料创建的用户角色。 */
+  private readonly sqliteManager: SqliteManager;
   private readonly aiUsers = new Map<string, AIUserBase>();
 
   public constructor() {
     this.loginManager = getLoginManager();
+    this.sqliteManager = getSqliteManager();
   }
 
   /** 读取 AI 配置并为每条基础资料创建 AIUserBase 实例。 */
@@ -50,6 +59,23 @@ class AIUserManager {
       }
       this.aiUsers.set(baseInfo.id, new AIUserBase(group, baseInfo));
     }
+  }
+
+  /** 为数据库中的 AI 角色查找基础资料，兼容尚未保存基础资料 ID 的旧角色。 */
+  public getBaseForRole(user: UserRow): AIUserBase | undefined {
+    if (user.role !== EUserRole.AIAgent) return undefined;
+    if (user.ai_base_id) return this.aiUsers.get(user.ai_base_id);
+    const avatarMatches = [...this.aiUsers.values()].filter((item) =>
+      this.getResourceUrl(item, AI_USER_CONFIG.constants.icon_images.headicon) === user.avatar_path);
+    if (avatarMatches.length === 1) return avatarMatches[0];
+    const matched = (avatarMatches.length ? avatarMatches : [...this.aiUsers.values()]).filter((item) =>
+      (item.base.nickname?.trim() || item.base.name) === user.nickname);
+    if (matched.length === 1) return matched[0];
+    // 旧账户可能只记录了整个服务商共用的昵称和头像。
+    const candidates = matched.length ? matched : avatarMatches;
+    const group = candidates[0]?.group.id;
+    if (group && candidates.every((item) => item.group.id === group)) return this.aiUsers.get(group);
+    return undefined;
   }
 
   /** 返回 AI 列表和由 AIUserBase 生成的图片资源 URL。 */
@@ -67,6 +93,29 @@ class AIUserManager {
       }));
 
     return this.createResponse(authConfig.successStatusCode, { aiUsers });
+  }
+
+  /** 根据所选 AI 的基础资料创建独立用户角色。 */
+  public handleCreateAIUserRoleRequest(request: IncomingMessage, aiUserId: string): HTTPResponse {
+    const deniedResponse = this.loginManager.authorizeAdminRequest(request);
+    if (deniedResponse !== undefined) return deniedResponse;
+
+    const aiUser = this.aiUsers.get(aiUserId);
+    if (aiUser === undefined) {
+      return this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.aiUserNotFoundError });
+    }
+
+    try {
+      const user = this.sqliteManager.createUser(randomUUID(), EUserRole.AIAgent, {
+        nickname: aiUser.base.nickname?.trim() || aiUser.base.name,
+        gender: aiUser.base.gender === undefined ? undefined : AI_USER_GENDERS.get(aiUser.base.gender),
+        aiBaseId: aiUser.base.id,
+        avatarPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.headicon),
+      });
+      return this.loginManager.createAdminOperationResponse({ user });
+    } catch {
+      return this.loginManager.createAdminOperationErrorResponse();
+    }
   }
 
   /** 返回指定 AI 的全部立绘动作或 Q 版动画资源。 */

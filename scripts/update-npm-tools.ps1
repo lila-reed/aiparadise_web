@@ -29,6 +29,8 @@ $packages = @(
     @('@openai/codex-sdk',''),
     @('@openai/agents',''),
     @('@anthropic-ai/sdk',''),
+    @('@ai-sdk/anthropic@3.0.146',''),
+    @('quickjs-emscripten@0.32.0',''),
     @('@anthropic-ai/claude-agent-sdk',''),
     @('protobufjs',''),
     @('@google/genai','--allow-scripts=protobufjs'),
@@ -61,7 +63,8 @@ Get-ChildItem -Path $npmPath -Recurse | Unblock-File
 Write-Host "-------------------------------"
 foreach ($package in $packages) {
     Write-Host "Checking $($package[0])..."
-    $checkingPath = Join-Path $modulesPath $package[0]
+    $packageName = $package[0] -replace '([^/])@[^/]+$', '$1'
+    $checkingPath = Join-Path $modulesPath $packageName
     if (Test-Path -LiteralPath $checkingPath -PathType Container) {
         Write-Host "$($package[0]) is installed, upgrading..."
         #& npm upgrade -g $package[0] $package[1]

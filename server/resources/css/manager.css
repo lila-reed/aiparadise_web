@@ -15,6 +15,12 @@
 .readonly-profile { display: grid; grid-template-columns: 120px 1fr; gap: 12px; margin: 8px 0; }
 .readonly-profile dt { color: #68776d; font-weight: 700; }
 .readonly-profile dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.readonly-profile[hidden],.manager-login-card .user-profile-editor[hidden],.edit-avatar[hidden] { display: none; }
+.manager-login-card .user-profile-editor { margin: 0; }
+.user-profile-editor select,.user-profile-editor textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd8ca; border-radius: 8px; background: white; color: inherit; font: inherit; }
+.edit-avatar { display: grid; gap: 8px; min-width: 0; }
+.edit-avatar input { min-width: 0; padding-block: 8px; }
+.user-action-button:disabled,.user-profile-editor button:disabled { opacity: .65; cursor: wait; }
 
 .ai-users-table { width: 1450px; min-width: 1450px; table-layout: fixed; }
 .ai-name-cell { font-weight: 700; }
@@ -63,6 +69,8 @@
 .ai-users-table tbody td { vertical-align: middle; }
 .ai-users-table th:first-child { padding-left: 48px; }
 .ai-users-table td:last-child { text-align: center; }
+.ai-user-actions .user-action-button { display: block; margin: 0 auto; }
+.ai-user-actions .user-action-button + .user-action-button { margin-top: 8px; }
 .ai-group-cell { display: flex; align-items: center; gap: 8px; }
 .ai-group-toggle,.ai-group-toggle-spacer { display: inline-grid; width: 26px; height: 26px; flex: 0 0 26px; place-items: center; }
 .ai-group-toggle { padding: 0; border: 1px solid #cbd8ca; border-radius: 6px; color: #34764b; background: #f6f9f5; font: inherit; font-size: 1.15rem; line-height: 1; cursor: pointer; }

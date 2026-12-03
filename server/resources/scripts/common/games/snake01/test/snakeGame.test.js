@@ -195,11 +195,61 @@ test("a player is eliminated when turn health cost reduces health to zero", () =
     serializer,
   );
   const replay = SnakeGame.createReplay(dataset);
+  assert.equal(replay.isReplayFinished, false);
   replay.start();
   replay.advanceTurn();
+  assert.equal(replay.isReplayFinished, false);
   replay.advanceTurn();
+  assert.equal(replay.isReplayFinished, true);
   assert.equal(replay.isGameOver, true);
   assert.equal(replay.players[0].health, 0);
+});
+
+test("plays native and legacy Agent Lab recordings through the last recorded turn", () => {
+  const game = createGame([player("candidate", 2, 2, SnakeDirection.right)]);
+  registerPlayerDirections(game, { candidate: [SnakeDirection.right] });
+  game.start();
+  game.advanceTurn();
+  assert.equal(game.isReplayFinished, false);
+  const serializer = new NativeJsonSerializer();
+  const dataset = game.exportReplayDataset();
+
+  for (const json of [dataset.toJson(serializer), JSON.stringify({ mode: "solo", replay: dataset })]) {
+    const replay = SnakeGame.createReplay(SnakeReplayDataset.fromJson(json, serializer));
+    replay.start();
+    assert.equal(replay.isReplayFinished, false);
+    replay.advanceTurn();
+    assert.equal(replay.isReplayFinished, true);
+    assert.equal(replay.isGameOver, false);
+    assert.deepEqual(replay.players, game.players);
+  }
+});
+
+test("preserves account identities at the start of a replay without changing turn player IDs", () => {
+  const game = createGame([
+    new SnakePlayerDefinition("candidate", new GridPosition(2, 2), SnakeDirection.right, "ai-account", "测试机器人"),
+    new SnakePlayerDefinition("example", new GridPosition(7, 7), SnakeDirection.left, ""),
+  ]);
+  registerPlayerDirections(game, { candidate: [SnakeDirection.right], example: [SnakeDirection.left] });
+  game.start();
+  game.advanceTurn();
+
+  const serializer = new NativeJsonSerializer();
+  const json = game.exportReplayDataset().toJson(serializer);
+  const data = JSON.parse(json);
+  const identities = data.players.map(({ playerId, username, nickname }) => ({ playerId, username, nickname }));
+  assert.deepEqual(identities, [
+    { playerId: "candidate", username: "ai-account", nickname: "测试机器人" },
+    { playerId: "example", username: "", nickname: undefined },
+  ]);
+  assert.deepEqual(data.turns[0].players.map(({ playerId, username }) => ({ playerId, username })), [
+    { playerId: "candidate", username: undefined },
+    { playerId: "example", username: undefined },
+  ]);
+  const replay = SnakeGame.createReplay(SnakeReplayDataset.fromJson(json, serializer));
+  replay.start();
+  replay.advanceTurn();
+  assert.deepEqual(replay.exportReplayDataset().players, game.exportReplayDataset().players);
 });
 
 test("supports games with any player count from one through twelve", () => {

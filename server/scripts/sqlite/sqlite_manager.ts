@@ -3,9 +3,9 @@ import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
 
 /** SQLite 预编译语句需要的最小操作集合。 */
 interface SqliteStatement {
-  get(...parameters: Array<string | number>): unknown;
+  get(...parameters: Array<string | number | null>): unknown;
   all(...parameters: Array<string | number>): unknown[];
-  run(...parameters: Array<string | number>): unknown;
+  run(...parameters: Array<string | number | null>): unknown;
 }
 
 /** SQLite 连接需要的最小操作集合。 */
@@ -27,8 +27,47 @@ interface UserSessionActivity {
   created_at: string;
 }
 
+/** 创建用户时可从 AI 配置继承的资料。 */
+interface NewUserProfile {
+  /** 用户列表显示的昵称。 */
+  nickname: string;
+  /** 用户资料使用的性别值。 */
+  gender?: string;
+  /** 头像的公开 URL 路径。 */
+  avatarPath: string;
+  /** AI 账户的模型及角色资料关联。 */
+  aiBaseId?: string;
+}
+
+/** 由发起人持有的 Agent 任务状态。 */
+interface AgentRunRow {
+  id: string;
+  owner_id: number;
+  ai_user_id: number;
+  /** 任务创建时所选 AI 用户的登录名。 */
+  ai_username: string | null;
+  ai_name: string;
+  game: string;
+  model: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  result: string | null;
+  source_hash: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 一个可增量读取的任务事件。 */
+interface AgentEventRow {
+  id: number;
+  type: string;
+  data: string;
+  created_at: string;
+}
+
 const REQUIRE = createRequire(import.meta.url);
 const SQLITE_DATABASE_CONSTRUCTOR = REQUIRE('better-sqlite3') as SqliteDatabaseConstructor;
+const DEFAULT_USER_GENDER = '女';
 const ENABLE_FOREIGN_KEYS_SQL = 'PRAGMA foreign_keys = ON';
 const CREATE_USERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS users (
@@ -48,6 +87,7 @@ const ADD_USER_NICKNAME_COLUMN_SQL = "ALTER TABLE users ADD COLUMN nickname TEXT
 const ADD_USER_GENDER_COLUMN_SQL = "ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT '女'";
 const ADD_USER_BIO_COLUMN_SQL = "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''";
 const ADD_USER_AVATAR_COLUMN_SQL = 'ALTER TABLE users ADD COLUMN avatar_path TEXT';
+const ADD_AI_BASE_COLUMN_SQL = 'ALTER TABLE users ADD COLUMN ai_base_id TEXT';
 const BACKFILL_USER_NICKNAME_SQL = "UPDATE users SET nickname = username WHERE nickname = ''";
 const CREATE_LOGIN_SESSIONS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS login_sessions (
@@ -61,11 +101,14 @@ const CREATE_LOGIN_SESSIONS_TABLE_SQL = `
 const ADD_SESSION_LAST_ACCESS_COLUMN_SQL = 'ALTER TABLE login_sessions ADD COLUMN last_access_at TEXT';
 const BACKFILL_SESSION_LAST_ACCESS_SQL = 'UPDATE login_sessions SET last_access_at = CURRENT_TIMESTAMP WHERE last_access_at IS NULL';
 const CHECK_SESSION_COLUMN_SQL = 'PRAGMA table_info(login_sessions)';
-const USER_FIELDS = 'id, username, role, nickname, gender, bio, avatar_path';
+const USER_FIELDS = 'id, username, role, nickname, gender, bio, avatar_path, ai_base_id';
 const FIND_USER_SQL = `SELECT ${USER_FIELDS} FROM users WHERE username = ?`;
 const FIND_USER_BY_ID_SQL = `SELECT ${USER_FIELDS} FROM users WHERE id = ?`;
 const LIST_USERS_SQL = `SELECT ${USER_FIELDS} FROM users ORDER BY id`;
-const CREATE_USER_SQL = "INSERT INTO users (username, role, nickname, gender, bio) VALUES (?, ?, ?, '女', '')";
+const CREATE_USER_SQL = `
+  INSERT INTO users (username, role, nickname, gender, bio, avatar_path, ai_base_id) VALUES (?, ?, ?, ?, '', ?, ?)
+  RETURNING ${USER_FIELDS}
+`;
 const PROMOTE_USER_SQL = 'UPDATE users SET role = ? WHERE id = ?';
 const UPDATE_PROFILE_SQL = 'UPDATE users SET nickname = ?, gender = ?, bio = ? WHERE id = ?';
 const UPDATE_AVATAR_SQL = 'UPDATE users SET avatar_path = ? WHERE id = ?';
@@ -87,6 +130,41 @@ const FIND_SESSION_SQL = `
 const FIND_USER_SESSIONS_SQL = 'SELECT id, last_access_at, created_at FROM login_sessions WHERE user_id = ?';
 const DELETE_SESSION_SQL = 'DELETE FROM login_sessions WHERE id = ?';
 const UPDATE_SESSION_ACCESS_SQL = 'UPDATE login_sessions SET last_access_at = CURRENT_TIMESTAMP WHERE id = ?';
+const CREATE_AGENT_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS agent_runs (
+    id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ai_user_id INTEGER NOT NULL, ai_username TEXT, ai_name TEXT NOT NULL, game TEXT NOT NULL, model TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued', result TEXT, source_hash TEXT, error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs(owner_id, created_at, id);
+  CREATE TABLE IF NOT EXISTS agent_run_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    type TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS agent_events_run ON agent_run_events(run_id, id);
+`;
+const CHECK_AGENT_RUN_COLUMNS_SQL = 'PRAGMA table_info(agent_runs)';
+const ADD_AGENT_RUN_USERNAME_SQL = 'ALTER TABLE agent_runs ADD COLUMN ai_username TEXT';
+const INSERT_AGENT_RUN_SQL = 'INSERT INTO agent_runs (id, owner_id, ai_user_id, ai_name, game, model, ai_username) VALUES (?, ?, ?, ?, ?, ?, ?)';
+const FIND_AGENT_RUN_SQL = 'SELECT * FROM agent_runs WHERE id = ? AND owner_id = ?';
+const LIST_AGENT_RUNS_SQL = 'SELECT * FROM agent_runs WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 51 OFFSET ?';
+const START_AGENT_RUN_SQL = `UPDATE agent_runs SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'queued'`;
+const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('queued', 'running')`;
+const SAVE_AGENT_SUBMISSION_SQL = `UPDATE agent_runs SET source_hash = ?, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'`;
+const INSERT_AGENT_EVENT_SQL = 'INSERT INTO agent_run_events (run_id, type, data) SELECT id, ?, ? FROM agent_runs WHERE id = ?';
+const LIST_AGENT_EVENTS_SQL = 'SELECT id, type, data, created_at FROM agent_run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT 201';
+const INTERRUPT_AGENT_RUNS_SQL = `
+  BEGIN;
+  INSERT INTO agent_run_events (run_id, type, data)
+    SELECT id, 'status', CASE WHEN source_hash IS NULL THEN '{"status":"interrupted","message":"服务器重启，任务已中断"}'
+      ELSE '{"status":"completed","message":"服务器重启，已恢复提交"}' END
+    FROM agent_runs WHERE status IN ('queued', 'running');
+  UPDATE agent_runs SET status = CASE WHEN source_hash IS NULL THEN 'interrupted' ELSE 'completed' END,
+    error = CASE WHEN source_hash IS NULL THEN '服务器重启，任务已中断' ELSE NULL END, updated_at = CURRENT_TIMESTAMP
+    WHERE status IN ('queued', 'running');
+  COMMIT;
+`;
 
 /** 提供登录功能所需的 SQLite 用户和临时登录 ID 访问接口。 */
 class SqliteManager {
@@ -112,6 +190,10 @@ class SqliteManager {
     if (!columns.some((column) => column.name === 'gender')) this.database.exec(ADD_USER_GENDER_COLUMN_SQL);
     if (!columns.some((column) => column.name === 'bio')) this.database.exec(ADD_USER_BIO_COLUMN_SQL);
     if (!columns.some((column) => column.name === 'avatar_path')) this.database.exec(ADD_USER_AVATAR_COLUMN_SQL);
+    if (!columns.some((column) => column.name === 'ai_base_id')) this.database.exec(ADD_AI_BASE_COLUMN_SQL);
+    this.database.exec(CREATE_AGENT_TABLES_SQL);
+    const agentColumns = this.database.prepare(CHECK_AGENT_RUN_COLUMNS_SQL).all() as Array<{ name: string }>;
+    if (!agentColumns.some((column) => column.name === 'ai_username')) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
   }
 
   /** 确保登录临时 ID 信息表存在。 */
@@ -145,9 +227,10 @@ class SqliteManager {
   }
 
   /** 创建指定身份的用户并返回记录。 */
-  public createUser(username: string, role: EUserRole): UserRow {
-    this.database.prepare(CREATE_USER_SQL).run(username, role, username);
-    const user = this.findUser(username);
+  public createUser(username: string, role: EUserRole, profile?: NewUserProfile): UserRow {
+    const user = this.database.prepare(CREATE_USER_SQL).get(
+      username, role, profile?.nickname ?? username, profile?.gender ?? DEFAULT_USER_GENDER, profile?.avatarPath ?? null, profile?.aiBaseId ?? null,
+    ) as UserRow | undefined;
     if (user === undefined) {
       throw new Error('Created user could not be loaded from the database');
     }
@@ -182,10 +265,56 @@ class SqliteManager {
 
   /** 清空并重新创建登录和用户数据表。 */
   public resetDatabase(): void {
+    this.database.exec('DROP TABLE IF EXISTS agent_run_events; DROP TABLE IF EXISTS agent_runs;');
     this.database.exec(DROP_SESSIONS_TABLE_SQL);
     this.database.exec(DROP_USERS_TABLE_SQL);
     this.initialize();
     this.initializeLoginSessions();
+  }
+
+  /** 将上次进程遗留的任务恢复为终态。 */
+  public interruptAgentRuns(): void {
+    this.database.exec(INTERRUPT_AGENT_RUNS_SQL);
+  }
+
+  /** 为已校验的游戏和 AI 用户创建任务。 */
+  public createAgentRun(id: string, owner: number, aiUserId: number, aiName: string, game: string, model: string, aiUsername: string | null = null): void {
+    this.database.prepare(INSERT_AGENT_RUN_SQL).run(id, owner, aiUserId, aiName, game, model, aiUsername);
+  }
+
+  /** 强制限定在发起者的记录中查询。 */
+  public findAgentRun(id: string, owner: number): AgentRunRow | undefined {
+    return this.database.prepare(FIND_AGENT_RUN_SQL).get(id, owner) as AgentRunRow | undefined;
+  }
+
+  /** 分页返回用户的任务。 */
+  public listAgentRuns(owner: number, offset: number): AgentRunRow[] {
+    return this.database.prepare(LIST_AGENT_RUNS_SQL).all(owner, offset) as AgentRunRow[];
+  }
+
+  /** 标记任务为运行中。 */
+  public startAgentRun(id: string): void {
+    this.database.prepare(START_AGENT_RUN_SQL).run(id);
+  }
+
+  /** 在最终回复前记录已落盘的提交，服务器重启后仍可恢复。 */
+  public saveAgentSubmission(id: string, hash: string, summary: string): void {
+    this.database.prepare(SAVE_AGENT_SUBMISSION_SQL).run(hash, summary, id);
+  }
+
+  /** 记录任务终态以及已提交源码的哈希。 */
+  public finishAgentRun(id: string, status: 'completed' | 'failed' | 'interrupted', result: string | null, hash: string | null, error: string | null): void {
+    this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, id);
+  }
+
+  /** 附加任务记录，用户被删除后不再写入已清理的任务。 */
+  public appendAgentEvent(runId: string, type: string, data: object): void {
+    this.database.prepare(INSERT_AGENT_EVENT_SQL).run(type, JSON.stringify(data), runId);
+  }
+
+  /** 按事件游标增量读取任务记录。调用方应先检查任务归属。 */
+  public listAgentEvents(runId: string, after: number): AgentEventRow[] {
+    return this.database.prepare(LIST_AGENT_EVENTS_SQL).all(runId, after) as AgentEventRow[];
   }
 
   /** 保存用户对应的临时登录 ID。 */
@@ -236,4 +365,4 @@ function getSqliteManager(): SqliteManager {
 }
 
 export { initializeSqliteManager, getSqliteManager };
-export type {SqliteManager}
+export type { SqliteManager, AgentRunRow };

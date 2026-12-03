@@ -16,6 +16,8 @@ interface UserRow {
   gender: string;
   bio: string;
   avatar_path: string | null;
+  /** AI 账户创建时选择的基础资料 ID。 */
+  ai_base_id?: string | null;
 }
 
 /** 数据库中的登录临时 ID 记录。 */

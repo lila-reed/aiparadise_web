@@ -2,6 +2,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
+import mainConfig from '../../config/main.json';
 
 interface UploadedAvatar {
   relativePath: string;
@@ -9,6 +10,7 @@ interface UploadedAvatar {
 }
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const UPLOAD_URL_PREFIX = mainConfig.uploadUrlPrefix;
 const MULTIPART_PREFIX = 'multipart/form-data; boundary=';
 const JPEG_TYPE = 'image/jpeg';
 const PNG_TYPE = 'image/png';
@@ -53,18 +55,19 @@ class UploadManager {
     const fileName = `${randomUUID()}${extension}`;
     const absolutePath = path.join(userDirectory, fileName);
     await writeFile(absolutePath, body.subarray(dataStart, dataEnd));
-    return { absolutePath, relativePath: `/uploads/${safeUserDirectory}/${fileName}` };
+    return { absolutePath, relativePath: `${UPLOAD_URL_PREFIX}${safeUserDirectory}/${fileName}` };
   }
 
   /** 删除指定的上传文件，并安全地限制在上传目录内。 */
   public async deleteAvatar(relativePath: string): Promise<void> {
-    const absolutePath = path.resolve(this.uploadRoot, `.${relativePath.replace('/uploads', '')}`);
-    if (absolutePath.startsWith(this.uploadRoot + path.sep)) await rm(absolutePath, { force: true });
+    const absolutePath = this.resolvePublicPath(relativePath);
+    if (absolutePath !== undefined) await rm(absolutePath, { force: true });
   }
 
   /** 将公开头像路径解析为本地文件路径。 */
   public resolvePublicPath(relativePath: string): string | undefined {
-    const absolutePath = path.resolve(this.uploadRoot, `.${relativePath.replace('/uploads', '')}`);
+    if (!relativePath.startsWith(UPLOAD_URL_PREFIX)) return undefined;
+    const absolutePath = path.resolve(this.uploadRoot, relativePath.slice(UPLOAD_URL_PREFIX.length));
     return absolutePath.startsWith(this.uploadRoot + path.sep) ? absolutePath : undefined;
   }
 }

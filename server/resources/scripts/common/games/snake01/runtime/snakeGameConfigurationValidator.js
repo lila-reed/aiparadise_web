@@ -80,6 +80,11 @@ export class SnakeGameConfigurationValidator {
       }
       playerIds.add(player.playerId);
 
+      if ((player.username !== undefined && typeof player.username !== "string")
+        || (player.nickname !== undefined && typeof player.nickname !== "string")) {
+        throw new TypeError("玩家的用户名和昵称必须是字符串。");
+      }
+
       const position = player.initialPosition;
       if (!(position instanceof GridPosition)
         || !Number.isSafeInteger(position.x)

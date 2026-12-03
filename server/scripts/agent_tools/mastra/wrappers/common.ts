@@ -1,5 +1,5 @@
-import { createChatClient } from '../../llm_apis/chat.js';
-import type { ChatClientConfig, UnifiedMessage } from '../../llm_apis/chat.js';
+import { createChatClient } from '../../../llm_apis/chat.js';
+import type { ChatClientConfig, UnifiedMessage } from '../../../llm_apis/chat.js';
 
 interface ModelConnectionConfig {
   provider: ChatClientConfig['provider'];

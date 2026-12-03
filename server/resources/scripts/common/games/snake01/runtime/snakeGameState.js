@@ -39,7 +39,9 @@ export class SnakeGameState {
       const playerCopy = new SnakePlayerDefinition(
         definition.playerId,
         new GridPosition(definition.initialPosition.x, definition.initialPosition.y),
-        definition.initialDirection
+        definition.initialDirection,
+        definition.username,
+        definition.nickname
       );
       this.initialPlayers.push(playerCopy);
       this.players.push(new SnakePlayerState(playerCopy, this.maximumHealth));

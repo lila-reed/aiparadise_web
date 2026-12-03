@@ -1,0 +1,8 @@
+{
+  "games": ["snake01"],
+  "workspaceDirectory": "agent_workspaces",
+  "runTimeoutMs": 240000,
+  "maxConcurrentRuns": 3,
+  "maxConcurrentTests": 3,
+  "maxSourceBytes": 48000
+}

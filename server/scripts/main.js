@@ -11,6 +11,8 @@ const MAIN_CONFIG_PATH = '../config/main.json';
 const AUTH_CONFIG_PATH = '../config/auth.json';
 const HTTP_LISTEN_HOST = '0.0.0.0';
 const HTTP_LISTEN_STAGE = '监听 HTTP 端口';
+const AGENT_LAB_STARTUP_STAGE = '初始化游戏 Agent 工作台';
+const AGENT_LAB_REQUEST_FAILURE = 'Agent 工作台请求失败';
 const HTTP_ADDRESS_IN_USE = 'EADDRINUSE';
 const MAX_PORT = 65535;
 
@@ -245,7 +247,7 @@ async function startServer(startup) {
   const { initializeAIUserManager, getAIUserManager } = require('./ai_user/ai_user_manager.ts');
   initializeAIUserManager();
 
-  startup.stage = '初始化游戏 Agent 工作台';
+  startup.stage = AGENT_LAB_STARTUP_STAGE;
   startup.details = {};
   const { initializeAgentManager } = require('./agent_tools/mastra/agent_manager.ts');
   const { AgentLab, API_ROOT: agentLabPath } = require('./agent_tools/mastra/agent_lab.ts');
@@ -268,7 +270,7 @@ async function startServer(startup) {
 
     if (requestPath === agentLabPath || requestPath.startsWith(`${agentLabPath}/`)) {
       agentLab.handle(request, requestUrl).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        logManager.error(LOG_SOURCE_FILE, 'Agent 工作台请求失败', { method: request.method, path: requestPath, error });
+        logManager.error(LOG_SOURCE_FILE, AGENT_LAB_REQUEST_FAILURE, { method: request.method, path: requestPath, error });
         if (!response.headersSent) response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
         else response.destroy();
       });

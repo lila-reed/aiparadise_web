@@ -1,42 +1,52 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { MAX_MATCH_SEED } from '../../../resources/scripts/common/agent_lab_protocol.js';
+import { AGENT_ID_PATTERN, UTF8_ENCODING } from './agent_constants.js';
 
 /** Agent 目录的默认配置文件。 */
 const AGENT_CONFIG_URL = new URL('../../../config/mastra_agents.json', import.meta.url);
-/** 配置引用的名称规则，同时适用于 Mastra 的工具名称。 */
-const ID_PATTERN = /^[a-z][a-z0-9_-]*$/;
-const id = z.string().regex(ID_PATTERN);
-const text = z.string().trim().min(1);
-const references = z.array(id).refine((ids) => new Set(ids).size === ids.length, '引用不能重复');
-const instructionReferences = references.refine((ids) => ids.length > 0, '至少指定一段指令');
+const SKILL_CONFIG_PATH = './agents/skills.json';
+const TOOL_CONFIG_PATH = './agents/tools.json';
+const GAME_CONFIG_DIRECTORY = './agents/games/';
+const JSON_OBJECT_TYPE = 'object';
+const MIN_SIMULATION_DIMENSION = 7;
+const MAX_SIMULATION_DIMENSION = 50;
+const MAX_SIMULATION_TURNS = 1_000;
+const MIN_BENCHMARK_SEEDS = 2;
+const MAX_BENCHMARK_SEEDS = 10;
+const ID_SCHEMA = z.string().regex(AGENT_ID_PATTERN);
+const TEXT_SCHEMA = z.string().trim().min(1);
+const REFERENCES_SCHEMA = z.array(ID_SCHEMA).refine((ids) => new Set(ids).size === ids.length, '引用不能重复');
+const INSTRUCTION_REFERENCES_SCHEMA = REFERENCES_SCHEMA.refine((ids) => ids.length > 0, '至少指定一段指令');
+const PROVIDER_OPTIONS_SCHEMA = z.record(ID_SCHEMA, z.record(z.string(), z.json()));
 
 /** 供工具和请求上下文使用的对象型 JSON Schema。 */
-const objectSchema = z.looseObject({ type: z.literal('object') });
+const JSON_OBJECT_SCHEMA = z.looseObject({ type: z.literal(JSON_OBJECT_TYPE) });
 /** Agent 配置中的模型选择，连接信息由 llms.json 提供。 */
-const modelSchema = z.strictObject({
+const MODEL_SCHEMA = z.strictObject({
   /** llms.json 中的服务商 ID。 */
-  provider: id,
+  provider: ID_SCHEMA,
   /** 可选的模型 ID，省略时使用服务商的默认模型。 */
-  name: text.optional(),
+  name: TEXT_SCHEMA.optional(),
 });
 /** 单个 Agent 的声明。 */
-const agentSchema = z.strictObject({
+const AGENT_SCHEMA = z.strictObject({
   /** 展示名称。 */
-  name: text,
+  name: TEXT_SCHEMA,
   /** Agent 用途，也用于父 Agent 的委派说明。 */
-  description: text.optional(),
+  description: TEXT_SCHEMA.optional(),
   /** 模型的服务商和可选模型 ID。 */
-  model: modelSchema,
+  model: MODEL_SCHEMA,
   /** 按顺序合并的指令段落 ID。 */
-  instructions: instructionReferences,
+  instructions: INSTRUCTION_REFERENCES_SCHEMA,
   /** Agent 可以加载的技能 ID。 */
-  skills: references.optional(),
+  skills: REFERENCES_SCHEMA.optional(),
   /** Agent 可以直接调用的工具 ID。 */
-  tools: references.optional(),
+  tools: REFERENCES_SCHEMA.optional(),
   /** Agent 可以委派任务的其他 Agent ID。 */
-  subagents: references.optional(),
+  subagents: REFERENCES_SCHEMA.optional(),
   /** 约束宿主传入的 RequestContext。 */
-  requestContextSchema: objectSchema.optional(),
+  requestContextSchema: JSON_OBJECT_SCHEMA.optional(),
   /** 模型请求失败后最多重试的次数。 */
   maxRetries: z.int().nonnegative().optional(),
   /** Agent 的逐次运行默认值，可由宿主在调用时覆盖。 */
@@ -50,39 +60,39 @@ const agentSchema = z.strictObject({
       topP: z.number().min(0).max(1).optional(),
     }).optional(),
     /** 以服务商 ID 为键的模型专用参数。 */
-    providerOptions: z.record(id, z.record(z.string(), z.json())).optional(),
+    providerOptions: PROVIDER_OPTIONS_SCHEMA.optional(),
   }).optional(),
 });
 
 /** Agent 配置文件格式，工具函数由已注册的处理器实现。 */
-const catalogSchema = z.strictObject({
+const CATALOG_SCHEMA = z.strictObject({
   /** 可由不同 Agent 和技能复用的指令段落。 */
-  instructions: z.record(id, text),
+  instructions: z.record(ID_SCHEMA, TEXT_SCHEMA),
   /** 以内联内容提供给 Agent 的技能。 */
-  skills: z.record(id, z.strictObject({
-    description: text,
-    instructions: instructionReferences,
+  skills: z.record(ID_SCHEMA, z.strictObject({
+    description: TEXT_SCHEMA,
+    instructions: INSTRUCTION_REFERENCES_SCHEMA,
   })).default({}),
   /** 工具说明、宿主处理器 ID 及调用契约。 */
-  tools: z.record(id, z.strictObject({
-    description: text,
-    handler: id,
-    inputSchema: objectSchema,
-    outputSchema: objectSchema,
+  tools: z.record(ID_SCHEMA, z.strictObject({
+    description: TEXT_SCHEMA,
+    handler: ID_SCHEMA,
+    inputSchema: JSON_OBJECT_SCHEMA,
+    outputSchema: JSON_OBJECT_SCHEMA,
   })).default({}),
   /** 以稳定 ID 为键的 Agent 定义。 */
-  agents: z.record(id, agentSchema),
+  agents: z.record(ID_SCHEMA, AGENT_SCHEMA),
 });
 
 /** 已解析的 Agent 配置目录。 */
-type AgentCatalog = z.infer<typeof catalogSchema>;
+type AgentCatalog = z.infer<typeof CATALOG_SCHEMA>;
 /** 单个 Agent 的已解析配置。 */
-type AgentDefinition = z.infer<typeof agentSchema>;
+type AgentDefinition = z.infer<typeof AGENT_SCHEMA>;
 
 /** 读取配置并检查引用完整性与子 Agent 循环。 */
 async function loadAgentCatalog(url: URL): Promise<AgentCatalog> {
-  const raw: unknown = JSON.parse(await readFile(url, 'utf8'));
-  const catalog = catalogSchema.parse(raw);
+  const raw: unknown = JSON.parse(await readFile(url, UTF8_ENCODING));
+  const catalog = CATALOG_SCHEMA.parse(raw);
   const checkedAgents = new Set<string>();
   for (const [skillId, skill] of Object.entries(catalog.skills)) {
     checkReferences(skill.instructions, catalog.instructions, `技能 ${skillId} 的指令`);
@@ -100,19 +110,30 @@ async function loadAgentCatalog(url: URL): Promise<AgentCatalog> {
 }
 
 /** 任务平台的全局限制和按游戏拆分的配置目录。 */
-const runtimeSchema = z.strictObject({
-  games: references,
-  workspaceDirectory: id,
+const RUNTIME_SCHEMA = z.strictObject({
+  games: REFERENCES_SCHEMA,
+  workspaceDirectory: ID_SCHEMA,
   runTimeoutMs: z.int().positive(),
   maxConcurrentRuns: z.int().positive(),
   maxConcurrentTests: z.int().positive(),
   maxSourceBytes: z.int().positive(),
+  /** 发起游戏 Agent 任务时使用的默认提示。 */
+  taskPrompt: TEXT_SCHEMA,
+  /** 模型请求重试上限及服务商的专用选项。 */
+  modelMaxRetries: z.int().nonnegative(),
+  providerOptions: PROVIDER_OPTIONS_SCHEMA,
+  /** 实验台请求及历史分页限制。 */
+  http: z.strictObject({
+    maxRequestBytes: z.int().positive(),
+    runPageSize: z.int().positive(),
+    eventPageSize: z.int().positive(),
+  }),
 });
 
 /** Snake01 的固定测试环境。 */
-const snakeSimulationSchema = z.strictObject({
-  width: z.int().min(7).max(50),
-  height: z.int().min(7).max(50),
+const SNAKE_SIMULATION_SCHEMA = z.strictObject({
+  width: z.int().min(MIN_SIMULATION_DIMENSION).max(MAX_SIMULATION_DIMENSION),
+  height: z.int().min(MIN_SIMULATION_DIMENSION).max(MAX_SIMULATION_DIMENSION),
   minimumBeansPerGeneration: z.int().nonnegative(),
   maximumBeansPerGeneration: z.int().nonnegative(),
   beanGenerationIntervalTurns: z.int().nonnegative(),
@@ -120,43 +141,48 @@ const snakeSimulationSchema = z.strictObject({
   maximumHealth: z.int().positive(),
   beanHealthRestore: z.int().nonnegative(),
   healthCostPerTurn: z.int().positive(),
-  maxTurns: z.int().positive().max(1000),
+  maxTurns: z.int().positive().max(MAX_SIMULATION_TURNS),
   turnTimeoutMs: z.int().positive(),
   loadTimeoutMs: z.int().positive(),
   workerTimeoutMs: z.int().positive(),
-  benchmarkSeeds: z.array(z.int().nonnegative().max(0xffffffff)).min(2).max(10),
+  /** 工作进程和 QuickJS 的资源限额。 */
+  workerHeapLimitMb: z.int().positive(),
+  workerYoungGenerationLimitMb: z.int().positive(),
+  sandboxMemoryLimitBytes: z.int().positive(),
+  sandboxStackLimitBytes: z.int().positive(),
+  benchmarkSeeds: z.array(z.int().nonnegative().max(MAX_MATCH_SEED)).min(MIN_BENCHMARK_SEEDS).max(MAX_BENCHMARK_SEEDS),
 });
-const gameSchema = z.strictObject({
-  name: text,
-  instructions: z.array(text).min(1),
-  skills: references,
-  tools: references,
+const GAME_SCHEMA = z.strictObject({
+  name: TEXT_SCHEMA,
+  instructions: z.array(TEXT_SCHEMA).min(1),
+  skills: REFERENCES_SCHEMA,
+  tools: REFERENCES_SCHEMA,
   maxSteps: z.int().positive(),
   maxOutputTokens: z.int().positive(),
   maxTestBatches: z.int().positive(),
   simulation: z.unknown(),
 });
-const gameSkillsSchema = z.record(id, z.strictObject({ description: text, instructions: z.array(text).min(1) }));
+const GAME_SKILLS_SCHEMA = z.record(ID_SCHEMA, z.strictObject({ description: TEXT_SCHEMA, instructions: z.array(TEXT_SCHEMA).min(1) }));
 
 /** 一种游戏对 Agent 能力与测试预算的配置。 */
-type GameDefinition = z.infer<typeof gameSchema>;
+type GameDefinition = z.infer<typeof GAME_SCHEMA>;
 /** 服务端读取和校验过的游戏 Agent 配置。 */
 type GameCatalog = Awaited<ReturnType<typeof loadGameCatalog>>;
 /** 已校验的 Snake01 测试设置。 */
-type SnakeSimulation = z.infer<typeof snakeSimulationSchema>;
+type SnakeSimulation = z.infer<typeof SNAKE_SIMULATION_SCHEMA>;
 
 /** 读取游戏清单、独立能力配置和各个游戏的 Agent 定义。 */
 async function loadGameCatalog(url: URL = AGENT_CONFIG_URL) {
-  const readJson = async (target: URL): Promise<unknown> => JSON.parse(await readFile(target, 'utf8'));
+  const readJson = async (target: URL): Promise<unknown> => JSON.parse(await readFile(target, UTF8_ENCODING));
   const [runtimeJSON, skillsJSON, toolsJSON] = await Promise.all([
-    readJson(url), readJson(new URL('./agents/skills.json', url)), readJson(new URL('./agents/tools.json', url)),
+    readJson(url), readJson(new URL(SKILL_CONFIG_PATH, url)), readJson(new URL(TOOL_CONFIG_PATH, url)),
   ]);
-  const settings = runtimeSchema.parse(runtimeJSON);
-  const skills = gameSkillsSchema.parse(skillsJSON);
-  const tools = catalogSchema.shape.tools.parse(toolsJSON);
+  const settings = RUNTIME_SCHEMA.parse(runtimeJSON);
+  const skills = GAME_SKILLS_SCHEMA.parse(skillsJSON);
+  const tools = CATALOG_SCHEMA.shape.tools.parse(toolsJSON);
   const games = new Map<string, GameDefinition>();
   for (const gameId of settings.games) {
-    const game = gameSchema.parse(await readJson(new URL(`./agents/games/${gameId}.json`, url)));
+    const game = GAME_SCHEMA.parse(await readJson(new URL(`${GAME_CONFIG_DIRECTORY}${gameId}.json`, url)));
     checkReferences(game.skills, skills, `${gameId} 的技能`);
     checkReferences(game.tools, tools, `${gameId} 的工具`);
     games.set(gameId, game);
@@ -166,7 +192,7 @@ async function loadGameCatalog(url: URL = AGENT_CONFIG_URL) {
 
 /** 校验传给 Snake01 执行器的游戏专属配置。 */
 function readSnakeSimulation(input: unknown): SnakeSimulation {
-  return snakeSimulationSchema.parse(input);
+  return SNAKE_SIMULATION_SCHEMA.parse(input);
 }
 
 /** 检查每个引用是否由相应目录显式定义。 */

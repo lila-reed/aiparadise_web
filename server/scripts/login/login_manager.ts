@@ -1,5 +1,6 @@
 ﻿import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { MAX_REPLAY_PLAYERS } from '../../resources/scripts/common/agent_lab_protocol.js';
 import { EUserRole, UserRow, LoginSessionRow } from '../sqlite/user.data.js'
 import { getSqliteManager } from '../sqlite/sqlite_manager.js';
 import type { SqliteManager } from '../sqlite/sqlite_manager.js';
@@ -50,7 +51,7 @@ const SESSION_COOKIE_HEADER = 'Set-Cookie';
 const CONTENT_TYPE_HEADER = 'Content-Type';
 const AUTHORIZATION_HEADER = 'authorization';
 const BEARER_TOKEN_PREFIX = 'Bearer ';
-const MAX_REPLAY_PLAYERS = 12;
+const REPLAY_PROFILE_HEADERS = { [CONTENT_TYPE_HEADER]: authConfig.jsonContentType, 'Cache-Control': 'no-store' };
 const LOG_SOURCE_FILE = 'login_manager.ts';
 
 /** 处理登录 HTTP 请求并通过注入的数据库访问登录数据。 */
@@ -205,10 +206,7 @@ class LoginManager {
         players.push({ username: user.username, nickname: user.nickname });
       }
     }
-    return this.createResponse(authConfig.successStatusCode, { players }, {
-      [CONTENT_TYPE_HEADER]: authConfig.jsonContentType,
-      'Cache-Control': 'no-store',
-    });
+    return this.createResponse(authConfig.successStatusCode, { players }, REPLAY_PROFILE_HEADERS);
   }
 
   /** 超级管理员按用户编号查看其他用户资料。 */

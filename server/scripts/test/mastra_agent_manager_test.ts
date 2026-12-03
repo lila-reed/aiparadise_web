@@ -5,6 +5,7 @@ import { LLMConfig } from '../llm_apis/config.js';
 
 /** 冒烟测试使用的 Agent、工具和预期结果。 */
 const SMOKE_TEST = {
+  provider: 'deepseek',
   programmerId: 'snake-programmer',
   reviewerId: 'snake-reviewer',
   skillId: 'snake-wall-review',
@@ -65,7 +66,7 @@ async function runSmokeTest(): Promise<void> {
   assert.ok(reviews > 0, '子 Agent 应以真实用例编号调用审查工具');
   assert.ok(result.text.includes(reviewId), '最终响应应包含审查工具生成的编号');
   assert.ok(result.text.includes(SMOKE_TEST.reason), '最终响应应包含审查工具返回的原因');
-  const { default_model: modelId } = llmConfig.getProvider('deepseek').definition;
+  const { default_model: modelId } = llmConfig.getProvider(SMOKE_TEST.provider).definition;
   console.log(`通过：DeepSeek ${modelId} 调用了主 Agent 工具和子 Agent 工具，并引用了实际审查结果。`);
 }
 

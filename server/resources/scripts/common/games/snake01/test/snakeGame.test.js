@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MATCH_MODE, SNAKE01_MATCH } from "../../../agent_lab_protocol.js";
 import {
   BeanGenerator,
   GridPosition,
@@ -206,15 +207,16 @@ test("a player is eliminated when turn health cost reduces health to zero", () =
 });
 
 test("plays native and legacy Agent Lab recordings through the last recorded turn", () => {
-  const game = createGame([player("candidate", 2, 2, SnakeDirection.right)]);
-  registerPlayerDirections(game, { candidate: [SnakeDirection.right] });
+  const candidate = SNAKE01_MATCH.candidatePlayerId;
+  const game = createGame([player(candidate, 2, 2, SnakeDirection.right)]);
+  registerPlayerDirections(game, { [candidate]: [SnakeDirection.right] });
   game.start();
   game.advanceTurn();
   assert.equal(game.isReplayFinished, false);
   const serializer = new NativeJsonSerializer();
   const dataset = game.exportReplayDataset();
 
-  for (const json of [dataset.toJson(serializer), JSON.stringify({ mode: "solo", replay: dataset })]) {
+  for (const json of [dataset.toJson(serializer), JSON.stringify({ mode: MATCH_MODE.solo, replay: dataset })]) {
     const replay = SnakeGame.createReplay(SnakeReplayDataset.fromJson(json, serializer));
     replay.start();
     assert.equal(replay.isReplayFinished, false);
@@ -226,11 +228,13 @@ test("plays native and legacy Agent Lab recordings through the last recorded tur
 });
 
 test("preserves account identities at the start of a replay without changing turn player IDs", () => {
+  const { candidatePlayerId, baselinePlayerId, systemBotUsername } = SNAKE01_MATCH;
+  const identity = { username: "ai-account", nickname: "测试机器人" };
   const game = createGame([
-    new SnakePlayerDefinition("candidate", new GridPosition(2, 2), SnakeDirection.right, "ai-account", "测试机器人"),
-    new SnakePlayerDefinition("example", new GridPosition(7, 7), SnakeDirection.left, ""),
+    new SnakePlayerDefinition(candidatePlayerId, new GridPosition(2, 2), SnakeDirection.right, identity.username, identity.nickname),
+    new SnakePlayerDefinition(baselinePlayerId, new GridPosition(7, 7), SnakeDirection.left, systemBotUsername),
   ]);
-  registerPlayerDirections(game, { candidate: [SnakeDirection.right], example: [SnakeDirection.left] });
+  registerPlayerDirections(game, { [candidatePlayerId]: [SnakeDirection.right], [baselinePlayerId]: [SnakeDirection.left] });
   game.start();
   game.advanceTurn();
 
@@ -239,12 +243,12 @@ test("preserves account identities at the start of a replay without changing tur
   const data = JSON.parse(json);
   const identities = data.players.map(({ playerId, username, nickname }) => ({ playerId, username, nickname }));
   assert.deepEqual(identities, [
-    { playerId: "candidate", username: "ai-account", nickname: "测试机器人" },
-    { playerId: "example", username: "", nickname: undefined },
+    { playerId: candidatePlayerId, ...identity },
+    { playerId: baselinePlayerId, username: systemBotUsername, nickname: undefined },
   ]);
   assert.deepEqual(data.turns[0].players.map(({ playerId, username }) => ({ playerId, username })), [
-    { playerId: "candidate", username: undefined },
-    { playerId: "example", username: undefined },
+    { playerId: candidatePlayerId, username: undefined },
+    { playerId: baselinePlayerId, username: undefined },
   ]);
   const replay = SnakeGame.createReplay(SnakeReplayDataset.fromJson(json, serializer));
   replay.start();

@@ -11,6 +11,9 @@ import { loadAgentCatalog, loadGameCatalog, type AgentCatalog, type AgentDefinit
 import { AgentsConfig } from './wrappers/agents.config.js';
 import { createMastraAgent } from './wrappers/agents.js';
 
+const MASTRA_CHAT_API = 'chat';
+const ANTHROPIC_MESSAGES_PATH_SUFFIX = '/messages';
+
 /** 服务端注册的工具实现，输入和返回值由配置中的 Schema 校验。 */
 type AgentToolHandler = (input: unknown, context: ToolExecutionContext) => unknown;
 
@@ -86,6 +89,7 @@ class AgentManager {
     const game = catalog.games.get(gameId);
     if (!game) throw new Error(`不支持的游戏：${gameId}`);
     const { model, modelSettings } = this.resolveModel(identity.provider, identity.model);
+    const providerOptions = catalog.settings.providerOptions[identity.provider];
     return createMastraAgent(new AgentsConfig({
       id: identity.id,
       name: identity.name,
@@ -100,9 +104,9 @@ class AgentManager {
       defaultOptions: {
         maxSteps: game.maxSteps,
         modelSettings: { ...modelSettings, maxOutputTokens: game.maxOutputTokens },
-        providerOptions: identity.provider === 'deepseek' ? { deepseek: { thinking: { type: 'disabled' } } } : undefined,
+        providerOptions: providerOptions && { [identity.provider]: providerOptions },
       },
-      maxRetries: 1,
+      maxRetries: catalog.settings.modelMaxRetries,
     }));
   }
 
@@ -184,16 +188,16 @@ class AgentManager {
     const suffix = LLM_CONSTANTS.endpoint.chatCompletions;
     if (endpoint?.endsWith(suffix)) {
       const { headers, default_request: defaults } = provider.client_config.completions;
-      const model: OpenAICompatibleConfig = { providerId, modelId, api: 'chat', url: endpoint.slice(0, -suffix.length), apiKey, headers };
+      const model: OpenAICompatibleConfig = { providerId, modelId, api: MASTRA_CHAT_API, url: endpoint.slice(0, -suffix.length), apiKey, headers };
       return { model, modelSettings: { temperature: defaults?.temperature, topP: defaults?.top_p,
         maxOutputTokens: defaults?.max_completion_tokens ?? defaults?.max_tokens } };
     }
     const messagesUrl = provider.client_urls.anthropic;
-    const messagesSuffix = '/messages';
+    const messagesSuffix = ANTHROPIC_MESSAGES_PATH_SUFFIX;
     if (!messagesUrl?.endsWith(messagesSuffix)) throw new Error(`服务商 ${providerId} 未配置可用的工具调用协议`);
     const { headers, anthropic_version: version, default_request: defaults } = provider.client_config.anthropic;
     const model = createAnthropic({ apiKey, baseURL: messagesUrl.slice(0, -messagesSuffix.length),
-      headers: { ...headers, ...(version ? { 'anthropic-version': version } : {}) } })(modelId);
+      headers: { ...headers, ...(version ? { [LLM_CONSTANTS.http.anthropicVersionHeader]: version } : {}) } })(modelId);
     return { model, modelSettings: { temperature: defaults?.temperature, topP: defaults?.top_p, maxOutputTokens: defaults?.max_tokens } };
   }
 }

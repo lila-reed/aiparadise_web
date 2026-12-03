@@ -1,5 +1,6 @@
 ﻿import { createRequire } from 'node:module';
 import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
+import { AGENT_EVENT, AGENT_RUN_STATUS } from '../../resources/scripts/common/agent_lab_protocol.js';
 
 /** SQLite 预编译语句需要的最小操作集合。 */
 interface SqliteStatement {
@@ -49,13 +50,18 @@ interface AgentRunRow {
   ai_name: string;
   game: string;
   model: string;
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  status: AgentRunStatus;
   result: string | null;
   source_hash: string | null;
   error: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** 数据库任务状态来自实验台协议。 */
+type AgentRunStatus = (typeof AGENT_RUN_STATUS)[keyof typeof AGENT_RUN_STATUS];
+/** 可以写入任务结束记录的状态。 */
+type AgentRunTerminalStatus = Exclude<AgentRunStatus, typeof AGENT_RUN_STATUS.queued | typeof AGENT_RUN_STATUS.running>;
 
 /** 一个可增量读取的任务事件。 */
 interface AgentEventRow {
@@ -134,7 +140,7 @@ const CREATE_AGENT_TABLES_SQL = `
   CREATE TABLE IF NOT EXISTS agent_runs (
     id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     ai_user_id INTEGER NOT NULL, ai_username TEXT, ai_name TEXT NOT NULL, game TEXT NOT NULL, model TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued', result TEXT, source_hash TEXT, error TEXT,
+    status TEXT NOT NULL DEFAULT '${AGENT_RUN_STATUS.queued}', result TEXT, source_hash TEXT, error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs(owner_id, created_at, id);
@@ -145,24 +151,31 @@ const CREATE_AGENT_TABLES_SQL = `
   CREATE INDEX IF NOT EXISTS agent_events_run ON agent_run_events(run_id, id);
 `;
 const CHECK_AGENT_RUN_COLUMNS_SQL = 'PRAGMA table_info(agent_runs)';
-const ADD_AGENT_RUN_USERNAME_SQL = 'ALTER TABLE agent_runs ADD COLUMN ai_username TEXT';
+const AI_USERNAME_COLUMN = 'ai_username';
+const ADD_AGENT_RUN_USERNAME_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AI_USERNAME_COLUMN} TEXT`;
 const INSERT_AGENT_RUN_SQL = 'INSERT INTO agent_runs (id, owner_id, ai_user_id, ai_name, game, model, ai_username) VALUES (?, ?, ?, ?, ?, ?, ?)';
 const FIND_AGENT_RUN_SQL = 'SELECT * FROM agent_runs WHERE id = ? AND owner_id = ?';
-const LIST_AGENT_RUNS_SQL = 'SELECT * FROM agent_runs WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 51 OFFSET ?';
-const START_AGENT_RUN_SQL = `UPDATE agent_runs SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'queued'`;
-const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('queued', 'running')`;
-const SAVE_AGENT_SUBMISSION_SQL = `UPDATE agent_runs SET source_hash = ?, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'`;
+const ACTIVE_AGENT_STATES_SQL = `'${AGENT_RUN_STATUS.queued}', '${AGENT_RUN_STATUS.running}'`;
+const LIST_AGENT_RUNS_SQL = 'SELECT * FROM agent_runs WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?';
+const START_AGENT_RUN_SQL = `UPDATE agent_runs SET status = '${AGENT_RUN_STATUS.running}', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.queued}'`;
+const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN (${ACTIVE_AGENT_STATES_SQL})`;
+const SAVE_AGENT_SUBMISSION_SQL = `UPDATE agent_runs SET source_hash = ?, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.running}'`;
 const INSERT_AGENT_EVENT_SQL = 'INSERT INTO agent_run_events (run_id, type, data) SELECT id, ?, ? FROM agent_runs WHERE id = ?';
-const LIST_AGENT_EVENTS_SQL = 'SELECT id, type, data, created_at FROM agent_run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT 201';
+const LIST_AGENT_EVENTS_SQL = 'SELECT id, type, data, created_at FROM agent_run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?';
+const DROP_AGENT_TABLES_SQL = 'DROP TABLE IF EXISTS agent_run_events; DROP TABLE IF EXISTS agent_runs;';
+const AGENT_INTERRUPTED_MESSAGE = '服务器重启，任务已中断';
+const AGENT_RECOVERED_MESSAGE = '服务器重启，已恢复提交';
+const AGENT_INTERRUPTED_EVENT = JSON.stringify({ status: AGENT_RUN_STATUS.interrupted, message: AGENT_INTERRUPTED_MESSAGE });
+const AGENT_RECOVERED_EVENT = JSON.stringify({ status: AGENT_RUN_STATUS.completed, message: AGENT_RECOVERED_MESSAGE });
 const INTERRUPT_AGENT_RUNS_SQL = `
   BEGIN;
   INSERT INTO agent_run_events (run_id, type, data)
-    SELECT id, 'status', CASE WHEN source_hash IS NULL THEN '{"status":"interrupted","message":"服务器重启，任务已中断"}'
-      ELSE '{"status":"completed","message":"服务器重启，已恢复提交"}' END
-    FROM agent_runs WHERE status IN ('queued', 'running');
-  UPDATE agent_runs SET status = CASE WHEN source_hash IS NULL THEN 'interrupted' ELSE 'completed' END,
-    error = CASE WHEN source_hash IS NULL THEN '服务器重启，任务已中断' ELSE NULL END, updated_at = CURRENT_TIMESTAMP
-    WHERE status IN ('queued', 'running');
+    SELECT id, '${AGENT_EVENT.status}', CASE WHEN source_hash IS NULL THEN '${AGENT_INTERRUPTED_EVENT}'
+      ELSE '${AGENT_RECOVERED_EVENT}' END
+    FROM agent_runs WHERE status IN (${ACTIVE_AGENT_STATES_SQL});
+  UPDATE agent_runs SET status = CASE WHEN source_hash IS NULL THEN '${AGENT_RUN_STATUS.interrupted}' ELSE '${AGENT_RUN_STATUS.completed}' END,
+    error = CASE WHEN source_hash IS NULL THEN '${AGENT_INTERRUPTED_MESSAGE}' ELSE NULL END, updated_at = CURRENT_TIMESTAMP
+    WHERE status IN (${ACTIVE_AGENT_STATES_SQL});
   COMMIT;
 `;
 
@@ -193,7 +206,7 @@ class SqliteManager {
     if (!columns.some((column) => column.name === 'ai_base_id')) this.database.exec(ADD_AI_BASE_COLUMN_SQL);
     this.database.exec(CREATE_AGENT_TABLES_SQL);
     const agentColumns = this.database.prepare(CHECK_AGENT_RUN_COLUMNS_SQL).all() as Array<{ name: string }>;
-    if (!agentColumns.some((column) => column.name === 'ai_username')) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
+    if (!agentColumns.some((column) => column.name === AI_USERNAME_COLUMN)) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
   }
 
   /** 确保登录临时 ID 信息表存在。 */
@@ -265,7 +278,7 @@ class SqliteManager {
 
   /** 清空并重新创建登录和用户数据表。 */
   public resetDatabase(): void {
-    this.database.exec('DROP TABLE IF EXISTS agent_run_events; DROP TABLE IF EXISTS agent_runs;');
+    this.database.exec(DROP_AGENT_TABLES_SQL);
     this.database.exec(DROP_SESSIONS_TABLE_SQL);
     this.database.exec(DROP_USERS_TABLE_SQL);
     this.initialize();
@@ -288,8 +301,8 @@ class SqliteManager {
   }
 
   /** 分页返回用户的任务。 */
-  public listAgentRuns(owner: number, offset: number): AgentRunRow[] {
-    return this.database.prepare(LIST_AGENT_RUNS_SQL).all(owner, offset) as AgentRunRow[];
+  public listAgentRuns(owner: number, offset: number, limit: number): AgentRunRow[] {
+    return this.database.prepare(LIST_AGENT_RUNS_SQL).all(owner, limit, offset) as AgentRunRow[];
   }
 
   /** 标记任务为运行中。 */
@@ -303,7 +316,7 @@ class SqliteManager {
   }
 
   /** 记录任务终态以及已提交源码的哈希。 */
-  public finishAgentRun(id: string, status: 'completed' | 'failed' | 'interrupted', result: string | null, hash: string | null, error: string | null): void {
+  public finishAgentRun(id: string, status: AgentRunTerminalStatus, result: string | null, hash: string | null, error: string | null): void {
     this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, id);
   }
 
@@ -313,8 +326,8 @@ class SqliteManager {
   }
 
   /** 按事件游标增量读取任务记录。调用方应先检查任务归属。 */
-  public listAgentEvents(runId: string, after: number): AgentEventRow[] {
-    return this.database.prepare(LIST_AGENT_EVENTS_SQL).all(runId, after) as AgentEventRow[];
+  public listAgentEvents(runId: string, after: number, limit: number): AgentEventRow[] {
+    return this.database.prepare(LIST_AGENT_EVENTS_SQL).all(runId, after, limit) as AgentEventRow[];
   }
 
   /** 保存用户对应的临时登录 ID。 */

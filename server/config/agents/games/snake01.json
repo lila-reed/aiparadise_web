@@ -24,6 +24,10 @@
     "turnTimeoutMs": 25,
     "loadTimeoutMs": 250,
     "workerTimeoutMs": 16000,
+    "workerHeapLimitMb": 96,
+    "workerYoungGenerationLimitMb": 24,
+    "sandboxMemoryLimitBytes": 12582912,
+    "sandboxStackLimitBytes": 524288,
     "benchmarkSeeds": [1337, 7291, 16453, 91771]
   }
 }

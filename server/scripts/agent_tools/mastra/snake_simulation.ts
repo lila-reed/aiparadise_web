@@ -1,15 +1,24 @@
 import { readFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
+import { MATCH_MODE, MATCH_OPERATION, PRIMARY_MATCH_SEAT, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
 import type { SnakeSimulation } from './agent_configuration.js';
+import { UTF8_ENCODING } from './agent_constants.js';
 
 const DOCUMENT_URL = new URL('../../../../doc/snake01-rules.md', import.meta.url);
 const GAME_URL = new URL('../../../resources/scripts/common/games/snake01/', import.meta.url);
-const INTERFACE_URL = new URL('iSnakeGameBot.js', GAME_URL);
+const INTERFACE_URL = new URL(SNAKE01_MATCH.interfaceFile, GAME_URL);
 const EXAMPLE_URL = new URL('snakeGameBotExample.js', GAME_URL);
 const WORKER_URL = new URL('snake_bot_worker.mjs', import.meta.url);
+const WORKER_EXEC_ARGS = ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON'];
+const WORKER_MESSAGE = {
+  timeout: '对局执行超过总时限',
+  cancelled: '对局已取消',
+  failed: '对局执行器异常终止',
+  noResult: '对局执行器未返回结果',
+} as const;
 
 /** 页面可发起的两种测试。 */
-type MatchMode = 'solo' | 'duel';
+type MatchMode = (typeof MATCH_MODE)[keyof typeof MATCH_MODE];
 /** 由服务器查证的 Bot 账户信息。旧任务可能只保存了昵称。 */
 interface MatchPlayerIdentity {
   username?: string;
@@ -28,19 +37,19 @@ interface BenchmarkResult {
 
 /** 只读预先允许向模型公开的三份资料。 */
 async function readSnakeSpec() {
-  const [rules, botInterface, exampleBot] = await Promise.all([DOCUMENT_URL, INTERFACE_URL, EXAMPLE_URL].map((url) => readFile(url, 'utf8')));
+  const [rules, botInterface, exampleBot] = await Promise.all([DOCUMENT_URL, INTERFACE_URL, EXAMPLE_URL].map((url) => readFile(url, UTF8_ENCODING)));
   return { rules, botInterface, exampleBot };
 }
 
 /** 用固定种子运行候选评测。 */
 function benchmarkSnake(source: string, interfaceSource: string, settings: SnakeSimulation, signal: AbortSignal): Promise<BenchmarkResult> {
-  return execute({ operation: 'benchmark', source, interfaceSource, settings }, settings.workerTimeoutMs, signal);
+  return execute({ operation: MATCH_OPERATION.benchmark, source, interfaceSource, settings }, settings, signal);
 }
 
 /** 运行一次页面发起的模拟对局并导出引擎录像。 */
 function simulateSnake(source: string, interfaceSource: string, settings: SnakeSimulation, mode: MatchMode, seed: number, signal: AbortSignal,
   candidate?: MatchPlayerIdentity): Promise<MatchResult> {
-  return execute({ operation: 'match', source, interfaceSource, settings, candidate, match: { seed, mode, seat: 0 } }, settings.workerTimeoutMs, signal);
+  return execute({ operation: MATCH_OPERATION.match, source, interfaceSource, settings, candidate, match: { seed, mode, seat: PRIMARY_MATCH_SEAT } }, settings, signal);
 }
 
 /** 为早期的实验台录像补上可从原任务确认的玩家身份。 */
@@ -49,10 +58,10 @@ function addSnakeReplayIdentity(json: string, candidate: MatchPlayerIdentity): s
   let updated = false;
   for (const player of dataset.players) {
     if (player.username !== undefined) continue;
-    if (player.playerId === 'example') {
-      player.username = '';
+    if (player.playerId === SNAKE01_MATCH.baselinePlayerId) {
+      player.username = SNAKE01_MATCH.systemBotUsername;
       updated = true;
-    } else if (player.playerId === 'candidate') {
+    } else if (player.playerId === SNAKE01_MATCH.candidatePlayerId) {
       player.username = candidate.username;
       player.nickname ??= candidate.nickname;
       updated = true;
@@ -62,13 +71,13 @@ function addSnakeReplayIdentity(json: string, candidate: MatchPlayerIdentity): s
 }
 
 /** 在无宿主环境变量的 Worker 中运行真实引擎及受限 QuickJS 实例。 */
-function execute<T>(workerData: object, timeoutMs: number, signal: AbortSignal): Promise<T> {
+function execute<T>(workerData: object, settings: SnakeSimulation, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker(WORKER_URL, { workerData, env: {}, execArgv: ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON'],
-      resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 24 } });
-    const timer = setTimeout(() => finish(new Error('对局执行超过总时限')), timeoutMs);
-    const abort = () => finish(new Error('对局已取消'));
+    const worker = new Worker(WORKER_URL, { workerData, env: {}, execArgv: WORKER_EXEC_ARGS,
+      resourceLimits: { maxOldGenerationSizeMb: settings.workerHeapLimitMb, maxYoungGenerationSizeMb: settings.workerYoungGenerationLimitMb } });
+    const timer = setTimeout(() => finish(new Error(WORKER_MESSAGE.timeout)), settings.workerTimeoutMs);
+    const abort = () => finish(new Error(WORKER_MESSAGE.cancelled));
     let settled = false;
     /** 完成并清理计时器，结束 Worker 后才释放上层测试额度。 */
     function finish(error?: Error, result?: T): void {
@@ -84,8 +93,8 @@ function execute<T>(workerData: object, timeoutMs: number, signal: AbortSignal):
     signal.addEventListener('abort', abort, { once: true });
     worker.once('message', (message: { ok: boolean; value?: T; error?: string }) =>
       finish(message.ok ? undefined : new Error(message.error), message.value));
-    worker.once('error', () => finish(new Error('对局执行器异常终止')));
-    worker.once('exit', () => finish(new Error('对局执行器未返回结果')));
+    worker.once('error', () => finish(new Error(WORKER_MESSAGE.failed)));
+    worker.once('exit', () => finish(new Error(WORKER_MESSAGE.noResult)));
     if (signal.aborted) abort();
   });
 }

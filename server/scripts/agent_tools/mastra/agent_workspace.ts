@@ -2,11 +2,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { REPLAY_FILE_EXTENSION, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
+import { AGENT_ID_PATTERN, FILE_NOT_FOUND, UTF8_ENCODING } from './agent_constants.js';
 
 const BIN_DIRECTORY = fileURLToPath(new URL('../../../../.bin', import.meta.url));
 const UUID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const DRAFT_FILE = 'bot.js';
+const DRAFT_FILE = SNAKE01_MATCH.botFile;
 const FINAL_FILE = 'final_bot.js';
+const TEMP_EXTENSION = '.tmp';
+const MAX_REPLAY_BYTES = 12 * 1024 * 1024;
+const HASH_ALGORITHM = 'sha256';
+const HASH_ENCODING = 'hex';
+const CREATE_FILE_EXCLUSIVELY = 'wx';
+const REGULAR_FILE_LINK_COUNT = 1;
+const INVALID_REPLAY_ID = '对局 ID 无效';
+const REPLAY_VERSION_FIELD = 'formatVersion';
 
 /** 校验服务器生成的工作区和对局 ID。 */
 function isArtifactId(value: string): boolean {
@@ -15,7 +25,7 @@ function isArtifactId(value: string): boolean {
 
 /** 计算源码指纹，用于约束测试和提交针对同一个版本。 */
 function hashSource(source: string): string {
-  return createHash('sha256').update(source).digest('hex');
+  return createHash(HASH_ALGORITHM).update(source).digest(HASH_ENCODING);
 }
 
 /** 仅管理隔离目录内几个固定名称的文件，工具不上收路径参数。 */
@@ -25,7 +35,7 @@ class AgentWorkspace {
 
   /** 创建 `.bin` 下的私有任务目录，或安全地重新打开已有目录。 */
   public static async open(directoryName: string, runId: string, maxSourceBytes: number, create = false): Promise<AgentWorkspace> {
-    if (!isArtifactId(runId) || !/^[a-z][a-z0-9_-]*$/.test(directoryName)) throw new Error('工作区标识无效');
+    if (!isArtifactId(runId) || !AGENT_ID_PATTERN.test(directoryName)) throw new Error('工作区标识无效');
     if (create) await mkdir(BIN_DIRECTORY, { recursive: true });
     const base = await this.requireDirectory(BIN_DIRECTORY);
     const root = join(base, directoryName);
@@ -66,16 +76,16 @@ class AgentWorkspace {
 
   /** 使用 Snake01 回放入口所需的根级数据集保存录像。 */
   public async writeReplay(id: string, dataset: object): Promise<void> {
-    if (!isArtifactId(id)) throw new Error('对局 ID 无效');
-    await this.writeArtifact(`${id}.json`, JSON.stringify(dataset));
+    if (!isArtifactId(id)) throw new Error(INVALID_REPLAY_ID);
+    await this.writeArtifact(`${id}${REPLAY_FILE_EXTENSION}`, JSON.stringify(dataset));
   }
 
   /** 读取根级录像数据集，兼容早期保存的模拟响应包。 */
   public async readReplay(id: string): Promise<string> {
-    if (!isArtifactId(id)) throw new Error('对局 ID 无效');
-    const json = await this.readArtifact(`${id}.json`, 12 * 1024 * 1024);
+    if (!isArtifactId(id)) throw new Error(INVALID_REPLAY_ID);
+    const json = await this.readArtifact(`${id}${REPLAY_FILE_EXTENSION}`, MAX_REPLAY_BYTES);
     const stored = JSON.parse(json) as { formatVersion?: unknown; replay?: object } | null;
-    if (stored && !Object.hasOwn(stored, 'formatVersion') && stored.replay) {
+    if (stored && !Object.hasOwn(stored, REPLAY_VERSION_FIELD) && stored.replay) {
       return JSON.stringify(stored.replay);
     }
     return json;
@@ -85,21 +95,21 @@ class AgentWorkspace {
   private async readArtifact(name: string, maxBytes: number): Promise<string> {
     const filename = join(this.directory, name);
     const stats = await lstat(filename);
-    if (!stats.isFile() || stats.nlink !== 1 || stats.size > maxBytes || await realpath(filename) !== filename) {
+    if (!stats.isFile() || stats.nlink !== REGULAR_FILE_LINK_COUNT || stats.size > maxBytes || await realpath(filename) !== filename) {
       throw new Error('无法读取工作区文件');
     }
-    return readFile(filename, 'utf8');
+    return readFile(filename, UTF8_ENCODING);
   }
 
   /** 写入由服务端选择的临时文件，再替换固定目标。 */
   private async writeArtifact(name: string, contents: string): Promise<void> {
-    const temp = join(this.directory, `${randomUUID()}.tmp`);
-    await writeFile(temp, contents, { encoding: 'utf8', flag: 'wx' });
+    const temp = join(this.directory, `${randomUUID()}${TEMP_EXTENSION}`);
+    await writeFile(temp, contents, { encoding: UTF8_ENCODING, flag: CREATE_FILE_EXCLUSIVELY });
     try {
       await rename(temp, join(this.directory, name));
     } finally {
       await unlink(temp).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error;
+        if (error.code !== FILE_NOT_FOUND) throw error;
       });
     }
   }

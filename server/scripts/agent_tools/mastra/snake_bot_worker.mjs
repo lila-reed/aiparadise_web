@@ -1,19 +1,33 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { getQuickJS } from 'quickjs-emscripten';
+import { MATCH_MODE, MATCH_OPERATION, MAX_MATCH_SEED, PRIMARY_MATCH_SEAT, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
 import {
   GridPosition, ISnakeGameBot, SnakeDirection, SnakeGame, SnakeGameBotContainer,
   SnakeGameBotExample, SnakeGameConfiguration, SnakePlayerDefinition,
 } from '../../../resources/scripts/common/games/snake01/index.js';
 
-const CANDIDATE = 'candidate';
-const BASELINE = 'example';
-const MEMORY_LIMIT = 12 * 1024 * 1024;
-const STACK_LIMIT = 512 * 1024;
-const BOT_FILE = 'bot.js';
-const INTERFACE_FILE = 'iSnakeGameBot.js';
+const CANDIDATE = SNAKE01_MATCH.candidatePlayerId;
+const BASELINE = SNAKE01_MATCH.baselinePlayerId;
+const BOT_FILE = SNAKE01_MATCH.botFile;
+const INTERFACE_FILE = SNAKE01_MATCH.interfaceFile;
 const OUTPUT_FILE = 'snakeGameOutput.js';
 const DIRECTION_FILE = 'dataStructures/snakeDirection.js';
 const HARNESS_FILE = 'bot_entry.js';
+const HARNESS_EXPORTS = Object.freeze({ register: 'register', turn: 'turn' });
+const MODULE_EVAL_TYPE = 'module';
+const DIRECTION_NAMES = ['up', 'right', 'down', 'left'];
+const DIRECTION_VALUES = Object.fromEntries(DIRECTION_NAMES.map((key) => [key, SnakeDirection[key]]));
+const INITIAL_POSITION_INSET = 2;
+const STARTING_DIRECTIONS = [SnakeDirection.right, SnakeDirection.left];
+const SECONDARY_MATCH_SEAT = 1;
+const FIRST_BOT_PLAYER_NUMBER = 1;
+const INITIAL_SNAKE_LENGTH = 1;
+const REQUIRED_DUEL_WIN_SHARE = 0.5;
+const MAX_WORKER_ERROR_LENGTH = 700;
+/** QuickJS 候选 Bot 的固定种子随机数参数。 */
+const RANDOM_MULTIPLIER = 1664525;
+const RANDOM_INCREMENT = 1013904223;
+const RANDOM_SCALE = MAX_MATCH_SEED + 1;
 
 /** 游戏输出在沙箱中的只读视图。此模块不引用宿主对象。 */
 const OUTPUT_MODULE = `
@@ -53,21 +67,20 @@ import { SnakeGameOutput } from './${OUTPUT_FILE}';
 const output = new SnakeGameOutput();
 const instance = new Bot();
 if (!(instance instanceof ISnakeGameBot)) throw new TypeError('默认导出必须继承 ISnakeGameBot');
-export function register(playerNumber) { instance.register(playerNumber, output); }
-export function turn(snapshot) { output.setSnapshot(snapshot); return instance.getDirection(); }
+export function ${HARNESS_EXPORTS.register}(playerNumber) { instance.register(playerNumber, output); }
+export function ${HARNESS_EXPORTS.turn}(snapshot) { output.setSnapshot(snapshot); return instance.getDirection(); }
 `;
 
 /** 在独立 QuickJS 堆建立候选实例，并且只加载白名单模块。 */
 function loadBot(quickJS, source, interfaceSource, settings, seed) {
   const runtime = quickJS.newRuntime();
-  runtime.setMemoryLimit(MEMORY_LIMIT);
-  runtime.setMaxStackSize(STACK_LIMIT);
+  runtime.setMemoryLimit(settings.sandboxMemoryLimitBytes);
+  runtime.setMaxStackSize(settings.sandboxStackLimitBytes);
   let deadline = performance.now() + settings.loadTimeoutMs;
   runtime.setInterruptHandler(() => performance.now() >= deadline);
-  const directionValues = Object.fromEntries(['up', 'right', 'down', 'left'].map(key => [key, SnakeDirection[key]]));
   const modules = new Map([
     [BOT_FILE, source], [INTERFACE_FILE, interfaceSource], [OUTPUT_FILE, OUTPUT_MODULE],
-    [DIRECTION_FILE, `export const SnakeDirection = Object.freeze({ ...${JSON.stringify(directionValues)}, isValid(value) { return Number.isInteger(value) && value >= 0 && value <= 3; } });`],
+    [DIRECTION_FILE, `export const SnakeDirection = Object.freeze({ ...${JSON.stringify(DIRECTION_VALUES)}, isValid(value) { return Number.isInteger(value) && value >= ${SnakeDirection.up} && value <= ${SnakeDirection.left}; } });`],
   ]);
   runtime.setModuleLoader((name) => {
     if (!modules.has(name)) throw new Error('Bot 导入了未开放的模块');
@@ -82,14 +95,14 @@ function loadBot(quickJS, source, interfaceSource, settings, seed) {
       Math.random = (() => {
         let state = ${seed >>> 0};
         return () => {
-          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-          return state / 4294967296;
+          state = (Math.imul(state, ${RANDOM_MULTIPLIER}) + ${RANDOM_INCREMENT}) >>> 0;
+          return state / ${RANDOM_SCALE};
         };
       })();
     `)).dispose();
-    namespace = context.unwrapResult(context.evalCode(HARNESS_MODULE, HARNESS_FILE, { type: 'module' }));
-    step = context.getProp(namespace, 'turn');
-    register = context.getProp(namespace, 'register');
+    namespace = context.unwrapResult(context.evalCode(HARNESS_MODULE, HARNESS_FILE, { type: MODULE_EVAL_TYPE }));
+    step = context.getProp(namespace, HARNESS_EXPORTS.turn);
+    register = context.getProp(namespace, HARNESS_EXPORTS.register);
   } catch (error) {
     register?.dispose();
     step?.dispose();
@@ -142,20 +155,21 @@ class SandboxedBot extends ISnakeGameBot {
 /** 使用真实引擎运行一局，仅在指定时返回完整回放。 */
 function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
   const { source, interfaceSource, settings } = data;
-  const order = mode === 'solo' ? [CANDIDATE] : seat === 1 ? [BASELINE, CANDIDATE] : [CANDIDATE, BASELINE];
-  const positions = [new GridPosition(2, 2), new GridPosition(settings.width - 3, settings.height - 3)];
-  const directions = [SnakeDirection.right, SnakeDirection.left];
+  const order = mode === MATCH_MODE.solo ? [CANDIDATE] : seat === SECONDARY_MATCH_SEAT ? [BASELINE, CANDIDATE] : [CANDIDATE, BASELINE];
+  const positions = [new GridPosition(INITIAL_POSITION_INSET, INITIAL_POSITION_INSET),
+    new GridPosition(settings.width - 1 - INITIAL_POSITION_INSET, settings.height - 1 - INITIAL_POSITION_INSET)];
   const config = new SnakeGameConfiguration();
   Object.assign(config, settings);
   config.players = order.map((id, index) => {
     const isSystemBot = id === BASELINE || source === null;
     const identity = isSystemBot ? undefined : data.candidate;
-    return new SnakePlayerDefinition(id, positions[index], directions[index], isSystemBot ? '' : identity?.username, identity?.nickname);
+    return new SnakePlayerDefinition(id, positions[index], STARTING_DIRECTIONS[index],
+      isSystemBot ? SNAKE01_MATCH.systemBotUsername : identity?.username, identity?.nickname);
   });
   const game = new SnakeGame(config, seed);
   const sandbox = source === null ? null : loadBot(quickJS, source, interfaceSource, settings, seed);
   try {
-    const playerNumber = order.indexOf(CANDIDATE) + 1;
+    const playerNumber = order.indexOf(CANDIDATE) + FIRST_BOT_PLAYER_NUMBER;
     if (sandbox) sandbox.start(playerNumber);
     for (const id of order) {
       const bot = id === CANDIDATE && sandbox ? new SandboxedBot(sandbox) : new SnakeGameBotExample();
@@ -185,7 +199,7 @@ function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
       turn: lastTurn.turnNumber,
       moves: lastTurn.playerTurns.map(({ playerId, fromX, fromY, toX, toY, direction, wasEliminated }) => ({
         playerId, fromX, fromY, toX, toY, direction, wasEliminated,
-        lengthBefore: before.find((player) => player.playerId === playerId)?.length ?? 1,
+        lengthBefore: before.find((player) => player.playerId === playerId)?.length ?? INITIAL_SNAKE_LENGTH,
       })),
     } : undefined;
     return { summary: { ...summary, failure } };
@@ -198,24 +212,27 @@ function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
 function benchmark(quickJS, data) {
   const seeds = data.settings.benchmarkSeeds;
   const solo = seeds.map(seed => {
-    const args = { seed, mode: 'solo', seat: 0 };
+    const args = { seed, mode: MATCH_MODE.solo, seat: PRIMARY_MATCH_SEAT };
     const candidate = runMatch(quickJS, data, args, false).summary;
     const baseline = runMatch(quickJS, { ...data, source: null }, args, false).summary;
     return { seed, candidate: candidate.players[0], baseline: baseline.players[0], eliminated: candidate.eliminations[CANDIDATE] };
   });
-  const duel = seeds.map((seed, index) => runMatch(quickJS, data, { seed, mode: 'duel', seat: index % 2 }, false).summary);
+  const duel = seeds.map((seed, index) => runMatch(quickJS, data, {
+    seed, mode: MATCH_MODE.duel, seat: index % STARTING_DIRECTIONS.length,
+  }, false).summary);
   const wins = duel.filter(match => match.winner === CANDIDATE).length;
   const losses = duel.filter(match => match.winner === BASELINE).length;
-  const totalSurvival = (key) => solo.reduce((sum, match) => sum + match[key].survivalTurns, 0);
-  const passed = wins > losses && wins >= Math.ceil(duel.length / 2) && totalSurvival('candidate') >= totalSurvival('baseline');
+  const survivalAdvantage = solo.reduce((sum, { candidate, baseline }) => sum + candidate.survivalTurns - baseline.survivalTurns, 0);
+  const passed = wins > losses && wins >= Math.ceil(duel.length * REQUIRED_DUEL_WIN_SHARE)
+    && survivalAdvantage >= 0;
   return { passed, report: JSON.stringify({ wins, losses, ties: duel.length - wins - losses, solo, duel }) };
 }
 
 try {
   const quickJS = await getQuickJS();
   const data = workerData;
-  const value = data.operation === 'benchmark' ? benchmark(quickJS, data) : runMatch(quickJS, data, data.match, true);
+  const value = data.operation === MATCH_OPERATION.benchmark ? benchmark(quickJS, data) : runMatch(quickJS, data, data.match, true);
   parentPort.postMessage({ ok: true, value });
 } catch (error) {
-  parentPort.postMessage({ ok: false, error: String(error?.message ?? error).slice(0, 700) });
+  parentPort.postMessage({ ok: false, error: String(error?.message ?? error).slice(0, MAX_WORKER_ERROR_LENGTH) });
 }

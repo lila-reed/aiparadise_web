@@ -71,6 +71,22 @@ interface AgentEventRow {
   created_at: string;
 }
 
+/** 一场归档比赛在历史列表中使用的任务统计。 */
+interface AgentMatchRow {
+  /** 比赛归档编号。 */
+  id: string;
+  /** 登记比赛的时间。 */
+  createdAt: string;
+  /** 席位总数。 */
+  playerCount: number;
+  /** 正在运行或等待运行的席位数。 */
+  activeCount: number;
+  /** 形成有效提交的席位数。 */
+  completedCount: number;
+  /** 未完成或中断的席位数。 */
+  failedCount: number;
+}
+
 const REQUIRE = createRequire(import.meta.url);
 const SQLITE_DATABASE_CONSTRUCTOR = REQUIRE('better-sqlite3') as SqliteDatabaseConstructor;
 const DEFAULT_USER_GENDER = '女';
@@ -136,12 +152,15 @@ const FIND_SESSION_SQL = `
 const FIND_USER_SESSIONS_SQL = 'SELECT id, last_access_at, created_at FROM login_sessions WHERE user_id = ?';
 const DELETE_SESSION_SQL = 'DELETE FROM login_sessions WHERE id = ?';
 const UPDATE_SESSION_ACCESS_SQL = 'UPDATE login_sessions SET last_access_at = CURRENT_TIMESTAMP WHERE id = ?';
+const AGENT_INPUT_COLUMN = 'input_json';
+const AGENT_MATCH_COLUMN = 'match_id';
 const CREATE_AGENT_TABLES_SQL = `
   CREATE TABLE IF NOT EXISTS agent_runs (
     id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     ai_user_id INTEGER NOT NULL, ai_username TEXT, ai_name TEXT NOT NULL, game TEXT NOT NULL, model TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT '${AGENT_RUN_STATUS.queued}', result TEXT, source_hash TEXT, error TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ${AGENT_INPUT_COLUMN} TEXT, ${AGENT_MATCH_COLUMN} TEXT
   );
   CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs(owner_id, created_at, id);
   CREATE TABLE IF NOT EXISTS agent_run_events (
@@ -153,10 +172,22 @@ const CREATE_AGENT_TABLES_SQL = `
 const CHECK_AGENT_RUN_COLUMNS_SQL = 'PRAGMA table_info(agent_runs)';
 const AI_USERNAME_COLUMN = 'ai_username';
 const ADD_AGENT_RUN_USERNAME_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AI_USERNAME_COLUMN} TEXT`;
-const INSERT_AGENT_RUN_SQL = 'INSERT INTO agent_runs (id, owner_id, ai_user_id, ai_name, game, model, ai_username) VALUES (?, ?, ?, ?, ?, ?, ?)';
-const FIND_AGENT_RUN_SQL = 'SELECT * FROM agent_runs WHERE id = ? AND owner_id = ?';
+const ADD_AGENT_RUN_INPUT_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AGENT_INPUT_COLUMN} TEXT`;
+const ADD_AGENT_RUN_MATCH_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AGENT_MATCH_COLUMN} TEXT`;
+const INSERT_AGENT_RUN_SQL = `INSERT INTO agent_runs (id, owner_id, ai_user_id, ai_name, game, model, ai_username, ${AGENT_INPUT_COLUMN}, ${AGENT_MATCH_COLUMN}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const AGENT_RUN_COLUMNS_SQL = 'id, owner_id, ai_user_id, ai_username, ai_name, game, model, status, result, source_hash, error, created_at, updated_at';
+const FIND_AGENT_RUN_SQL = `SELECT ${AGENT_RUN_COLUMNS_SQL} FROM agent_runs WHERE id = ? AND owner_id = ? AND ${AGENT_MATCH_COLUMN} IS ?`;
+const FIND_AGENT_RUN_INPUT_SQL = `SELECT ${AGENT_INPUT_COLUMN} FROM agent_runs WHERE id = ? AND owner_id = ?`;
 const ACTIVE_AGENT_STATES_SQL = `'${AGENT_RUN_STATUS.queued}', '${AGENT_RUN_STATUS.running}'`;
-const LIST_AGENT_RUNS_SQL = 'SELECT * FROM agent_runs WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?';
+const LIST_AGENT_RUNS_SQL = `SELECT ${AGENT_RUN_COLUMNS_SQL} FROM agent_runs WHERE owner_id = ? AND ${AGENT_MATCH_COLUMN} IS NULL ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`;
+const LIST_AGENT_MATCHES_SQL = `
+  SELECT ${AGENT_MATCH_COLUMN} AS id, MIN(created_at) AS createdAt, COUNT(*) AS playerCount,
+    COUNT(*) FILTER (WHERE status IN (${ACTIVE_AGENT_STATES_SQL})) AS activeCount,
+    COUNT(*) FILTER (WHERE status = '${AGENT_RUN_STATUS.completed}') AS completedCount,
+    COUNT(*) FILTER (WHERE status IN ('${AGENT_RUN_STATUS.failed}', '${AGENT_RUN_STATUS.interrupted}')) AS failedCount
+  FROM agent_runs WHERE owner_id = ? AND ${AGENT_MATCH_COLUMN} IS NOT NULL
+  GROUP BY ${AGENT_MATCH_COLUMN} ORDER BY MAX(rowid) DESC LIMIT ? OFFSET ?
+`;
 const START_AGENT_RUN_SQL = `UPDATE agent_runs SET status = '${AGENT_RUN_STATUS.running}', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.queued}'`;
 const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN (${ACTIVE_AGENT_STATES_SQL})`;
 const SAVE_AGENT_SUBMISSION_SQL = `UPDATE agent_runs SET source_hash = ?, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.running}'`;
@@ -207,6 +238,8 @@ class SqliteManager {
     this.database.exec(CREATE_AGENT_TABLES_SQL);
     const agentColumns = this.database.prepare(CHECK_AGENT_RUN_COLUMNS_SQL).all() as Array<{ name: string }>;
     if (!agentColumns.some((column) => column.name === AI_USERNAME_COLUMN)) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
+    if (!agentColumns.some((column) => column.name === AGENT_INPUT_COLUMN)) this.database.exec(ADD_AGENT_RUN_INPUT_SQL);
+    if (!agentColumns.some((column) => column.name === AGENT_MATCH_COLUMN)) this.database.exec(ADD_AGENT_RUN_MATCH_SQL);
   }
 
   /** 确保登录临时 ID 信息表存在。 */
@@ -290,19 +323,46 @@ class SqliteManager {
     this.database.exec(INTERRUPT_AGENT_RUNS_SQL);
   }
 
-  /** 为已校验的游戏和 AI 用户创建任务。 */
-  public createAgentRun(id: string, owner: number, aiUserId: number, aiName: string, game: string, model: string, aiUsername: string | null = null): void {
-    this.database.prepare(INSERT_AGENT_RUN_SQL).run(id, owner, aiUserId, aiName, game, model, aiUsername);
+  /** 为已校验的游戏和 AI 用户一并保存任务和参数快照。 */
+  public createAgentRun(id: string, owner: number, aiUserId: number, aiName: string, game: string, model: string,
+    aiUsername: string | null = null, inputJson: string | null = null, matchId: string | null = null): void {
+    this.database.prepare(INSERT_AGENT_RUN_SQL).run(id, owner, aiUserId, aiName, game, model, aiUsername, inputJson, matchId);
+  }
+
+  /** 在同一事务中登记一组 Agent，避免只创建一部分席位。 */
+  public createAgentRuns(rows: Parameters<SqliteManager['createAgentRun']>[], queuedEvents: object[]): void {
+    this.database.exec('BEGIN');
+    try {
+      for (const [index, row] of rows.entries()) {
+        this.createAgentRun(...row);
+        this.appendAgentEvent(row[0], AGENT_EVENT.queued, queuedEvents[index]);
+      }
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** 强制限定在发起者的记录中查询。 */
-  public findAgentRun(id: string, owner: number): AgentRunRow | undefined {
-    return this.database.prepare(FIND_AGENT_RUN_SQL).get(id, owner) as AgentRunRow | undefined;
+  public findAgentRun(id: string, owner: number, matchId: string | null = null): AgentRunRow | undefined {
+    return this.database.prepare(FIND_AGENT_RUN_SQL).get(id, owner, matchId) as AgentRunRow | undefined;
+  }
+
+  /** 按需读取发起者任务的原始参数快照。 */
+  public findAgentRunInput(id: string, owner: number): string | null | undefined {
+    const row = this.database.prepare(FIND_AGENT_RUN_INPUT_SQL).get(id, owner) as { [AGENT_INPUT_COLUMN]: string | null } | undefined;
+    return row?.[AGENT_INPUT_COLUMN];
   }
 
   /** 分页返回用户的任务。 */
   public listAgentRuns(owner: number, offset: number, limit: number): AgentRunRow[] {
     return this.database.prepare(LIST_AGENT_RUNS_SQL).all(owner, limit, offset) as AgentRunRow[];
+  }
+
+  /** 分页读取发起者的比赛，包括升级前已归档的记录。 */
+  public listAgentMatches(owner: number, offset: number, limit: number): AgentMatchRow[] {
+    return this.database.prepare(LIST_AGENT_MATCHES_SQL).all(owner, limit, offset) as AgentMatchRow[];
   }
 
   /** 标记任务为运行中。 */

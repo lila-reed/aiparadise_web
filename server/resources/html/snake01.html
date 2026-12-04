@@ -25,11 +25,11 @@
           <form id="game-settings-form" class="settings-form" novalidate>
             <div class="setting-field">
               <label for="config-width">地图宽度 (width)</label>
-              <input id="config-width" type="number" min="4" max="40" step="1" value="20" required>
+              <input id="config-width" type="number" min="4" max="99" step="1" value="20" required>
             </div>
             <div class="setting-field">
               <label for="config-height">地图高度 (height)</label>
-              <input id="config-height" type="number" min="4" max="40" step="1" value="20" required>
+              <input id="config-height" type="number" min="4" max="99" step="1" value="20" required>
             </div>
             <div class="setting-field">
               <label for="config-min-beans">最少生成豆子</label>
@@ -78,8 +78,9 @@
             </div>
             <div id="player-type-fields" class="player-type-fields"></div>
           </form>
+          <p id="settings-error" class="settings-error" role="alert"></p>
           <p class="settings-hint">
-            调整参数后点击“开始游戏”创建对局；宽度与高度至少为 4，间隔为 0 表示不按回合定时生成。
+            地图宽度与高度可设为 4–99。豆子间隔为 0 时关闭定时生成。
           </p>
         </aside>
 

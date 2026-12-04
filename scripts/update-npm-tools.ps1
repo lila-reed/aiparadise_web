@@ -21,6 +21,7 @@ $packages = @(
     @('vitest',''),
     @('zod',''),
     @('run',''),
+    @('git',''),
     #@('dev',''),
     @('build',''),
     @('sqlite',''),

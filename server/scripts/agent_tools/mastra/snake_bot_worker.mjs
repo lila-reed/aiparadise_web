@@ -2,9 +2,11 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { getQuickJS } from 'quickjs-emscripten';
 import { MATCH_MODE, MATCH_OPERATION, MAX_MATCH_SEED, PRIMARY_MATCH_SEAT, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
 import {
-  GridPosition, ISnakeGameBot, SnakeDirection, SnakeGame, SnakeGameBotContainer,
-  SnakeGameBotExample, SnakeGameConfiguration, SnakePlayerDefinition,
+  GridPosition, ISnakeGameBot, RandomBeanGenerator, Snake01RuleSet, SnakeDirection, SnakeEliminationReason, SnakeGame,
+  SnakeGameBotContainer, SnakeGameBotExample, SnakeGameConfiguration, SnakeMoveResolution, SnakePlayerDefinition,
+  SnakeTurnRuleContext,
 } from '../../../resources/scripts/common/games/snake01/index.js';
+import { createSnakeSeats } from '../../../resources/scripts/common/games/snake01/snake_rules.js';
 
 const CANDIDATE = SNAKE01_MATCH.candidatePlayerId;
 const BASELINE = SNAKE01_MATCH.baselinePlayerId;
@@ -24,6 +26,8 @@ const FIRST_BOT_PLAYER_NUMBER = 1;
 const INITIAL_SNAKE_LENGTH = 1;
 const REQUIRED_DUEL_WIN_SHARE = 0.5;
 const MAX_WORKER_ERROR_LENGTH = 700;
+const REPLAY_EXPORT_MARGIN_MS = 1500;
+const workerStartedAt = performance.now();
 /** QuickJS 候选 Bot 的固定种子随机数参数。 */
 const RANDOM_MULTIPLIER = 1664525;
 const RANDOM_INCREMENT = 1013904223;
@@ -152,6 +156,53 @@ class SandboxedBot extends ISnakeGameBot {
   }
 }
 
+/** 已失败的 Bot 当回合淘汰，其移动不参与其他选手的碰撞判定。 */
+class CompetitionRules extends Snake01RuleSet {
+  constructor(failures) {
+    super();
+    this.failures = failures;
+  }
+
+  /** 保留成功选手的正常规则结算，并为失败选手生成淘汰结果。 */
+  resolveTurn(context) {
+    if (!this.failures.size) return super.resolveTurn(context);
+    const { width, height, players, moves, beans } = context;
+    const canMove = ({ playerId }) => !this.failures.has(playerId);
+    const result = super.resolveTurn(new SnakeTurnRuleContext(width, height, players.filter(canMove), moves.filter(canMove), beans));
+    for (const move of moves) {
+      if (canMove(move)) continue;
+      const failure = new SnakeMoveResolution(move.playerId);
+      failure.isEliminated = true;
+      failure.eliminationReason = SnakeEliminationReason.botFailed;
+      result.moves.push(failure);
+    }
+    return result;
+  }
+}
+
+/** 将沙箱错误转成对局可回放的淘汰事件。 */
+class CompetitionBot extends SandboxedBot {
+  constructor(sandbox, playerId, failures) {
+    super(sandbox);
+    this.playerId = playerId;
+    this.failures = failures;
+  }
+
+  /** 执行当前位置的决策，失败时提供供引擎记录本回合的合法方向。 */
+  getDirection() {
+    if (this.sandbox) {
+      try { return super.getDirection(); }
+      catch (error) { this.failures.set(this.playerId, describeBotError(error)); }
+    }
+    return this.output.players[this.playerNumber - FIRST_BOT_PLAYER_NUMBER].direction;
+  }
+}
+
+/** 统一启动、方向决策错误所保留的文本长度。 */
+function describeBotError(error) {
+  return String(error?.message ?? error).slice(0, MAX_WORKER_ERROR_LENGTH);
+}
+
 /** 使用真实引擎运行一局，仅在指定时返回完整回放。 */
 function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
   const { source, interfaceSource, settings } = data;
@@ -175,27 +226,12 @@ function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
       const bot = id === CANDIDATE && sandbox ? new SandboxedBot(sandbox) : new SnakeGameBotExample();
       new SnakeGameBotContainer(bot).registerToGame(game, id);
     }
-    game.start();
-    while (!game.isGameOver && game.turnCount < settings.maxTurns) {
-      try {
-        game.advanceTurn();
-      } catch (error) {
-        throw new Error(`第 ${game.turnCount + 1} 回合：${error.message}`);
-      }
-    }
-    const replay = game.exportReplayDataset();
-    const winner = replay.turns.at(-1)?.players.find(player => player.isWinner)?.playerId ?? null;
-    const eliminations = Object.fromEntries(replay.turns.flatMap(turn => turn.playerTurns
-      .filter(player => player.wasEliminated).map(player => [player.playerId, player.eliminationReason])));
-    const summary = {
-      mode, seed, seat, winner, truncated: !game.isGameOver, turns: game.turnCount, eliminations,
-      players: game.players.map(({ playerId, survivalTurns, beansEaten, eliminatedPlayers, health }) =>
-        ({ playerId, survivalTurns, beansEaten, eliminatedPlayers, health })),
-    };
+    const replay = playGame(game, settings.maxTurns);
+    const summary = { mode, seed, seat, ...summarizeGame(game, replay) };
     if (includeReplay) return { summary, replay };
     const lastTurn = replay.turns.at(-1);
     const before = replay.turns.at(-2)?.players ?? replay.players;
-    const failure = eliminations[CANDIDATE] && lastTurn ? {
+    const failure = summary.eliminations[CANDIDATE] && lastTurn ? {
       turn: lastTurn.turnNumber,
       moves: lastTurn.playerTurns.map(({ playerId, fromX, fromY, toX, toY, direction, wasEliminated }) => ({
         playerId, fromX, fromY, toX, toY, direction, wasEliminated,
@@ -205,6 +241,65 @@ function runMatch(quickJS, data, { seed, mode, seat }, includeReplay) {
     return { summary: { ...summary, failure } };
   } finally {
     sandbox?.close();
+  }
+}
+
+/** 推进可信游戏引擎并导出实际执行到的所有回合。 */
+function playGame(game, maxTurns, deadline = Infinity) {
+  game.start();
+  while (!game.isGameOver && game.turnCount < maxTurns && performance.now() < deadline) {
+    try { game.advanceTurn(); }
+    catch (error) { throw new Error(`第 ${game.turnCount + 1} 回合：${error.message}`); }
+  }
+  return game.exportReplayDataset();
+}
+
+/** 汇总胜者、淘汰和各席位数据。 */
+function summarizeGame(game, replay) {
+  return {
+    winner: replay.turns.at(-1)?.players.find(player => player.isWinner)?.playerId ?? null,
+    truncated: !game.isGameOver,
+    turns: game.turnCount,
+    eliminations: Object.fromEntries(replay.turns.flatMap(turn => turn.playerTurns
+      .filter(player => player.wasEliminated).map(player => [player.playerId, player.eliminationReason]))),
+    players: game.players.map(({ playerId, survivalTurns, beansEaten, eliminatedPlayers, health }) =>
+      ({ playerId, survivalTurns, beansEaten, eliminatedPlayers, health })),
+  };
+}
+
+/** 每个参赛 Bot 使用独立的 QuickJS 堆，且只能读取当回合的游戏快照。 */
+function runCompetition(quickJS, { bots, interfaceSource, settings, rules, maxTurns, seed }) {
+  const configuration = Object.assign(new SnakeGameConfiguration(), rules);
+  const seats = createSnakeSeats(rules.width, rules.height, bots.length);
+  configuration.players = bots.map(({ playerId, username, nickname }, index) =>
+    new SnakePlayerDefinition(playerId, seats[index].position, seats[index].direction, username, nickname));
+  const failures = new Map();
+  const game = new SnakeGame(configuration, new CompetitionRules(failures), new RandomBeanGenerator(seed));
+  const sizeScale = Math.sqrt((rules.width * rules.height) / (settings.width * settings.height));
+  const matchSettings = { ...settings, turnTimeoutMs: settings.turnTimeoutMs * Math.max(1, sizeScale) };
+  const sandboxes = [];
+  try {
+    for (const [index, { source, playerId }] of bots.entries()) {
+      let sandbox;
+      try {
+        const candidate = loadBot(quickJS, source, interfaceSource, matchSettings, (seed + index) >>> 0);
+        sandboxes.push(candidate);
+        candidate.start(index + FIRST_BOT_PLAYER_NUMBER);
+        sandbox = candidate;
+      } catch (error) {
+        failures.set(playerId, describeBotError(error));
+      }
+      new SnakeGameBotContainer(new CompetitionBot(sandbox, playerId, failures)).registerToGame(game, playerId);
+    }
+    const turnBudget = bots.length * matchSettings.turnTimeoutMs;
+    const reserve = Math.min(settings.workerTimeoutMs / 2, turnBudget + REPLAY_EXPORT_MARGIN_MS);
+    const deadline = workerStartedAt + settings.workerTimeoutMs - reserve;
+    const replay = playGame(game, maxTurns, deadline);
+    const summary = summarizeGame(game, replay);
+    return { summary: { seed, ...summary, timeLimitReached: summary.truncated && game.turnCount < maxTurns,
+      botFailures: Object.fromEntries(failures) }, replay };
+  } finally {
+    for (const sandbox of sandboxes) sandbox.close();
   }
 }
 
@@ -231,8 +326,11 @@ function benchmark(quickJS, data) {
 try {
   const quickJS = await getQuickJS();
   const data = workerData;
-  const value = data.operation === MATCH_OPERATION.benchmark ? benchmark(quickJS, data) : runMatch(quickJS, data, data.match, true);
+  let value;
+  if (data.operation === MATCH_OPERATION.benchmark) value = benchmark(quickJS, data);
+  else if (data.operation === MATCH_OPERATION.competition) value = runCompetition(quickJS, data);
+  else value = runMatch(quickJS, data, data.match, true);
   parentPort.postMessage({ ok: true, value });
 } catch (error) {
-  parentPort.postMessage({ ok: false, error: String(error?.message ?? error).slice(0, MAX_WORKER_ERROR_LENGTH) });
+  parentPort.postMessage({ ok: false, error: describeBotError(error) });
 }

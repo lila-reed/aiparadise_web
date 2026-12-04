@@ -8,6 +8,11 @@ const RETRY_POLL_MS = POLL_MS * 2;
 const JSON_INDENT = 2;
 const DISPLAY_LOCALE = 'zh-CN';
 const ARIA_CURRENT = 'aria-current';
+const INPUT_STATUS = {
+  loading: '正在读取 Agent 参数…',
+  recorded: '任务创建时保存的原始参数。',
+  current: '该历史任务未保存原始参数。以下为按当前配置重建的参数。',
+};
 const STATUS_LABEL = {
   [AGENT_RUN_STATUS.queued]: '排队中',
   [AGENT_RUN_STATUS.running]: '运行中',
@@ -30,6 +35,8 @@ const view = {
   notice: element('notice'), login: element('login'), aiUser: element('ai-user'), game: element('game'), start: element('start'),
   availability: element('availability'), runs: element('runs'), noRuns: element('no-runs'), moreRuns: element('more-runs'),
   empty: element('empty'), logs: element('logs'), events: element('events'), runMeta: element('run-meta'), status: element('status'),
+  viewAgentInput: element('view-agent-input'), agentInputDialog: element('agent-input-dialog'),
+  agentInputStatus: element('agent-input-status'), agentInputJson: element('agent-input-json'),
   result: element('result'), deliverable: element('deliverable'), launch: element('launch'), source: element('source'),
   simulate: element('simulate'), simulateButton: element('simulate-button'), mode: element('mode'), seed: element('seed'),
   match: element('match'), matchJson: element('match-json'), download: element('download'),
@@ -217,9 +224,31 @@ function schedule(id, delay) {
   nextPoll = setTimeout(() => { void refreshRun(id); }, delay);
 }
 
+/** 按需读取当前任务的参数，并标注参数来源。 */
+async function showAgentInput() {
+  const id = selected;
+  const { agentInputDialog, agentInputStatus, agentInputJson } = view;
+  if (!id || agentInputDialog.open) return;
+  agentInputStatus.textContent = INPUT_STATUS.loading;
+  agentInputJson.textContent = '';
+  agentInputJson.hidden = true;
+  agentInputDialog.showModal();
+  try {
+    const { input, recorded } = await api(runPath(id, AGENT_LAB_API.input));
+    if (selected !== id || !agentInputDialog.open) return;
+    agentInputStatus.textContent = recorded ? INPUT_STATUS.recorded : INPUT_STATUS.current;
+    agentInputJson.textContent = JSON.stringify(input, null, JSON_INDENT);
+    agentInputJson.hidden = false;
+  } catch (error) {
+    if (selected === id && agentInputDialog.open) agentInputStatus.textContent = error.message;
+  }
+}
+
 /** 切换任务，同时清空旧任务的源码和结果。 */
 function selectRun(id, status) {
   selected = id;
+  view.agentInputDialog.close();
+  view.viewAgentInput.hidden = false;
   cursor = 0;
   lastText = undefined;
   sourceFor = undefined;
@@ -242,6 +271,7 @@ function selectRun(id, status) {
 
 aiUser.addEventListener('change', updateLaunch);
 game.addEventListener('change', updateLaunch);
+view.viewAgentInput.addEventListener('click', showAgentInput);
 view.moreRuns.addEventListener('click', async () => {
   const button = view.moreRuns;
   button.disabled = true;

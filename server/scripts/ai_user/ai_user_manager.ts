@@ -4,7 +4,7 @@ import { normalize } from 'node:path';
 import aiUserConfig from '../../config/ai_user.json';
 import authConfig from '../../config/auth.json';
 import { AIUserBase } from './ai_user.js';
-import type { AIBaseGroup, AIBaseInfo } from './ai_user.config.js';
+import type { AIBaseGroup, AIBaseInfo, AIVideo } from './ai_user.config.js';
 import { getLoginManager } from '../login/login_manager.js';
 import type { HTTPResponse, LoginManager } from '../login/login_manager.js';
 import { getSqliteManager, type SqliteManager } from '../sqlite/sqlite_manager.js';
@@ -23,18 +23,29 @@ interface AIUserConfiguration {
     cartoon_actions: Record<string, string>;
     chibi_animations: Record<string, string>;
   };
+  /** 以视频 ID 为索引的共用视频配置。 */
+  ai_videos: Record<string, AIVideo>;
   ai_groups: Record<string, AIBaseGroup>;
   ai_base_infos: Record<string, AIBaseInfo>;
 }
 
+/** AI 列表接口返回的视频名称和链接。 */
+type AIVideoListItem = Pick<AIVideo, 'name' | 'url'>;
+
 interface AIUserListEntry {
-  aiUser: AIUserBase;
+  /** 已展开视频引用的 AI 组别和角色资料。 */
+  aiUser: {
+    /** 组别资料和共用视频。 */
+    group: Omit<AIBaseGroup, 'videos'> & { videos: AIVideoListItem[] };
+    /** 角色资料和专属视频。 */
+    base: Omit<AIBaseInfo, 'videos'> & { videos: AIVideoListItem[] };
+  };
   logoPath: string;
   portraitPath: string;
   chibiWaitingPath: string;
 }
 
-const AI_USER_CONFIG = aiUserConfig as AIUserConfiguration;
+const AI_USER_CONFIG: AIUserConfiguration = aiUserConfig;
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
 const AI_USER_GENDERS = new Map([['female', '女'], ['male', '男'], ['other', '其他']]);
 
@@ -78,7 +89,7 @@ class AIUserManager {
     return undefined;
   }
 
-  /** 返回 AI 列表和由 AIUserBase 生成的图片资源 URL。 */
+  /** 返回 AI 列表、展开后的视频资料和图片资源 URL。 */
   public handleListAIUsersRequest(request: IncomingMessage): HTTPResponse {
     const deniedResponse = this.loginManager.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
@@ -86,13 +97,26 @@ class AIUserManager {
     const aiUsers: AIUserListEntry[] = [...this.aiUsers.values()]
       .sort((left, right) => left.base.sort - right.base.sort)
       .map((aiUser) => ({
-        aiUser,
+        aiUser: {
+          group: { ...aiUser.group, videos: this.resolveVideos(aiUser.group.videos) },
+          base: { ...aiUser.base, videos: this.resolveVideos(aiUser.base.videos) },
+        },
         logoPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.logo),
         portraitPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.portrait),
         chibiWaitingPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.chibi_waiting),
       }));
 
     return this.createResponse(authConfig.successStatusCode, { aiUsers });
+  }
+
+  /** 按配置顺序展开有效的视频 ID，供列表接口返回。 */
+  private resolveVideos(videoIds: string[] = []): AIVideoListItem[] {
+    const videoCatalog = AI_USER_CONFIG.ai_videos ?? {};
+    return videoIds.flatMap((id) => {
+      if (!Object.hasOwn(videoCatalog, id)) return [];
+      const { name, url } = videoCatalog[id];
+      return [{ name, url }];
+    });
   }
 
   /** 根据所选 AI 的基础资料创建独立用户角色。 */

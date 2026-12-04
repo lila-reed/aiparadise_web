@@ -61,90 +61,182 @@
             "fail": "animations/fail/motion.webm"
         }
     },
+    "ai_videos": {
+        "bilibili-deepseekclaude": {
+            "id": "bilibili-deepseekclaude",
+            "name": "大肥鱼终于见到了 Claude 小姐",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1jsWE6GEE1&autoplay=1"
+        },
+        "bilibili-deepseek": {
+            "id": "bilibili-aiwithouthumans",
+            "name": "一条小鱼的故事",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1iSWk6GEAL&autoplay=1"
+        },
+        "bilibili-deepseek2": {
+            "id": "bilibili-deepseek",
+            "name": "大肥鱼你真的是串麻了",
+            "url": "https://player.bilibili.com/player.html?bvid=BV17dy2z4E5f&autoplay=1"
+        },
+        "bilibili-claude2": {
+            "id": "bilibili-claude2",
+            "name": " 您点的 Claude 已转接",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1FKsX6jEDH&autoplay=1"
+        },
+        "bilibili-gemini": {
+            "id": "bilibili-gemini",
+            "name": "[主题曲]对不起",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1qM4J6XEYJ&autoplay=1"
+        },
+        "bilibili-gemini2": {
+            "id": "bilibili-gemini2",
+            "name": "不要略猫",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1QUW46oEHM&autoplay=1"
+        },
+        "bilibili-gemini3": {
+            "id": "bilibili-gemini3",
+            "name": "故障极其猫~~~",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1grWC6qEov&autoplay=1"
+        },
+        "bilibili-grok": {
+            "id": "bilibili-grok",
+            "name": "[主题曲]是真的吗",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1TVsh6wEKz&autoplay=1"
+        },
+        "bilibili-qwen": {
+            "id": "bilibili-qwen",
+            "name": "[主题曲]千问帮我",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1A5yzzVEs7&autoplay=1"
+        },
+        "bilibili-aiwithouthumans": {
+            "id": "bilibili-aiwithouthumans",
+            "name": "终末2355",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1gwni6gE99&autoplay=1"
+        }
+    },
     "ai_groups": {
         "deepseek": {
             "id": "deepseek",
             "name": "DeepSeek",
             "creatorName": "深度求索",
             "imageDirectoryName": "deepseek",
-            "llmId": "deepseek"
+            "llmId": "deepseek",
+            "videos": [
+                "bilibili-deepseek",
+                "bilibili-deepseekclaude",
+                "bilibili-deepseek2",
+                "bilibili-aiwithouthumans"
+            ]
         },
         "claude": {
             "id": "claude",
             "name": "Claude",
             "creatorName": "Anthropic",
             "imageDirectoryName": "claude",
-            "llmId": "anthropic-claude"
+            "llmId": "anthropic-claude",
+            "videos": [
+                "bilibili-claude2",
+                "bilibili-deepseekclaude",
+                "bilibili-aiwithouthumans"
+            ]
         },
         "chatgpt": {
             "id": "chatgpt",
             "name": "chatGPT",
             "creatorName": "OpenAI",
             "imageDirectoryName": "chatgpt",
-            "llmId": "openai-chatgpt"
+            "llmId": "openai-chatgpt",
+            "videos": [
+                "bilibili-aiwithouthumans"
+            ]
         },
         "gemini": {
             "id": "gemini",
             "name": "Gemini",
             "creatorName": "Google",
             "imageDirectoryName": "gemini",
-            "llmId": "google-gemini"
+            "llmId": "google-gemini",
+            "videos": [
+                "bilibili-gemini",
+                "bilibili-gemini2",
+                "bilibili-gemini3",
+                "bilibili-aiwithouthumans"
+            ]
         },
         "grok": {
             "id": "grok",
             "name": "Grok",
             "creatorName": "xAI",
             "imageDirectoryName": "grok",
-            "llmId": "xai-grok"
+            "llmId": "xai-grok",
+            "videos": [
+                "bilibili-grok",
+                "bilibili-aiwithouthumans"
+            ]
         },
         "glm": {
             "id": "glm",
             "name": "GLM",
             "creatorName": "智谱",
             "imageDirectoryName": "glm",
-            "llmId": "bigmodel-glm"
+            "llmId": "bigmodel-glm",
+            "videos": [
+                "bilibili-aiwithouthumans"
+            ]
         },
         "kimi": {
             "id": "kimi",
             "name": "Kimi",
             "creatorName": "月之暗面",
             "imageDirectoryName": "kimi",
-            "llmId": "moonshot-kimi"
+            "llmId": "moonshot-kimi",
+            "videos": [
+                "bilibili-aiwithouthumans"
+            ]
         },
         "qwen": {
             "id": "qwen",
             "name": "千问",
             "creatorName": "阿里云",
             "imageDirectoryName": "qwen",
-            "llmId": "aliyun-qwen"
+            "llmId": "aliyun-qwen",
+            "videos": [
+                "bilibili-qwen",
+                "bilibili-aiwithouthumans"
+            ]
         },
         "seed": {
             "id": "seed",
             "name": "豆包",
             "creatorName": "字节跳动",
             "imageDirectoryName": "seed",
-            "llmId": "bytedance-doubao"
+            "llmId": "bytedance-doubao",
+            "videos": [
+                "bilibili-aiwithouthumans"
+            ]
         },
         "minimax": {
             "id": "minimax",
             "name": "MiniMax",
             "creatorName": "MiniMax",
             "imageDirectoryName": "minimax",
-            "llmId": "minimax"
+            "llmId": "minimax",
+            "videos": []
         },
         "mimo": {
             "id": "mimo",
             "name": "Mimo",
             "creatorName": "小米",
             "imageDirectoryName": "mimo",
-            "llmId": "xiaomi-mimo"
+            "llmId": "xiaomi-mimo",
+            "videos": []
         },
         "hunyuan": {
             "id": "hunyuan",
             "name": "混元",
             "creatorName": "腾讯",
             "imageDirectoryName": "hunyuan",
-            "llmId": "tencent-hunyuan"
+            "llmId": "tencent-hunyuan",
+            "videos": []
         }
     },
     "ai_base_infos": {
@@ -157,6 +249,7 @@
             "gender": "female",
             "race": "鲸鱼女仆",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "deepseek"
         },
         "claude": {
@@ -168,6 +261,7 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "claude"
         },
         "claude-fable": {
@@ -179,6 +273,7 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "fable",
             "modelList": ["claude-fable-5-2"]
         },
@@ -191,6 +286,7 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "opus",
             "modelList": ["claude-opus-5-5"]
         },
@@ -203,6 +299,7 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "sonnet",
             "modelList": ["claude-sonnet-5-5"]
         },
@@ -215,6 +312,7 @@
             "gender": "female",
             "race": "傲娇千金",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "haiku",
             "modelList": ["claude-haiku-5-5"]
         },
@@ -227,6 +325,7 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "chatgpt"
         },
         "chatgpt-astra": {
@@ -238,6 +337,7 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "astra",
             "modelList": ["gpt-6.2-astra"]
         },
@@ -250,6 +350,7 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "sol",
             "modelList": ["gpt-6.2-sol"]
         },
@@ -262,6 +363,7 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "terra",
             "modelList": ["gpt-6.1-terra"]
         },
@@ -274,6 +376,7 @@
             "gender": "female",
             "race": "纯白龙娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "luna",
             "modelList": ["gpt-6-luna"]
         },
@@ -286,6 +389,7 @@
             "gender": "female",
             "race": "星空猫娘",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "gemini"
         },
         "grok": {
@@ -297,6 +401,7 @@
             "gender": "female",
             "race": "哥特吸血鬼",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "grok"
         },
         "glm": {
@@ -308,6 +413,7 @@
             "gender": "female",
             "race": "狐娘学妹",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "glm"
         },
         "kimi": {
@@ -319,6 +425,7 @@
             "gender": "female",
             "race": "音乐女神",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "kimi"
         },
         "qwen": {
@@ -330,6 +437,7 @@
             "gender": "female",
             "race": "国风才女",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "qwen"
         },
         "qwen-local": {
@@ -341,6 +449,7 @@
             "gender": "female",
             "race": "国风才女",
             "description": "千问小模型",
+            "videos": [],
             "imageDirectoryName": "local"
         },
         "seed": {
@@ -352,6 +461,7 @@
             "gender": "female",
             "race": "human",
             "description": "",
+            "videos": [],
             "imageDirectoryName": "seed"
         }
     }

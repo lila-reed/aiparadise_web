@@ -38,7 +38,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .availability { flex-basis: 100%; margin: 0; }
 .notice { background: #fff0d9; padding: 0.7rem; border-radius: 7px; }
 .lab-layout { display: grid; grid-template-columns: minmax(185px, 1fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
-.detail-header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.detail-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0.65rem 1rem; }
+.detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
+.input-dialog { width: min(52rem, calc(100% - 2rem)); color: inherit; }
+.input-dialog::backdrop { background: rgb(18 59 51 / 45%); }
+.input-dialog pre { max-height: 60vh; margin-bottom: 0; }
 .muted, .availability { color: var(--muted); }
 #run-meta { margin: 0 0 0.9rem; overflow-wrap: anywhere; }
 .status { background: #e1efe7; border-radius: 6px; padding: 0.35rem 0.65rem; white-space: nowrap; }

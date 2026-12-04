@@ -50,9 +50,11 @@
 .ai-resource-list { display: flex; max-height: 62vh; flex-direction: column; gap: 6px; overflow: auto; padding-right: 4px; }
 .ai-resource-button { min-height: 38px; padding: 8px 10px; border: 1px solid #e1e9df; border-radius: 7px; color: #314b39; background: #f8faf7; text-align: left; font: inherit; cursor: pointer; }
 .ai-resource-button:hover,.ai-resource-button.is-active { border-color: #34764b; color: #fff; background: #34764b; }
+#ai-video-list .ai-resource-button { max-width: 100%; overflow-wrap: anywhere; }
 .ai-resource-stage { display: grid; min-width: 0; min-height: 300px; place-items: center; align-content: center; padding: 16px; border: 1px solid #e5ebe3; border-radius: 10px; background: #f7f9f6; }
 .ai-portrait-viewer { display: block; max-width: 100%; max-height: 58vh; object-fit: contain; }
 .ai-chibi-player { display: block; width: min(100%, 520px); max-height: 58vh; background: #18221b; }
+.ai-video-player { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #18221b; }
 .ai-resource-caption { margin: 12px 0 0; color: #647367; font-weight: 700; }
 .ai-detail-message { min-height: 1.4em; margin: 8px 0 0; color: #647367; }
 .manager-main { width: min(100%, 1680px); min-width: 0; }

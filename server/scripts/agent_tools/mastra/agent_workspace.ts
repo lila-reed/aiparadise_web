@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPLAY_FILE_EXTENSION, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
@@ -11,12 +11,18 @@ const DRAFT_FILE = SNAKE01_MATCH.botFile;
 const FINAL_FILE = 'final_bot.js';
 const TEMP_EXTENSION = '.tmp';
 const MAX_REPLAY_BYTES = 12 * 1024 * 1024;
+const MAX_METADATA_BYTES = 2 * 1024 * 1024;
+const WORK_LOG_FILE = 'events.jsonl';
 const HASH_ALGORITHM = 'sha256';
 const HASH_ENCODING = 'hex';
+const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const CREATE_FILE_EXCLUSIVELY = 'wx';
 const REGULAR_FILE_LINK_COUNT = 1;
 const INVALID_REPLAY_ID = '对局 ID 无效';
 const REPLAY_VERSION_FIELD = 'formatVersion';
+
+/** 比赛组和单局模拟使用的固定元数据文件名。 */
+type MatchMetadataFile = 'match.json' | 'latest_simulation.json' | 'simulation.json';
 
 /** 校验服务器生成的工作区和对局 ID。 */
 function isArtifactId(value: string): boolean {
@@ -54,6 +60,29 @@ class AgentWorkspace {
     return canonical;
   }
 
+  /** 打开比赛内由服务端分配的参赛者或模拟目录。 */
+  public async openChild(id: string, create = false): Promise<AgentWorkspace> {
+    if (!isArtifactId(id)) throw new Error('比赛产物标识无效');
+    const directory = join(this.directory, id);
+    if (create) await mkdir(directory);
+    return new AgentWorkspace(await AgentWorkspace.requireDirectory(directory, this.directory), this.maxSourceBytes);
+  }
+
+  /** 保存可独立查阅的比赛元数据。 */
+  public writeMetadata(name: MatchMetadataFile, value: object): Promise<void> {
+    return this.writeArtifact(name, JSON.stringify(value, null, 2));
+  }
+
+  /** 读取并解码固定名称的比赛元数据。 */
+  public async readMetadata<T>(name: MatchMetadataFile): Promise<T> {
+    return JSON.parse(await this.readArtifact(name, MAX_METADATA_BYTES)) as T;
+  }
+
+  /** 将可分页查询的工作记录同步归档为逐行 JSON。 */
+  public appendWorkEvent(event: object): Promise<void> {
+    return appendFile(join(this.directory, WORK_LOG_FILE), `${JSON.stringify(event)}\n`, UTF8_ENCODING);
+  }
+
   /** 读取当前候选内容。 */
   public readDraft(): Promise<string> { return this.readArtifact(DRAFT_FILE, this.maxSourceBytes); }
 
@@ -64,12 +93,21 @@ class AgentWorkspace {
     return hashSource(source);
   }
 
-  /** 保存已提交的源码，后续网页只读取这份文件。 */
-  public async writeFinal(source: string): Promise<void> { await this.writeArtifact(FINAL_FILE, source); }
+  /** 保存按哈希定位的提交，并更新工作区里的最新提交。 */
+  public async writeFinal(source: string): Promise<void> {
+    await this.writeArtifact(`submission_${hashSource(source)}.js`, source);
+    await this.writeArtifact(FINAL_FILE, source);
+  }
 
   /** 验证成品与最后提交时的内容一致。 */
   public async readFinal(expectedHash: string): Promise<string> {
-    const source = await this.readArtifact(FINAL_FILE, this.maxSourceBytes);
+    if (!SOURCE_HASH_PATTERN.test(expectedHash)) throw new Error('提交哈希无效');
+    let source;
+    try { source = await this.readArtifact(`submission_${expectedHash}.js`, this.maxSourceBytes); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== FILE_NOT_FOUND) throw error;
+      source = await this.readArtifact(FINAL_FILE, this.maxSourceBytes);
+    }
     if (hashSource(source) !== expectedHash) throw new Error('已提交源码校验失败');
     return source;
   }
@@ -81,9 +119,9 @@ class AgentWorkspace {
   }
 
   /** 读取根级录像数据集，兼容早期保存的模拟响应包。 */
-  public async readReplay(id: string): Promise<string> {
+  public async readReplay(id: string, maxBytes = MAX_REPLAY_BYTES): Promise<string> {
     if (!isArtifactId(id)) throw new Error(INVALID_REPLAY_ID);
-    const json = await this.readArtifact(`${id}${REPLAY_FILE_EXTENSION}`, MAX_REPLAY_BYTES);
+    const json = await this.readArtifact(`${id}${REPLAY_FILE_EXTENSION}`, maxBytes);
     const stored = JSON.parse(json) as { formatVersion?: unknown; replay?: object } | null;
     if (stored && !Object.hasOwn(stored, REPLAY_VERSION_FIELD) && stored.replay) {
       return JSON.stringify(stored.replay);

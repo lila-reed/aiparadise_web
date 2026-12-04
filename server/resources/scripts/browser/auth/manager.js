@@ -17,6 +17,9 @@ const RESET_BUTTON_ID = 'reset-database';
 const SHUTDOWN_BUTTON_ID = 'shutdown-server';
 const AI_DETAIL_DIALOG_ID = 'ai-detail-dialog';
 const AI_DETAIL_MESSAGE_ID = 'ai-detail-message';
+const AI_VIDEO_PANEL_ID = 'ai-video-panel';
+const AI_VIDEO_LIST_ID = 'ai-video-list';
+const AI_VIDEO_STAGE_ID = 'ai-video-stage';
 const DEFAULT_AVATAR_PATH = '/image/auth/head.png';
 const AI_AGENT_ROLE = 'ai_agent';
 const ROLE_NAMES = {
@@ -290,9 +293,12 @@ function setDetailTab(panelId) {
   document.querySelectorAll('.ai-detail-panel').forEach((panel) => {
     panel.hidden = panel.id !== panelId;
   });
+  const videoStage = document.getElementById(AI_VIDEO_STAGE_ID);
+  if (panelId !== AI_VIDEO_PANEL_ID) videoStage.replaceChildren();
   if (activeAIUser === undefined) return;
   if (panelId === 'ai-portrait-panel') loadAIResources(activeAIUser, 'cartoon-actions');
   if (panelId === 'ai-chibi-panel') loadAIResources(activeAIUser, 'chibi-animations');
+  if (panelId === AI_VIDEO_PANEL_ID && !videoStage.hasChildNodes()) renderAIVideos(activeAIUser, videoStage);
 }
 
 function openAIDetails(entry) {
@@ -320,6 +326,44 @@ function createGalleryItemButton(resource, onSelect) {
     onSelect(resource);
   });
   return button;
+}
+
+/** 显示角色专属和组别共用的视频，按配置顺序播放所选链接。 */
+function renderAIVideos(entry, stage) {
+  const { base, group } = entry.aiUser;
+  const videosByUrl = new Map();
+  for (const value of [...(base.videos ?? []), ...(group.videos ?? [])]) {
+    const video = typeof value === 'string' ? { url: value } : value;
+    let url;
+    try {
+      url = new URL(video.url);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
+    const name = typeof video.name === 'string' ? video.name.trim() : '';
+    videosByUrl.set(url.href, videosByUrl.get(url.href) || name);
+  }
+
+  const list = document.getElementById(AI_VIDEO_LIST_ID);
+  list.replaceChildren();
+  if (videosByUrl.size === 0) {
+    stage.textContent = '暂无可播放的视频';
+    return;
+  }
+
+  for (const [index, [url, name]] of [...videosByUrl].entries()) {
+    const resource = { key: name || `视频 ${index + 1}`, path: url };
+    list.append(createGalleryItemButton(resource, (selected) => {
+      const player = document.createElement('iframe');
+      player.className = 'ai-video-player';
+      player.title = `${base.name} · ${selected.key}`;
+      player.allowFullscreen = true;
+      player.src = selected.path;
+      stage.replaceChildren(player);
+    }));
+  }
+  list.querySelector('.ai-resource-button').click();
 }
 
 function renderAIResource(entry, resource, resourceType) {
@@ -408,6 +452,7 @@ function bindDetailDialog() {
   const infoPortrait = document.getElementById('ai-info-portrait');
   infoPortrait.addEventListener('error', () => infoPortrait.classList.add('is-missing'));
   document.getElementById('ai-detail-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => document.getElementById(AI_VIDEO_STAGE_ID).replaceChildren());
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });

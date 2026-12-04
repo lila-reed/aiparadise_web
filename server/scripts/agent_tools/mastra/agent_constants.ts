@@ -9,6 +9,7 @@ const AGENT_TOOL = {
   saveBot: 'save_bot',
   testBot: 'test_bot',
   submitBot: 'submit_bot',
+  finalizeBot: 'finalize_bot',
 } as const;
 
 /** 工作区文件操作使用的 Node.js 错误码。 */

@@ -1,28 +1,40 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE, MATCH_MODE, MAX_MATCH_SEED, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
+import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, COMPETITION_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE, MATCH_MODE, MAX_MATCH_SEED, MAX_REPLAY_PLAYERS, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
+import { findSnakeRuleError, SNAKE_RULE_FIELDS, type SnakeRules } from '../../../resources/scripts/common/games/snake01/snake_rules.js';
 import { getAIUserManager } from '../../ai_user/ai_user_manager.js';
 import { getLoginManager, type HTTPResponse } from '../../login/login_manager.js';
 import { getSqliteManager, type AgentRunRow } from '../../sqlite/sqlite_manager.js';
 import { EUserRole, type UserRow } from '../../sqlite/user.data.js';
 import { getLogManager } from '../../utility/log_manager.js';
 import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
-import { getAgentManager, type AgentToolHandler } from './agent_manager.js';
+import { getAgentManager, type AgentToolHandler, type GameAgentInput } from './agent_manager.js';
 import { readSnakeSimulation } from './agent_configuration.js';
 import { AGENT_TOOL, FILE_NOT_FOUND, UTF8_ENCODING } from './agent_constants.js';
 import { AgentWorkspace, hashSource, isArtifactId } from './agent_workspace.js';
-import { addSnakeReplayIdentity, benchmarkSnake, readSnakeSpec, simulateSnake, type MatchMode, type MatchPlayerIdentity } from './snake_simulation.js';
+import { addSnakeReplayIdentity, benchmarkSnake, readSnakeSpec, simulateCompetition, simulateSnake, type CompetitionBot, type MatchMode, type MatchPlayerIdentity } from './snake_simulation.js';
+import { SnakeMatchArchive, type SnakeMatchRecord } from './snake_match_archive.js';
+import { classifyAgentRequestFailure } from './agent_request_failure.js';
 
 const LOG_SOURCE = 'agent_lab.ts';
 const API_ROOT = AGENT_LAB_API.root;
+const MODEL_ID_SEPARATOR = '/';
 const JSON_HEADERS = { [LLM_CONSTANTS.http.contentTypeHeader]: `${JSON_MEDIA_TYPE}; charset=utf-8`, 'Cache-Control': 'no-store' };
 const CROSS_SITE_REQUEST = 'cross-site';
 const MAX_GAME_ID_LENGTH = 64;
 const MATCH_SEED_RANGE = MAX_MATCH_SEED + 1;
 const BENCHMARK_RULES_HEADING = '## 本评测配置';
+const MODEL_RETRY_DELAY_MS = 1000;
+const MAX_MODEL_RETRY_DELAY_MS = 10000;
 const START_SCHEMA = z.strictObject({ aiUserId: z.int().positive(), game: z.string().max(MAX_GAME_ID_LENGTH) });
 const MATCH_SCHEMA = z.strictObject({ mode: z.enum(MATCH_MODE), seed: z.int().nonnegative().max(MAX_MATCH_SEED).optional() });
+const COMPETITION_GAME = SNAKE01_MATCH.gameId;
+const RULE_SCHEMA = z.strictObject(Object.fromEntries(SNAKE_RULE_FIELDS.map(({ key }) => [key, z.int()])) as Record<keyof SnakeRules, z.ZodInt>);
+const COMPETITION_SCHEMA = z.strictObject({ rules: RULE_SCHEMA, aiUserIds: z.array(z.int().positive()).min(1).max(MAX_REPLAY_PLAYERS),
+  baseMatchId: z.string().refine(isArtifactId).optional() });
+const SIMULATION_SCHEMA = z.strictObject({});
 const WRITE_SCHEMA = z.object({ source: z.string(), summary: z.string() });
 const SUMMARY_SCHEMA = z.object({ summary: z.string() });
 const STREAM_FIELDS = new Set(['id', 'text', 'textDelta', 'toolName', 'toolCallId', 'args', 'input', 'result', 'output',
@@ -39,6 +51,7 @@ const AGENT_LAB_MESSAGE = {
   invalidOffset: '任务分页参数无效',
   invalidCursor: '事件游标无效',
   runNotFound: '任务不存在',
+  inputUnavailable: '该历史任务未保存参数，当前配置也无法重建。',
   replayNotFound: '对局不存在',
   invalidParams: '提交的游戏、AI 用户或测试参数无效',
   requestFailed: 'Agent 实验台处理请求失败',
@@ -48,25 +61,72 @@ const AGENT_LAB_MESSAGE = {
   runsFull: '运行任务已满',
   unknownGame: '未配置所选游戏',
   unknownAiUser: '数据库中没有该 AI 用户',
-  streamFailed: '模型执行出错，任务已停止',
-  cancelled: '任务达到时限或已取消',
+  stopped: '服务器正在停止，Agent 任务已中断',
+  timedOut: 'Agent 任务达到运行时限',
   noSubmission: 'Agent 已停止，尚未提交通过对照的 Bot',
   executionFailed: 'Agent 执行失败，请查看工作记录',
   noDraft: '工作区还没有候选 Bot',
-  readyToSubmit: '已有通过对照的候选，请提交该版本',
-  benchmarkUnavailable: '测试额度已用完或任务已提交',
-  alreadySubmitted: '任务已提交',
+  benchmarkUnavailable: '测试额度已用完',
+  finalized: '该选手已交卷',
+  noTestedSubmission: '测试额度已用完，且未提交通过测试的 Bot',
   benchmarkRequired: '请先让当前版本通过单人和双人对照',
   missingSubmission: '此任务尚未提交 Bot',
   testsFull: '对局执行器忙，请稍后重试',
   activeTest: '你已有正在模拟的对局',
   noExecutor: '当前游戏没有已配置的对局执行器',
+  matchNotFound: '比赛不存在',
+  duplicatePlayers: '同一位 AI 选手只能报名一次',
+  activeMatch: '你已有正在编写 Bot 的比赛',
+  matchNotReady: '所有选手提交 Bot 后才能模拟比赛',
+  matchCancelled: '比赛已取消，无法模拟。可沿用规则和选手重新比赛。',
 } as const;
 
 /** 一个游戏的工作区资料及对局执行能力。 */
 type GameRuntime = ReturnType<typeof createSnakeRuntime>;
 /** 按游戏配置选择相应的可信适配器。 */
 const GAME_FACTORIES = new Map<string, (settings: unknown) => GameRuntime>([[SNAKE01_MATCH.gameId, createSnakeRuntime]]);
+
+/** 为任务保存一条可追溯的 Agent 操作记录。 */
+type RecordAgentEvent = (type: string, data: object) => void | Promise<void>;
+
+/** 同场 Agent 共用的取消信号。 */
+interface MatchExecution {
+  /** 比赛编号，用于标记终止原因。 */
+  id: string;
+  /** 一个席位无法提交时通知其余席位。 */
+  controller: AbortController;
+}
+
+/** 报名后的待执行席位。 */
+interface PendingMatchRun {
+  /** 所属比赛。 */
+  match: MatchExecution;
+  /** 在公共并发额度内启动，取消时仅记录终态。 */
+  launch: () => void;
+}
+
+/** 根据任务状态汇总比赛可用性。 */
+function competitionStatus(activeCount: number, failedCount: number) {
+  if (failedCount) return COMPETITION_STATUS.cancelled;
+  return activeCount ? COMPETITION_STATUS.running : COMPETITION_STATUS.ready;
+}
+
+/** 将工作记录投影为比赛页日常查看的自然语言和工具步骤。 */
+function summarizeAgentEvent(event: { id: number; type: string; created_at: string; data: Record<string, unknown> }) {
+  const { type, id, created_at, data } = event;
+  const summary = { id, type, created_at };
+  const text = (value: unknown) => typeof value === 'string' && value ? { ...summary, text: value } : undefined;
+  switch (type) {
+    case AGENT_EVENT.textDelta:
+    case AGENT_EVENT.reasoningDelta: return text(data.text ?? data.textDelta);
+    case AGENT_EVENT.toolCall: return typeof data.toolName === 'string' ? { ...summary, toolName: data.toolName } : undefined;
+    case AGENT_EVENT.modelRetry:
+    case AGENT_EVENT.status: return text(data.message);
+    case AGENT_EVENT.final: return text(data.error || data.message || (data.status === AGENT_RUN_STATUS.completed ? '选手已完成提交。' : '任务结束。'));
+    case AGENT_EVENT.submission: return text('已保存通过测试的提交。');
+    case AGENT_EVENT.finalized: return text('选手已确认交卷。');
+  }
+}
 
 /** 带 HTTP 状态的业务错误，消息可安全发给发起者。 */
 class AgentLabError extends Error {
@@ -78,6 +138,7 @@ function createSnakeRuntime(input: unknown) {
   const settings = readSnakeSimulation(input);
   const { width, height, maximumHealth, beanHealthRestore, healthCostPerTurn, maxTurns } = settings;
   return {
+    maxTurns,
     readSpec: async () => {
       const spec = await readSnakeSpec();
       return { ...spec, rules: `${spec.rules}${LLM_CONSTANTS.text.separator}${BENCHMARK_RULES_HEADING}\n${JSON.stringify({ width, height, maximumHealth, beanHealthRestore, healthCostPerTurn, maxTurns })}` };
@@ -85,6 +146,8 @@ function createSnakeRuntime(input: unknown) {
     benchmark: (source: string, api: string, signal: AbortSignal) => benchmarkSnake(source, api, settings, signal),
     simulate: (source: string, api: string, mode: MatchMode, seed: number, signal: AbortSignal, candidate: MatchPlayerIdentity) =>
       simulateSnake(source, api, settings, mode, seed, signal, candidate),
+    simulateMatch: (bots: CompetitionBot[], api: string, rules: SnakeRules, turns: number, seed: number, signal: AbortSignal) =>
+      simulateCompetition(bots, api, settings, rules, turns, seed, signal),
     addReplayIdentity: addSnakeReplayIdentity,
   };
 }
@@ -131,9 +194,15 @@ class AgentLab {
   private readonly catalog = this.agents.getGameCatalog();
   private readonly sqlite = getSqliteManager();
   private readonly logger = getLogManager();
-  private readonly activeRuns = new Map<number, { task: Promise<void>; controller: AbortController }>();
+  private readonly activeRuns = new Map<string, { task: Promise<void>; controller: AbortController }>();
+  private readonly labOwners = new Set<number>();
+  private readonly matchOwners = new Set<number>();
+  private readonly pendingRuns: PendingMatchRun[] = [];
+  private readonly shutdownSignal = new AbortController();
   private readonly games = new Map<string, GameRuntime>();
   private readonly manualTests = new Set<number>();
+  /** 固定对照逐个执行，以免模型同时到达评测步骤时互相影响单回合限时。 */
+  private benchmarkTail = Promise.resolve();
   private activeTests = 0;
   private shuttingDown = false;
 
@@ -151,12 +220,13 @@ class AgentLab {
   public async handle(request: IncomingMessage, url: URL): Promise<HTTPResponse> {
     const principal = getLoginManager().getAuthenticatedUser(request);
     if (!principal) return response(HTTP_STATUS.unauthorized, { error: AGENT_LAB_MESSAGE.loginRequired });
-    const { maxRequestBytes, runPageSize, eventPageSize } = this.catalog.settings.http;
+    const { maxRequestBytes, runPageSize } = this.catalog.settings.http;
     try {
       const parts = url.pathname.slice(API_ROOT.length + 1).split('/');
       if (request.method === HTTP_METHOD.get && parts.length === 1 && parts[0] === AGENT_LAB_API.options) {
         return response(HTTP_STATUS.ok, this.options());
       }
+      if (parts[0] === AGENT_LAB_API.matches) return await this.handleMatch(principal.user_id, request, url, parts);
       if (parts[0] !== AGENT_LAB_API.runs) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.unknownRoute);
       if (parts.length === 1) {
         if (request.method === HTTP_METHOD.get) {
@@ -175,11 +245,10 @@ class AgentLab {
       const run = this.sqlite.findAgentRun(parts[1], principal.user_id);
       if (!run) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.runNotFound);
       if (parts.length === 2 && request.method === HTTP_METHOD.get) {
-        const after = Number(url.searchParams.get(AGENT_LAB_API.afterParam) ?? 0);
-        if (!Number.isSafeInteger(after) || after < 0) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.invalidCursor);
-        const entries = this.sqlite.listAgentEvents(run.id, after, eventPageSize + 1);
-        return response(HTTP_STATUS.ok, { run, hasMore: entries.length > eventPageSize,
-          events: entries.slice(0, eventPageSize).map((event) => ({ ...event, data: JSON.parse(event.data) })) });
+        return response(HTTP_STATUS.ok, { run, ...this.readRunEvents(run.id, url) });
+      }
+      if (parts.length === 3 && parts[2] === AGENT_LAB_API.input && request.method === HTTP_METHOD.get) {
+        return response(HTTP_STATUS.ok, this.readAgentInput(run));
       }
       if (parts.length === 3 && parts[2] === AGENT_LAB_API.source && request.method === HTTP_METHOD.get) {
         const { source } = await this.readSubmission(run);
@@ -218,6 +287,8 @@ class AgentLab {
   /** 停止模型调用与测试，并等待记录落库。 */
   public async stop(): Promise<void> {
     this.shuttingDown = true;
+    this.shutdownSignal.abort();
+    for (const { launch } of this.pendingRuns.splice(0)) launch();
     for (const { controller } of this.activeRuns.values()) controller.abort();
     await Promise.allSettled([...this.activeRuns.values()].map(({ task }) => task));
   }
@@ -227,13 +298,187 @@ class AgentLab {
     const aiUsers = this.sqlite.listUsers().filter((user) => user.role === EUserRole.AIAgent).map((user) => {
       try {
         const { provider, model } = this.selectProfile(user);
-        return { id: user.id, name: user.nickname, available: true, provider, model };
+        return { id: user.id, name: user.nickname, avatarPath: user.avatar_path, available: true, provider, model };
       } catch (error) {
         return { id: user.id, name: user.nickname, available: false, reason: (error as Error).message };
       }
     });
     const games = [...this.catalog.games].map(([id, game]) => ({ id, name: game.name }));
     return { aiUsers, games };
+  }
+
+  /** 查询一页工作记录，游标在实验台和比赛中行为一致。 */
+  private readRunEvents(runId: string, url: URL) {
+    const after = Number(url.searchParams.get(AGENT_LAB_API.afterParam) ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.invalidCursor);
+    const { eventPageSize } = this.catalog.settings.http;
+    const entries = this.sqlite.listAgentEvents(runId, after, eventPageSize + 1);
+    const page = entries.slice(0, eventPageSize);
+    return { hasMore: entries.length > eventPageSize, nextAfter: page.at(-1)?.id ?? after,
+      events: page.map((event) => ({ ...event, data: JSON.parse(event.data) })) };
+  }
+
+  /** 登录用户只能查询或模拟自己发起的比赛。 */
+  private async handleMatch(owner: number, request: IncomingMessage, url: URL, parts: string[]): Promise<HTTPResponse> {
+    const runtime = this.games.get(COMPETITION_GAME);
+    if (!runtime) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.noExecutor);
+    const { http: { maxRequestBytes } } = this.catalog.settings;
+    if (parts.length === 1) {
+      if (request.method === HTTP_METHOD.get) {
+        const defaults = Object.fromEntries(SNAKE_RULE_FIELDS.map(({ key, initial }) => [key, initial]));
+        return response(HTTP_STATUS.ok, { defaults, maxTurns: runtime.maxTurns,
+          aiUsers: this.options().aiUsers.filter(({ available }) => available) });
+      }
+      if (request.method === HTTP_METHOD.post) {
+        const params = COMPETITION_SCHEMA.parse(await readJsonBody(request, maxRequestBytes));
+        const base = params.baseMatchId ? await this.openOwnedMatch(params.baseMatchId, owner) : undefined;
+        return response(HTTP_STATUS.accepted, await this.startMatch(owner, runtime, params, base?.record.maxTurns));
+      }
+    }
+    const [, id, collection, artifactId] = parts;
+    if (parts.length === 2 && id === AGENT_LAB_API.history && request.method === HTTP_METHOD.get) {
+      const offset = Number(url.searchParams.get(AGENT_LAB_API.offsetParam) ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.invalidOffset);
+      const { runPageSize } = this.catalog.settings.http;
+      const page = this.sqlite.listAgentMatches(owner, offset, runPageSize + 1);
+      const matches = page.slice(0, runPageSize).map(({ activeCount, failedCount, ...entry }) =>
+        ({ ...entry, status: competitionStatus(activeCount, failedCount) }));
+      return response(HTTP_STATUS.ok, { matches, hasMore: page.length > runPageSize });
+    }
+    if (!id || !isArtifactId(id)) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.matchNotFound);
+    try {
+      const archive = await this.openOwnedMatch(id, owner);
+      if (parts.length === 2 && request.method === HTTP_METHOD.get) {
+        const { rules, maxTurns, createdAt, players } = archive.record;
+        const participants = players.map(({ input, ...profile }) => {
+          const run = this.sqlite.findAgentRun(input.id, owner, id);
+          return { ...profile, runId: input.id, status: run?.status ?? AGENT_RUN_STATUS.interrupted, error: run?.error };
+        });
+        const failure = participants.find(({ status }) => status === AGENT_RUN_STATUS.failed)
+          ?? participants.find(({ status }) => status === AGENT_RUN_STATUS.interrupted);
+        const active = participants.some(({ status }) => status === AGENT_RUN_STATUS.running || status === AGENT_RUN_STATUS.queued);
+        return response(HTTP_STATUS.ok, { id, rules, maxTurns, createdAt, players: participants,
+          status: competitionStatus(Number(active), Number(Boolean(failure))),
+          cancellation: failure ? { player: failure.name, message: failure.error ?? AGENT_LAB_MESSAGE.executionFailed } : null,
+          simulation: await archive.readLatestSimulation() });
+      }
+      const rawEvents = parts.length === 5 && parts[4] === AGENT_LAB_API.events;
+      if ((parts.length === 4 || rawEvents) && collection === AGENT_LAB_API.players && request.method === HTTP_METHOD.get) {
+        const run = this.sqlite.findAgentRun(artifactId, owner, id);
+        if (!run) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.runNotFound);
+        const { events, ...page } = this.readRunEvents(run.id, url);
+        return response(HTTP_STATUS.ok, { status: run.status, ...page,
+          events: rawEvents ? events : events.map(summarizeAgentEvent).filter(Boolean) });
+      }
+      if (collection === AGENT_LAB_API.replays) {
+        if (parts.length === 3 && request.method === HTTP_METHOD.post) {
+          SIMULATION_SCHEMA.parse(await readJsonBody(request, maxRequestBytes));
+          return response(HTTP_STATUS.ok, await this.runCompetition(archive, runtime));
+        }
+        if (parts.length === 4 && isArtifactId(artifactId) && request.method === HTTP_METHOD.get) {
+          return { statusCode: HTTP_STATUS.ok, headers: JSON_HEADERS, body: await archive.readReplay(artifactId) };
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === FILE_NOT_FOUND) {
+        throw new AgentLabError(HTTP_STATUS.notFound, collection === AGENT_LAB_API.replays ? AGENT_LAB_MESSAGE.replayNotFound : AGENT_LAB_MESSAGE.matchNotFound);
+      }
+      throw error;
+    }
+    throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.unknownRoute);
+  }
+
+  /** 打开比赛并按账号核对归档归属。 */
+  private async openOwnedMatch(id: string, owner: number) {
+    try {
+      const match = await SnakeMatchArchive.open(id, this.catalog.settings.maxSourceBytes);
+      if (match.record.owner === owner) return match;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== FILE_NOT_FOUND) throw error;
+    }
+    throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.matchNotFound);
+  }
+
+  /** 固定一场比赛的规则和参赛人。各席位随后按照公共运行额度编写 Bot。 */
+  private async startMatch(owner: number, runtime: GameRuntime, { rules, aiUserIds }: z.infer<typeof COMPETITION_SCHEMA>, maxTurns = runtime.maxTurns) {
+    if (this.shuttingDown) throw new AgentLabError(HTTP_STATUS.serviceUnavailable, AGENT_LAB_MESSAGE.stopping);
+    if (this.matchOwners.has(owner)) throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.activeMatch);
+    if (this.matchOwners.size >= this.catalog.settings.maxConcurrentRuns) throw new AgentLabError(HTTP_STATUS.tooManyRequests, AGENT_LAB_MESSAGE.runsFull);
+    if (new Set(aiUserIds).size !== aiUserIds.length) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.duplicatePlayers);
+    const issue = findSnakeRuleError(rules, aiUserIds.length);
+    if (issue) throw new AgentLabError(HTTP_STATUS.badRequest, issue.message);
+
+    const matchRules = `本场比赛采用 ${aiUserIds.length} 个席位，最多 ${maxTurns} 回合，规则如下。\n${JSON.stringify(rules)}`;
+    const record: SnakeMatchRecord = {
+      id: randomUUID(), owner, createdAt: new Date().toISOString(), rules, maxTurns,
+      players: aiUserIds.map((aiUserId, index) => {
+        const user = this.requireAiUser(aiUserId);
+        const profile = this.selectProfile(user);
+        const input = this.agents.getGameAgentInput(COMPETITION_GAME, { id: randomUUID(), name: user.nickname, ...profile });
+        input.runOptions.taskPrompt += `\n\n${matchRules}\n你是第 ${index + 1} 席。评测对照仍使用固定种子和评测配置。请控制每回合计算量，无法按时返回合法方向的 Bot 在比赛中会被淘汰。`;
+        return { id: aiUserId, username: user.username, name: user.nickname, avatarPath: user.avatar_path, input };
+      }),
+    };
+    this.matchOwners.add(owner);
+    try {
+      const { agents } = await SnakeMatchArchive.create(record, this.catalog.settings.maxSourceBytes);
+      const queued = record.players.map(({ id, input }) => ({ game: input.game, aiUserId: id, ...input.model, task: input.runOptions.taskPrompt }));
+      await Promise.all(agents.map((workspace, index) => workspace.appendWorkEvent({ type: AGENT_EVENT.queued, data: queued[index], created_at: record.createdAt })));
+      if (this.shuttingDown) throw new AgentLabError(HTTP_STATUS.serviceUnavailable, AGENT_LAB_MESSAGE.stopping);
+      this.sqlite.createAgentRuns(record.players.map(({ id, name, username, input }) =>
+        [input.id, owner, id, name, input.game, [input.model.provider, input.model.name].join(MODEL_ID_SEPARATOR), username, JSON.stringify(input), record.id]), queued);
+      const match = { id: record.id, controller: new AbortController() };
+      const jobs = record.players.map(({ input }, index) => new Promise<void>((resolve, reject) => {
+        const launch = () => { void this.launchAgent(input, runtime, agents[index], match).then(resolve, reject); };
+        this.pendingRuns.push({ match, launch });
+      }));
+      void Promise.allSettled(jobs).then(() => this.matchOwners.delete(owner));
+      this.launchPendingRuns();
+      this.logger.info(LOG_SOURCE, 'Snake01 比赛已创建', { matchId: record.id, ownerId: owner, playerCount: record.players.length });
+      return { id: record.id };
+    } catch (error) {
+      this.matchOwners.delete(owner);
+      throw error;
+    }
+  }
+
+  /** 读取每个席位的提交，在可信执行器中模拟并持久化录像。 */
+  private async runCompetition(archive: SnakeMatchArchive, runtime: GameRuntime) {
+    const { id, owner, rules, maxTurns, players } = archive.record;
+    if (this.manualTests.has(owner)) throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.activeTest);
+    const runs = players.map(({ input }) => this.sqlite.findAgentRun(input.id, owner, id));
+    if (runs.some((run) => !run || run.status === AGENT_RUN_STATUS.failed || run.status === AGENT_RUN_STATUS.interrupted)) {
+      throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.matchCancelled);
+    }
+    if (runs.some((run) => run?.status !== AGENT_RUN_STATUS.completed || !run.source_hash)) {
+      throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.matchNotReady);
+    }
+    this.manualTests.add(owner);
+    try {
+      return await this.withTestSlot(async () => {
+        const seed = randomInt(MATCH_SEED_RANGE);
+        const simulation = await archive.createSimulation();
+        const { botInterface } = await runtime.readSpec();
+        let result;
+        try {
+          const bots = await Promise.all(players.map(async ({ input, username, name }, index) => {
+            const workspace = await archive.openPlayer(input.id);
+            const source = await workspace.readFinal(runs[index]!.source_hash!);
+            return { playerId: input.id, username, nickname: name, source };
+          }));
+          const signal = AbortSignal.any([this.shutdownSignal.signal, AbortSignal.timeout(this.catalog.settings.runTimeoutMs)]);
+          result = await runtime.simulateMatch(bots, botInterface, rules, maxTurns, seed, signal);
+        } catch (cause) {
+          const error = cause instanceof Error ? cause : new Error(String(cause));
+          await simulation.finish(seed, error);
+          this.logger.warn(LOG_SOURCE, 'Snake01 比赛模拟失败', { matchId: id, simulationId: simulation.id, error: error.message });
+          throw new AgentLabError(HTTP_STATUS.unprocessableContent, error.message);
+        }
+        return simulation.finish(seed, result);
+      });
+    } finally {
+      this.manualTests.delete(owner);
+    }
   }
 
   /** 从数据库角色与已有 AI 用户配置解析模型连接。 */
@@ -245,79 +490,204 @@ class AgentLab {
     catch (error) { throw new AgentLabError(HTTP_STATUS.badRequest, (error as Error).message); }
   }
 
+  /** 读取创建时的参数，对尚无快照的旧任务提供当前配置。 */
+  private readAgentInput(run: AgentRunRow) {
+    const saved = this.sqlite.findAgentRunInput(run.id, run.owner_id);
+    if (saved) return { input: JSON.parse(saved) as GameAgentInput, recorded: true };
+    const separator = run.model.indexOf(MODEL_ID_SEPARATOR);
+    if (separator <= 0) throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.inputUnavailable);
+    const identity = {
+      id: run.id,
+      name: run.ai_name,
+      provider: run.model.slice(0, separator),
+      model: run.model.slice(separator + MODEL_ID_SEPARATOR.length),
+    };
+    try { return { input: this.agents.getGameAgentInput(run.game, identity), recorded: false }; }
+    catch { throw new AgentLabError(HTTP_STATUS.notFound, AGENT_LAB_MESSAGE.inputUnavailable); }
+  }
+
   /** 保留提交记录后立即返回任务 ID，模型调用在后台继续。 */
   private startRun(owner: number, { aiUserId, game }: z.infer<typeof START_SCHEMA>) {
     if (this.shuttingDown) throw new AgentLabError(HTTP_STATUS.serviceUnavailable, AGENT_LAB_MESSAGE.stopping);
-    if (this.activeRuns.has(owner)) throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.activeRun);
+    if (this.labOwners.has(owner)) throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.activeRun);
     if (this.activeRuns.size >= this.catalog.settings.maxConcurrentRuns) throw new AgentLabError(HTTP_STATUS.tooManyRequests, AGENT_LAB_MESSAGE.runsFull);
     const runtime = this.games.get(game);
-    const details = this.catalog.games.get(game);
-    if (!runtime || !details) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.unknownGame);
-    const user = this.sqlite.findUserById(aiUserId);
-    if (!user || user.role !== EUserRole.AIAgent) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.unknownAiUser);
+    if (!runtime) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.unknownGame);
+    const user = this.requireAiUser(aiUserId);
     const profile = this.selectProfile(user);
     const id = randomUUID();
-    this.sqlite.createAgentRun(id, owner, user.id, user.nickname, game, `${profile.provider}/${profile.model}`, user.username);
-    this.sqlite.appendAgentEvent(id, AGENT_EVENT.queued, { game, aiUserId, ...profile, task: this.catalog.settings.taskPrompt });
-    const controller = new AbortController();
-    const task = this.runAgent(id, game, runtime, details.maxTestBatches, { id, name: user.nickname, ...profile }, controller.signal)
-      .catch((error) => this.logger.error(LOG_SOURCE, '记录 Agent 任务终态失败', { runId: id, error }))
-      .finally(() => { this.activeRuns.delete(owner); });
-    this.activeRuns.set(owner, { task, controller });
+    const input = this.agents.getGameAgentInput(game, { id, name: user.nickname, ...profile });
+    const model = [profile.provider, profile.model].join(MODEL_ID_SEPARATOR);
+    this.sqlite.createAgentRun(id, owner, user.id, user.nickname, game, model, user.username, JSON.stringify(input));
+    this.sqlite.appendAgentEvent(id, AGENT_EVENT.queued, { game, aiUserId, ...profile, task: input.runOptions.taskPrompt });
+    this.labOwners.add(owner);
+    void this.launchAgent(input, runtime).finally(() => this.labOwners.delete(owner));
     this.logger.info(LOG_SOURCE, 'Agent 任务已创建', { runId: id, ownerId: owner, game, ...profile });
     return { id };
   }
 
+  /** 校验报名账号的系统角色。 */
+  private requireAiUser(id: number) {
+    const user = this.sqlite.findUserById(id);
+    if (!user || user.role !== EUserRole.AIAgent) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.unknownAiUser);
+    return user;
+  }
+
+  /** 启动一项已登记的任务。比赛可指定独立工作区。 */
+  private launchAgent(input: GameAgentInput, runtime: GameRuntime, workspace?: AgentWorkspace, match?: MatchExecution): Promise<void> {
+    const { id } = input;
+    const controller = new AbortController();
+    if (this.shuttingDown) controller.abort();
+    const task = this.runAgent(input, runtime, controller.signal, workspace, match?.controller.signal)
+      .then((outcome) => {
+        if (match && outcome.status === AGENT_RUN_STATUS.failed) this.cancelMatch(match, input.name, outcome.failure);
+      })
+      .catch((error) => {
+        this.logger.error(LOG_SOURCE, '记录 Agent 任务终态失败', { runId: id, error });
+        const status = this.shuttingDown ? AGENT_RUN_STATUS.interrupted : AGENT_RUN_STATUS.failed;
+        this.sqlite.finishAgentRun(id, status, null, null, AGENT_LAB_MESSAGE.executionFailed);
+        if (match && status === AGENT_RUN_STATUS.failed) this.cancelMatch(match, input.name, AGENT_LAB_MESSAGE.executionFailed);
+      })
+      .finally(() => {
+        this.activeRuns.delete(id);
+        this.launchPendingRuns();
+      });
+    this.activeRuns.set(id, { task, controller });
+    return task;
+  }
+
+  /** 按公共的并发额度启动已排队的比赛席位。 */
+  private launchPendingRuns(): void {
+    while (!this.shuttingDown && this.activeRuns.size < this.catalog.settings.maxConcurrentRuns && this.pendingRuns.length) {
+      this.pendingRuns.shift()!.launch();
+    }
+  }
+
+  /** 保留首个无法继续的原因，并停止同场已启动及排队的 Agent。 */
+  private cancelMatch(match: MatchExecution, player: string, failure: string | null) {
+    if (match.controller.signal.aborted) return;
+    const message = `比赛已取消：${player} 无法完成提交。${failure ?? ''}`;
+    this.logger.warn(LOG_SOURCE, 'Snake01 比赛已取消', { matchId: match.id, player, reason: failure });
+    match.controller.abort(new Error(message));
+    for (let index = this.pendingRuns.length - 1; index >= 0; index--) {
+      if (this.pendingRuns[index].match === match) this.pendingRuns.splice(index, 1)[0].launch();
+    }
+  }
+
   /** 运行 Agent 并保存流式工具、消息和终态。 */
-  private async runAgent(id: string, game: string, runtime: GameRuntime, maxBatches: number,
-    identity: Parameters<ReturnType<typeof getAgentManager>['createGameAgent']>[1], shutdownSignal: AbortSignal): Promise<void> {
-    const signal = AbortSignal.any([shutdownSignal, AbortSignal.timeout(this.catalog.settings.runTimeoutMs)]);
+  private async runAgent(input: GameAgentInput, runtime: GameRuntime, shutdownSignal: AbortSignal, matchWorkspace?: AgentWorkspace,
+    matchSignal?: AbortSignal) {
+    const { id, runOptions: { taskPrompt, runTimeoutMs, maxTestBatches } } = input;
+    const signal = AbortSignal.any([shutdownSignal, AbortSignal.timeout(runTimeoutMs), ...(matchSignal ? [matchSignal] : [])]);
     let submitted: { hash: string; summary: string } | undefined;
-    let readyToSubmit = false;
     let finalText = '';
     let failure: string | null = null;
+    let usedLastSubmission = false;
+    let archiveWrites = Promise.resolve();
+    const recordEvent: RecordAgentEvent = (type, data) => {
+      if (!matchWorkspace) return this.sqlite.appendAgentEvent(id, type, data);
+      const write = archiveWrites.then(async () => {
+        await matchWorkspace.appendWorkEvent({ type, data, created_at: new Date().toISOString() });
+        this.sqlite.appendAgentEvent(id, type, data);
+      });
+      archiveWrites = write.catch(() => undefined);
+      return write;
+    };
     try {
+      signal.throwIfAborted();
       this.sqlite.startAgentRun(id);
-      this.sqlite.appendAgentEvent(id, AGENT_EVENT.running, {});
-      const workspace = await this.openWorkspace(id, true);
-      const handlers = this.createTools(id, runtime, workspace, maxBatches, signal, (ready) => { readyToSubmit = ready; },
+      await recordEvent(AGENT_EVENT.running, {});
+      const workspace = matchWorkspace ?? await this.openWorkspace(id, true);
+      const tools = this.createTools(id, runtime, workspace, maxTestBatches, signal,
         (value) => {
           this.sqlite.saveAgentSubmission(id, value.hash, value.summary);
           submitted = value;
-        });
-      const agent = await this.agents.createGameAgent(game, identity, handlers);
-      const stream = await agent.stream(this.catalog.settings.taskPrompt, {
-        abortSignal: signal,
-        prepareStep: () => {
-          if (submitted) return { toolChoice: LLM_CONSTANTS.toolChoice.none };
-          if (readyToSubmit) return { activeTools: [AGENT_TOOL.submitBot], toolChoice: { type: LLM_CONSTANTS.role.tool, toolName: AGENT_TOOL.submitBot } };
-        },
-      });
-      for await (const event of stream.fullStream) {
-        this.sqlite.appendAgentEvent(id, event.type, streamEvent(event));
-        if (event.type === AGENT_EVENT.error) throw new Error(AGENT_LAB_MESSAGE.streamFailed);
+        }, recordEvent);
+      // 由这一层统一处理重试，同一个工作区、提交和测试计数跨模型请求保留。
+      const agent = await this.agents.createGameAgent({ ...input, maxRetries: 0 }, tools.handlers);
+      for (let attempt = 0; ; attempt++) {
+        signal.throwIfAborted();
+        const { remainingBatches, hasDraft } = tools.state();
+        const prompt = attempt === 0 ? taskPrompt : `${taskPrompt}\n\n模型请求在之前中断，请继续同一任务。`
+          + `剩余测试批次：${remainingBatches}。${hasDraft ? '已有草稿，请先使用 read_bot 查看。' : ''}`
+          + (submitted ? '已有有效提交，可以继续优化或直接交卷。' : '尚无有效提交，请优先得到可提交的版本。');
+        try {
+          const stream = await agent.stream(prompt, {
+            abortSignal: signal,
+            prepareStep: () => {
+              const state = tools.state();
+              if (state.finalized) return { toolChoice: LLM_CONSTANTS.toolChoice.none };
+              const toolName = !submitted && state.readyToSubmit ? AGENT_TOOL.submitBot
+                : submitted && !state.readyToSubmit && state.remainingBatches === 0 ? AGENT_TOOL.finalizeBot : undefined;
+              if (toolName) return { activeTools: [toolName], toolChoice: { type: LLM_CONSTANTS.role.tool, toolName } };
+            },
+          });
+          for await (const event of stream.fullStream) {
+            if (event.type === AGENT_EVENT.error) {
+              const payload = 'payload' in event ? event.payload : undefined;
+              throw (payload as { error?: unknown } | undefined)?.error ?? payload ?? new Error('模型流执行失败');
+            }
+            await recordEvent(event.type, streamEvent(event));
+          }
+          finalText = await stream.text;
+          const finishReason = await stream.finishReason;
+          if (finishReason === 'content-filter') throw new Error('模型服务拒绝生成（内容过滤）');
+          await tools.drain();
+          signal.throwIfAborted();
+          const state = tools.state();
+          if (!submitted) failure = state.remainingBatches ? AGENT_LAB_MESSAGE.noSubmission : AGENT_LAB_MESSAGE.noTestedSubmission;
+          usedLastSubmission = Boolean(submitted && !state.finalized && state.remainingBatches === 0);
+          break;
+        } catch (error) {
+          await tools.drain();
+          signal.throwIfAborted();
+          const issue = classifyAgentRequestFailure(error);
+          if (!issue.retryable || attempt >= input.maxRetries || tools.state().finalized) {
+            failure = issue.retryable && attempt >= input.maxRetries ? `${issue.message}重试次数已用完。` : issue.message;
+            await recordEvent(AGENT_EVENT.error, { message: failure });
+            break;
+          }
+          const delayMs = Math.min(MAX_MODEL_RETRY_DELAY_MS, MODEL_RETRY_DELAY_MS * (2 ** attempt));
+          await recordEvent(AGENT_EVENT.modelRetry, { attempt: attempt + 1, delayMs, message: `${issue.message}准备重试模型请求。` });
+          await delay(delayMs, undefined, { signal });
+        }
       }
-      finalText = await stream.text;
-      if (!submitted) failure = signal.aborted ? AGENT_LAB_MESSAGE.cancelled : AGENT_LAB_MESSAGE.noSubmission;
     } catch (error) {
-      failure = signal.aborted ? AGENT_LAB_MESSAGE.cancelled : AGENT_LAB_MESSAGE.executionFailed;
-      this.logger.warn(LOG_SOURCE, 'Agent 执行提前停止', { runId: id, reason: (error as Error).message });
+      failure = shutdownSignal.aborted ? AGENT_LAB_MESSAGE.stopped
+        : matchSignal?.aborted ? (matchSignal.reason as Error).message
+        : signal.aborted ? AGENT_LAB_MESSAGE.timedOut : AGENT_LAB_MESSAGE.executionFailed;
+      this.logger.warn(LOG_SOURCE, 'Agent 执行提前停止', { runId: id, reason: failure });
     }
-    const status = submitted ? AGENT_RUN_STATUS.completed : shutdownSignal.aborted ? AGENT_RUN_STATUS.interrupted : AGENT_RUN_STATUS.failed;
+    const status = submitted ? AGENT_RUN_STATUS.completed
+      : shutdownSignal.aborted || matchSignal?.aborted ? AGENT_RUN_STATUS.interrupted : AGENT_RUN_STATUS.failed;
     const result = submitted ? [submitted.summary, finalText].filter(Boolean).join(LLM_CONSTANTS.text.separator) : finalText || null;
-    this.sqlite.appendAgentEvent(id, AGENT_EVENT.final, { status, result, hash: submitted?.hash, error: failure });
-    this.sqlite.finishAgentRun(id, status, result, submitted?.hash ?? null, submitted ? null : failure);
+    const notice = submitted && failure ? `${failure}已保留最后一次通过测试的提交。` : failure;
+    const message = usedLastSubmission ? '测试额度已用完，已采用最后一次通过测试的提交。' : undefined;
+    try { await recordEvent(AGENT_EVENT.final, { status, result, hash: submitted?.hash, error: notice, message }); }
+    finally { this.sqlite.finishAgentRun(id, status, result, submitted?.hash ?? null, submitted ? null : failure); }
     this.logger.info(LOG_SOURCE, 'Agent 任务结束', { runId: id, status, submitted: Boolean(submitted) });
+    return { status, failure };
   }
 
   /** 确保写入、评测和提交按顺序操作同一个源码版本。 */
   private createTools(id: string, runtime: GameRuntime, workspace: AgentWorkspace, maxBatches: number, signal: AbortSignal,
-    onTestReady: (passed: boolean) => void,
-    onSubmit: (result: { hash: string; summary: string }) => void): Record<string, AgentToolHandler> {
+    onSubmit: (result: { hash: string; summary: string }) => void,
+    recordEvent: RecordAgentEvent) {
     let queue = Promise.resolve();
-    let tested: { hash: string; passed: boolean; report: string } | undefined;
-    let sealed = false;
+    const tested = new Map<string, { passed: boolean; report: string }>();
+    let draftHash: string | undefined;
+    let submittedHash: string | undefined;
+    let finalized = false;
     let batches = 0;
+    /** 交卷后保护最后一个提交。 */
+    function requireOpen() {
+      if (finalized) throw new Error(AGENT_LAB_MESSAGE.finalized);
+    }
+    /** 让 Agent 在每一步看到当前工作区的有效版本和预算。 */
+    function state() {
+      return { finalized, remainingBatches: maxBatches - batches, hasDraft: draftHash !== undefined,
+        readyToSubmit: draftHash !== undefined && draftHash !== submittedHash && tested.get(draftHash)?.passed === true };
+    }
     /** 串行工具函数，并把安全的错误信息写入任务记录。 */
     const tool = <T>(name: string, work: (input: unknown) => Promise<T>): AgentToolHandler => (input) => {
       const next = queue.then(async () => {
@@ -325,7 +695,7 @@ class AgentLab {
         try { return await work(input); }
         catch (error) {
           const message = (error as NodeJS.ErrnoException).code === FILE_NOT_FOUND ? AGENT_LAB_MESSAGE.noDraft : (error as Error).message;
-          this.sqlite.appendAgentEvent(id, AGENT_EVENT.toolError, { name, message });
+          await recordEvent(AGENT_EVENT.toolError, { name, message });
           this.logger.warn(LOG_SOURCE, 'Agent 工具失败', { runId: id, tool: name, reason: message });
           throw new Error(message);
         }
@@ -333,49 +703,60 @@ class AgentLab {
       queue = next.then(() => undefined, () => undefined);
       return next;
     };
-    return {
+    const handlers = {
       [AGENT_TOOL.readGameSpecHandler]: tool(AGENT_TOOL.getGameSpec, async () => runtime.readSpec()),
       [AGENT_TOOL.readBot]: tool(AGENT_TOOL.readBot, async () => ({ source: await workspace.readDraft() })),
       [AGENT_TOOL.saveBot]: tool(AGENT_TOOL.saveBot, async (input) => {
-        if (sealed || tested?.passed) throw new Error(AGENT_LAB_MESSAGE.readyToSubmit);
+        requireOpen();
+        if (state().readyToSubmit && !submittedHash) throw new Error('当前草稿已通过测试，请先提交这个版本。');
         const { source, summary } = WRITE_SCHEMA.parse(input);
         const hash = await workspace.writeDraft(source);
-        this.sqlite.appendAgentEvent(id, AGENT_EVENT.candidate, { hash, summary });
+        draftHash = hash;
+        await recordEvent(AGENT_EVENT.candidate, { hash, summary });
         this.logger.info(LOG_SOURCE, 'Agent 候选已保存', { runId: id, hash });
         return { hash };
       }),
       [AGENT_TOOL.testBot]: tool(AGENT_TOOL.testBot, async () => {
+        requireOpen();
         const source = await workspace.readDraft();
         const hash = hashSource(source);
-        if (tested?.hash === hash) return { passed: tested.passed, report: tested.report };
-        if (sealed || batches >= maxBatches) return { passed: false, report: AGENT_LAB_MESSAGE.benchmarkUnavailable };
+        const previous = tested.get(hash);
+        if (previous) return { ...previous, remainingBatches: state().remainingBatches, submittedHash };
+        if (batches >= maxBatches) return { passed: false, report: AGENT_LAB_MESSAGE.benchmarkUnavailable, remainingBatches: 0, submittedHash };
         const { botInterface } = await runtime.readSpec();
-        const result = await this.withTestSlot(async () => {
+        const result = await this.withBenchmarkSlot(signal, async () => {
           batches++;
-          this.sqlite.appendAgentEvent(id, AGENT_EVENT.benchmarkStart, { hash, batch: batches });
+          await recordEvent(AGENT_EVENT.benchmarkStart, { hash, batch: batches });
           try { return await runtime.benchmark(source, botInterface, signal); }
           catch (error) { return { passed: false, report: (error as Error).message }; }
         });
-        tested = { hash, ...result };
-        onTestReady(result.passed);
-        this.sqlite.appendAgentEvent(id, AGENT_EVENT.benchmark, tested);
+        tested.set(hash, result);
+        await recordEvent(AGENT_EVENT.benchmark, { hash, ...result, remainingBatches: state().remainingBatches });
         this.logger.info(LOG_SOURCE, 'Agent 候选对照已结束', { runId: id, hash, passed: result.passed });
-        return result;
+        return { ...result, remainingBatches: state().remainingBatches, submittedHash };
       }),
       [AGENT_TOOL.submitBot]: tool(AGENT_TOOL.submitBot, async (input) => {
-        if (sealed) throw new Error(AGENT_LAB_MESSAGE.alreadySubmitted);
+        requireOpen();
         const source = await workspace.readDraft();
         const hash = hashSource(source);
-        if (!tested?.passed || tested.hash !== hash) throw new Error(AGENT_LAB_MESSAGE.benchmarkRequired);
+        if (!tested.get(hash)?.passed) throw new Error(AGENT_LAB_MESSAGE.benchmarkRequired);
         const { summary } = SUMMARY_SCHEMA.parse(input);
         await workspace.writeFinal(source);
-        sealed = true;
+        signal.throwIfAborted();
         onSubmit({ hash, summary });
-        this.sqlite.appendAgentEvent(id, AGENT_EVENT.submission, { hash, summary });
-        this.logger.info(LOG_SOURCE, 'Agent 已提交最终 Bot', { runId: id, hash });
-        return { hash };
+        submittedHash = hash;
+        await recordEvent(AGENT_EVENT.submission, { hash, summary });
+        this.logger.info(LOG_SOURCE, 'Agent 已保存有效提交', { runId: id, hash });
+        return { hash, remainingBatches: state().remainingBatches };
+      }),
+      [AGENT_TOOL.finalizeBot]: tool(AGENT_TOOL.finalizeBot, async () => {
+        if (!submittedHash) throw new Error(AGENT_LAB_MESSAGE.missingSubmission);
+        if (!finalized) await recordEvent(AGENT_EVENT.finalized, { hash: submittedHash });
+        finalized = true;
+        return { hash: submittedHash };
       }),
     };
+    return { handlers, state, drain: () => queue };
   }
 
   /** 获取同一任务的工作区。 */
@@ -410,6 +791,16 @@ class AgentLab {
     this.activeTests++;
     try { return await task(); }
     finally { this.activeTests--; }
+  }
+
+  /** 依次给固定对照测试分配执行器，在真正开始前重新检查取消信号。 */
+  private withBenchmarkSlot<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+    const next = this.benchmarkTail.then(() => {
+      signal.throwIfAborted();
+      return this.withTestSlot(task);
+    });
+    this.benchmarkTail = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   /** 模拟已提交的 Bot 并记录可重新下载的结果。 */

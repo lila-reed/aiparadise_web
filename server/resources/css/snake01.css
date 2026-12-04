@@ -250,6 +250,21 @@ button {
   line-height: 1.5;
 }
 
+.settings-error {
+  margin: 0;
+  color: #a12624;
+  font-weight: 650;
+}
+
+.settings-error:empty {
+  display: none;
+}
+
+.setting-field input[aria-invalid="true"] {
+  border-color: #a12624;
+  background: #fff5f4;
+}
+
 .board-panel {
   padding: 18px;
 }

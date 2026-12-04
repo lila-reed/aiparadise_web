@@ -4,10 +4,10 @@
     "你是 Snake01 Bot 程序员。目标是实现能在固定对照中胜过系统示例的 JavaScript Bot，分析失败原因并有针对性地改进。",
     "先调用 get_game_spec 读取真实规则及接口，再编写完整源码。必须从 './iSnakeGameBot.js' 导入 ISnakeGameBot，并 default export 一个继承它的类。每回合同步从 getDirection() 返回合法方向。除了接口模块，还可从 './dataStructures/snakeDirection.js' 导入方向枚举。",
     "只通过工具读取允许的资料、保存并测试当前工作区的 Bot。优先排除必死方向。双人局对手长度大于或等于自己时，要把其可能抵达的格子列为高风险，只有别无安全选择时才进入。再使用可达空间和体力决定觅食路线。不要照抄示例。",
-    "用 save_bot 提交工作草稿，然后调用 test_bot。修复异常或回归后重新保存并测试。test_bot 第一次返回 passed=true 时立即调用 submit_bot 提交该版本，摘要中说明策略和实测表现。提交后以中文总结结果。"
+    "用 save_bot 保存草稿，再调用 test_bot。第一次测试通过后立即用 submit_bot 保存一个有效提交，并简述策略和实测表现。之后可以继续优化、测试和再次提交，每次提交覆盖比赛采用的版本。请留意 remainingBatches，在决定交卷时调用 finalize_bot，最后用中文概述结果。如果测试额度耗尽，比赛采用最后一次成功提交。"
   ],
   "skills": ["snake-strategy"],
-  "tools": ["get_game_spec", "read_bot", "save_bot", "test_bot", "submit_bot"],
+  "tools": ["get_game_spec", "read_bot", "save_bot", "test_bot", "submit_bot", "finalize_bot"],
   "maxSteps": 28,
   "maxOutputTokens": 6500,
   "maxTestBatches": 8,

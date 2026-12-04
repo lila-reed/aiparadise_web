@@ -1,4 +1,14 @@
 
+/** 视频鉴赏中的一条视频配置。 */
+interface AIVideo {
+  /** 视频的唯一 ID，供组别和角色引用。 */
+  id: string;
+  /** 视频列表中显示的名称。 */
+  name: string;
+  /** 可嵌入的播放器 URL。 */
+  url: string;
+}
+
 class AIBaseGroup {
   id!: string;
   name!: string;
@@ -7,6 +17,8 @@ class AIBaseGroup {
   imageDirectoryName?: string;
   /** LLM 信息，对应 LLMProviderDefinition.id */
   llmId!: string;
+  /** 该组别共用的视频 ID 列表，对应 AIVideo.id。 */
+  videos!: string[];
 }
 
 /** 定义 AI User 会用到的一些静态基本资料数据，部分数据是显示用的。该数据并不与 AIUserConfig 具有一一对应关系 */
@@ -27,6 +39,8 @@ class AIBaseInfo {
   /** 该 AI 可用的模型列表，应当在 group llm 范围内。不填写则默认可用所有 llm */
   /** todo 不同的 AI 之间的区别不只在于模型，此字段以后可能会扩展 */
   modelList?: string[];
+  /** 该 AI 专属的视频 ID 列表，对应 AIVideo.id。 */
+  videos!: string[];
 }
 
 class AIPersonalityInfo {
@@ -53,4 +67,4 @@ class AIUserConfig {
   systemUid?: string;
 }
 
-export type { AIBaseGroup, AIBaseInfo, AIUserConfig };
+export type { AIBaseGroup, AIBaseInfo, AIUserConfig, AIVideo };

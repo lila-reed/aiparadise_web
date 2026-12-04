@@ -24,15 +24,29 @@
     "outputSchema": { "type": "object", "properties": { "hash": { "type": "string" } }, "required": ["hash"] }
   },
   "test_bot": {
-    "description": "对当前候选运行固定种子的单人测试与双人基准对照，返回胜负、存活回合、豆子和出局原因。",
+    "description": "对当前候选运行固定种子的对照测试，返回对局报告、剩余批次和最近一次成功提交的哈希。已测源码可查阅缓存结果。",
     "handler": "test_bot",
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-    "outputSchema": { "type": "object", "properties": { "passed": { "type": "boolean" }, "report": { "type": "string" } }, "required": ["passed", "report"] }
+    "outputSchema": {
+      "type": "object", "properties": {
+        "passed": { "type": "boolean" }, "report": { "type": "string" },
+        "remainingBatches": { "type": "integer" }, "submittedHash": { "type": "string" }
+      }, "required": ["passed", "report", "remainingBatches"]
+    }
   },
   "submit_bot": {
-    "description": "提交已在最新源码版本上通过单人和双人对照的候选。提交后工作区只读。",
+    "description": "用当前已通过对照测试的源码替换有效提交。之后仍可修改草稿、测试和再次提交。",
     "handler": "submit_bot",
     "inputSchema": { "type": "object", "properties": { "summary": { "type": "string", "minLength": 1, "maxLength": 2000 } }, "required": ["summary"], "additionalProperties": false },
+    "outputSchema": {
+      "type": "object", "properties": { "hash": { "type": "string" }, "remainingBatches": { "type": "integer" } },
+      "required": ["hash", "remainingBatches"]
+    }
+  },
+  "finalize_bot": {
+    "description": "结束任务，并以最后一次成功提交的版本交卷。未提交的草稿不会参与比赛。",
+    "handler": "finalize_bot",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
     "outputSchema": { "type": "object", "properties": { "hash": { "type": "string" } }, "required": ["hash"] }
   }
 }

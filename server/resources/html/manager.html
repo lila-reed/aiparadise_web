@@ -42,6 +42,7 @@
         <button class="ai-detail-tab is-active" data-detail-panel="ai-info-panel" type="button">详细资料</button>
         <button class="ai-detail-tab" data-detail-panel="ai-portrait-panel" type="button">立绘鉴赏</button>
         <button class="ai-detail-tab" data-detail-panel="ai-chibi-panel" type="button">Q 版动画鉴赏</button>
+        <button class="ai-detail-tab" data-detail-panel="ai-video-panel" type="button">视频鉴赏</button>
       </nav>
       <section id="ai-info-panel" class="ai-detail-panel">
         <div class="ai-info-layout">
@@ -59,6 +60,12 @@
         <div class="ai-gallery-layout">
           <div id="ai-chibi-list" class="ai-resource-list" aria-label="Q 版动画列表"></div>
           <div id="ai-chibi-stage" class="ai-resource-stage" aria-live="polite"><p>选择一段动画进行查看</p></div>
+        </div>
+      </section>
+      <section id="ai-video-panel" class="ai-detail-panel" hidden>
+        <div class="ai-gallery-layout">
+          <div id="ai-video-list" class="ai-resource-list" aria-label="视频列表"></div>
+          <div id="ai-video-stage" class="ai-resource-stage"></div>
         </div>
       </section>
       <p id="ai-detail-message" class="ai-detail-message" role="status" aria-live="polite"></p>

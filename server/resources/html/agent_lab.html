@@ -31,7 +31,13 @@
         </aside>
 
         <section class="panel detail" aria-labelledby="detail-title">
-          <div class="detail-header"><div><h2 id="detail-title">任务详情</h2><p id="run-meta" class="muted" hidden></p></div><output id="status" class="status" hidden></output></div>
+          <div class="detail-header">
+            <div><h2 id="detail-title">任务详情</h2><p id="run-meta" class="muted" hidden></p></div>
+            <div class="detail-actions">
+              <output id="status" class="status" hidden></output>
+              <button id="view-agent-input" type="button" aria-haspopup="dialog" aria-controls="agent-input-dialog" hidden>查看 Agent 参数</button>
+            </div>
+          </div>
           <p id="empty" class="muted">选择任务以查看工作记录。</p>
           <section id="logs" aria-labelledby="log-title" hidden>
             <h3 id="log-title">工作记录</h3>
@@ -54,6 +60,14 @@
           </section>
         </section>
       </div>
+      <dialog id="agent-input-dialog" class="panel input-dialog" aria-labelledby="agent-input-title">
+        <div class="detail-header">
+          <h2 id="agent-input-title">Agent 参数</h2>
+          <form method="dialog"><button autofocus>关闭</button></form>
+        </div>
+        <p id="agent-input-status" class="muted" role="status"></p>
+        <pre id="agent-input-json" tabindex="0" aria-label="Agent 参数 JSON" hidden></pre>
+      </dialog>
     </main>
   </body>
 </html>

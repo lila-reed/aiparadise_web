@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { MATCH_MODE, MATCH_OPERATION, PRIMARY_MATCH_SEAT, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
+import type { SnakeRules } from '../../../resources/scripts/common/games/snake01/snake_rules.js';
 import type { SnakeSimulation } from './agent_configuration.js';
 import { UTF8_ENCODING } from './agent_constants.js';
 
@@ -29,6 +30,13 @@ interface MatchResult {
   summary: Record<string, unknown>;
   replay: Record<string, unknown>;
 }
+/** 由比赛调度器验证的参赛者与源码。 */
+interface CompetitionBot extends MatchPlayerIdentity {
+  /** 录像和比赛结果共用的席位 ID。 */
+  playerId: string;
+  /** 从归档读取并核对哈希的提交源码。 */
+  source: string;
+}
 /** Agent 用于迭代和验收的测评结果。 */
 interface BenchmarkResult {
   passed: boolean;
@@ -50,6 +58,12 @@ function benchmarkSnake(source: string, interfaceSource: string, settings: Snake
 function simulateSnake(source: string, interfaceSource: string, settings: SnakeSimulation, mode: MatchMode, seed: number, signal: AbortSignal,
   candidate?: MatchPlayerIdentity): Promise<MatchResult> {
   return execute({ operation: MATCH_OPERATION.match, source, interfaceSource, settings, candidate, match: { seed, mode, seat: PRIMARY_MATCH_SEAT } }, settings, signal);
+}
+
+/** 让所有独立的 Bot 沙箱在一份真实棋盘上执行。 */
+function simulateCompetition(bots: CompetitionBot[], interfaceSource: string, settings: SnakeSimulation,
+  rules: SnakeRules, maxTurns: number, seed: number, signal: AbortSignal): Promise<MatchResult> {
+  return execute({ operation: MATCH_OPERATION.competition, bots, interfaceSource, settings, rules, maxTurns, seed }, settings, signal);
 }
 
 /** 为早期的实验台录像补上可从原任务确认的玩家身份。 */
@@ -99,5 +113,5 @@ function execute<T>(workerData: object, settings: SnakeSimulation, signal: Abort
   });
 }
 
-export { readSnakeSpec, benchmarkSnake, simulateSnake, addSnakeReplayIdentity };
-export type { MatchMode, MatchPlayerIdentity, BenchmarkResult, MatchResult };
+export { readSnakeSpec, benchmarkSnake, simulateSnake, simulateCompetition, addSnakeReplayIdentity };
+export type { MatchMode, MatchPlayerIdentity, BenchmarkResult, MatchResult, CompetitionBot };

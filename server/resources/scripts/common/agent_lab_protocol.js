@@ -3,8 +3,14 @@ export const AGENT_LAB_API = Object.freeze({
   root: "/api/agent-lab",
   options: "options",
   runs: "runs",
+  input: "input",
   source: "source",
   tests: "tests",
+  matches: "matches",
+  history: "history",
+  players: "players",
+  events: "events",
+  replays: "replays",
   offsetParam: "offset",
   afterParam: "after",
 });
@@ -18,6 +24,9 @@ export const AGENT_RUN_STATUS = Object.freeze({
   interrupted: "interrupted",
 });
 
+/** 比赛整体进度，由各参赛任务的状态汇总。 */
+export const COMPETITION_STATUS = Object.freeze({ running: "running", ready: "ready", cancelled: "cancelled" });
+
 /** 实验台持久化的事件类型和页面读取的 Mastra 流事件类型。 */
 export const AGENT_EVENT = Object.freeze({
   queued: "queued",
@@ -27,6 +36,8 @@ export const AGENT_EVENT = Object.freeze({
   benchmarkStart: "benchmark-start",
   benchmark: "benchmark",
   submission: "submission",
+  finalized: "finalized",
+  modelRetry: "model-retry",
   final: "final",
   simulationStart: "simulation-start",
   simulation: "simulation",
@@ -43,7 +54,7 @@ export const AGENT_EVENT = Object.freeze({
 
 /** 模拟接口和对局执行器共用的对局模式、请求类型和种子范围。 */
 export const MATCH_MODE = Object.freeze({ solo: "solo", duel: "duel" });
-export const MATCH_OPERATION = Object.freeze({ benchmark: "benchmark", match: "match" });
+export const MATCH_OPERATION = Object.freeze({ benchmark: "benchmark", match: "match", competition: "competition" });
 export const MAX_MATCH_SEED = 0xffffffff;
 export const PRIMARY_MATCH_SEAT = 0;
 export const MAX_REPLAY_PLAYERS = 12;

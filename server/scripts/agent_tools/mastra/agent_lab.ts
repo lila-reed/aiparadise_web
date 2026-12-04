@@ -8,7 +8,7 @@ import { getAIUserManager } from '../../ai_user/ai_user_manager.js';
 import { getLoginManager, type HTTPResponse } from '../../login/login_manager.js';
 import { getSqliteManager, type AgentRunRow } from '../../sqlite/sqlite_manager.js';
 import { EUserRole, type UserRow } from '../../sqlite/user.data.js';
-import { getLogManager } from '../../utility/log_manager.js';
+import { bindLogRequestId, getLogManager } from '../../utility/log_manager.js';
 import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
 import { getAgentManager, type AgentToolHandler, type GameAgentInput } from './agent_manager.js';
 import { readSnakeSimulation } from './agent_configuration.js';
@@ -287,10 +287,14 @@ class AgentLab {
   /** 停止模型调用与测试，并等待记录落库。 */
   public async stop(): Promise<void> {
     this.shuttingDown = true;
+    this.logger.info(LOG_SOURCE, 'Agent 工作台开始停机', {
+      queuedRunCount: this.pendingRuns.length, activeRunCount: this.activeRuns.size, activeTestCount: this.activeTests,
+    });
     this.shutdownSignal.abort();
     for (const { launch } of this.pendingRuns.splice(0)) launch();
     for (const { controller } of this.activeRuns.values()) controller.abort();
     await Promise.allSettled([...this.activeRuns.values()].map(({ task }) => task));
+    this.logger.info(LOG_SOURCE, 'Agent 工作台停机处理已完成');
   }
 
   /** 返回数据库中的 AI 用户与部署可用性。 */
@@ -429,12 +433,14 @@ class AgentLab {
         [input.id, owner, id, name, input.game, [input.model.provider, input.model.name].join(MODEL_ID_SEPARATOR), username, JSON.stringify(input), record.id]), queued);
       const match = { id: record.id, controller: new AbortController() };
       const jobs = record.players.map(({ input }, index) => new Promise<void>((resolve, reject) => {
-        const launch = () => { void this.launchAgent(input, runtime, agents[index], match).then(resolve, reject); };
+        const launch = bindLogRequestId(() => {
+          void this.launchAgent(input, runtime, agents[index], match).then(resolve, reject);
+        });
         this.pendingRuns.push({ match, launch });
       }));
       void Promise.allSettled(jobs).then(() => this.matchOwners.delete(owner));
-      this.launchPendingRuns();
       this.logger.info(LOG_SOURCE, 'Snake01 比赛已创建', { matchId: record.id, ownerId: owner, playerCount: record.players.length });
+      this.launchPendingRuns();
       return { id: record.id };
     } catch (error) {
       this.matchOwners.delete(owner);
@@ -521,8 +527,8 @@ class AgentLab {
     this.sqlite.createAgentRun(id, owner, user.id, user.nickname, game, model, user.username, JSON.stringify(input));
     this.sqlite.appendAgentEvent(id, AGENT_EVENT.queued, { game, aiUserId, ...profile, task: input.runOptions.taskPrompt });
     this.labOwners.add(owner);
-    void this.launchAgent(input, runtime).finally(() => this.labOwners.delete(owner));
     this.logger.info(LOG_SOURCE, 'Agent 任务已创建', { runId: id, ownerId: owner, game, ...profile });
+    void this.launchAgent(input, runtime).finally(() => this.labOwners.delete(owner));
     return { id };
   }
 
@@ -644,10 +650,12 @@ class AgentLab {
           const issue = classifyAgentRequestFailure(error);
           if (!issue.retryable || attempt >= input.maxRetries || tools.state().finalized) {
             failure = issue.retryable && attempt >= input.maxRetries ? `${issue.message}重试次数已用完。` : issue.message;
+            this.logger.warn(LOG_SOURCE, 'Agent 模型请求失败', { runId: id, attempt: attempt + 1, reason: failure });
             await recordEvent(AGENT_EVENT.error, { message: failure });
             break;
           }
           const delayMs = Math.min(MAX_MODEL_RETRY_DELAY_MS, MODEL_RETRY_DELAY_MS * (2 ** attempt));
+          this.logger.warn(LOG_SOURCE, 'Agent 模型请求将重试', { runId: id, attempt: attempt + 1, delayMs, reason: issue.message });
           await recordEvent(AGENT_EVENT.modelRetry, { attempt: attempt + 1, delayMs, message: `${issue.message}准备重试模型请求。` });
           await delay(delayMs, undefined, { signal });
         }

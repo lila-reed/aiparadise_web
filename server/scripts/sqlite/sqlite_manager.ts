@@ -1,12 +1,19 @@
 ﻿import { createRequire } from 'node:module';
 import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
 import { AGENT_EVENT, AGENT_RUN_STATUS } from '../../resources/scripts/common/agent_lab_protocol.js';
+import { getLogManager } from '../utility/log_manager.js';
+
+/** SQLite 写入语句的结果。 */
+interface SqliteWriteResult {
+  /** 本次语句直接影响的记录数。 */
+  changes: number;
+}
 
 /** SQLite 预编译语句需要的最小操作集合。 */
 interface SqliteStatement {
   get(...parameters: Array<string | number | null>): unknown;
   all(...parameters: Array<string | number>): unknown[];
-  run(...parameters: Array<string | number | null>): unknown;
+  run(...parameters: Array<string | number | null>): SqliteWriteResult;
 }
 
 /** SQLite 连接需要的最小操作集合。 */
@@ -89,6 +96,7 @@ interface AgentMatchRow {
 
 const REQUIRE = createRequire(import.meta.url);
 const SQLITE_DATABASE_CONSTRUCTOR = REQUIRE('better-sqlite3') as SqliteDatabaseConstructor;
+const LOG_SOURCE_FILE = 'sqlite_manager.ts';
 const DEFAULT_USER_GENDER = '女';
 const ENABLE_FOREIGN_KEYS_SQL = 'PRAGMA foreign_keys = ON';
 const CREATE_USERS_TABLE_SQL = `
@@ -209,6 +217,7 @@ const INTERRUPT_AGENT_RUNS_SQL = `
     WHERE status IN (${ACTIVE_AGENT_STATES_SQL});
   COMMIT;
 `;
+const COUNT_LAST_CHANGES_SQL = 'SELECT changes() AS changes';
 
 /** 提供登录功能所需的 SQLite 用户和临时登录 ID 访问接口。 */
 class SqliteManager {
@@ -240,16 +249,19 @@ class SqliteManager {
     if (!agentColumns.some((column) => column.name === AI_USERNAME_COLUMN)) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
     if (!agentColumns.some((column) => column.name === AGENT_INPUT_COLUMN)) this.database.exec(ADD_AGENT_RUN_INPUT_SQL);
     if (!agentColumns.some((column) => column.name === AGENT_MATCH_COLUMN)) this.database.exec(ADD_AGENT_RUN_MATCH_SQL);
+    getLogManager().info(LOG_SOURCE_FILE, 'SQLite 用户和 Agent 任务表已就绪');
   }
 
   /** 确保登录临时 ID 信息表存在。 */
   public initializeLoginSessions(): void {
     this.database.exec(CREATE_LOGIN_SESSIONS_TABLE_SQL);
     const columns = this.database.prepare(CHECK_SESSION_COLUMN_SQL).all() as Array<{ name: string }>;
-    if (!columns.some((column) => column.name === 'last_access_at')) {
+    const migratedLastAccess = !columns.some((column) => column.name === 'last_access_at');
+    if (migratedLastAccess) {
       this.database.exec(ADD_SESSION_LAST_ACCESS_COLUMN_SQL);
     }
-    this.database.exec(BACKFILL_SESSION_LAST_ACCESS_SQL);
+    const { changes } = this.database.prepare(BACKFILL_SESSION_LAST_ACCESS_SQL).run();
+    getLogManager().info(LOG_SOURCE_FILE, 'SQLite 登录会话表已就绪', { migratedLastAccess, backfilledSessionCount: changes });
   }
 
   /** 按登录用户名查找用户；用户不存在时返回 undefined。 */
@@ -280,6 +292,7 @@ class SqliteManager {
     if (user === undefined) {
       throw new Error('Created user could not be loaded from the database');
     }
+    getLogManager().info(LOG_SOURCE_FILE, '用户记录已创建', { userId: user.id, role });
     return user;
   }
 
@@ -295,13 +308,15 @@ class SqliteManager {
 
   /** 删除用户及其全部会话。 */
   public deleteUser(userId: number): void {
-    this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
-    this.database.prepare(DELETE_USER_SQL).run(userId);
+    const { changes: removedSessionCount } = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+    const { changes: removedUserCount } = this.database.prepare(DELETE_USER_SQL).run(userId);
+    getLogManager().info(LOG_SOURCE_FILE, '用户删除操作已完成', { userId, removedUserCount, removedSessionCount });
   }
 
   /** 清除指定用户的全部会话。 */
   public clearUserSessions(userId: number): void {
-    this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+    const { changes: removedSessionCount } = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+    getLogManager().info(LOG_SOURCE_FILE, '用户会话清理操作已完成', { userId, removedSessionCount });
   }
 
   /** 将现有 Token 转移给指定用户。 */
@@ -316,11 +331,14 @@ class SqliteManager {
     this.database.exec(DROP_USERS_TABLE_SQL);
     this.initialize();
     this.initializeLoginSessions();
+    getLogManager().info(LOG_SOURCE_FILE, 'SQLite 数据库已重置');
   }
 
   /** 将上次进程遗留的任务恢复为终态。 */
   public interruptAgentRuns(): void {
     this.database.exec(INTERRUPT_AGENT_RUNS_SQL);
+    const { changes } = this.database.prepare(COUNT_LAST_CHANGES_SQL).get() as SqliteWriteResult;
+    getLogManager().info(LOG_SOURCE_FILE, '遗留 Agent 任务已检查', { finalizedRunCount: changes });
   }
 
   /** 为已校验的游戏和 AI 用户一并保存任务和参数快照。 */
@@ -340,8 +358,10 @@ class SqliteManager {
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
+      getLogManager().error(LOG_SOURCE_FILE, '批量登记 Agent 任务失败，事务已回滚', { runCount: rows.length, error });
       throw error;
     }
+    getLogManager().info(LOG_SOURCE_FILE, 'Agent 任务已批量登记', { runCount: rows.length });
   }
 
   /** 强制限定在发起者的记录中查询。 */
@@ -367,7 +387,9 @@ class SqliteManager {
 
   /** 标记任务为运行中。 */
   public startAgentRun(id: string): void {
-    this.database.prepare(START_AGENT_RUN_SQL).run(id);
+    const { changes } = this.database.prepare(START_AGENT_RUN_SQL).run(id);
+    if (changes > 0) getLogManager().info(LOG_SOURCE_FILE, 'Agent 任务已进入运行状态', { runId: id });
+    else getLogManager().warn(LOG_SOURCE_FILE, 'Agent 任务状态更新未匹配排队记录', { runId: id });
   }
 
   /** 在最终回复前记录已落盘的提交，服务器重启后仍可恢复。 */
@@ -377,7 +399,8 @@ class SqliteManager {
 
   /** 记录任务终态以及已提交源码的哈希。 */
   public finishAgentRun(id: string, status: AgentRunTerminalStatus, result: string | null, hash: string | null, error: string | null): void {
-    this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, id);
+    const { changes } = this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, id);
+    if (changes === 0) getLogManager().warn(LOG_SOURCE_FILE, 'Agent 任务终态更新未匹配活动记录', { runId: id, status });
   }
 
   /** 附加任务记录，用户被删除后不再写入已清理的任务。 */
@@ -418,6 +441,7 @@ class SqliteManager {
   /** 关闭数据库连接。 */
   public close(): void {
     this.database.close();
+    getLogManager().info(LOG_SOURCE_FILE, 'SQLite 数据库连接已关闭');
   }
 }
 

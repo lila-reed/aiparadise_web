@@ -7,12 +7,14 @@ import { createSkill } from '@mastra/core/skills';
 import { createTool, type ToolExecutionContext } from '@mastra/core/tools';
 import { LLMConfig } from '../../llm_apis/config.js';
 import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
+import { getLogManager } from '../../utility/log_manager.js';
 import { loadAgentCatalog, loadGameCatalog, type AgentCatalog, type AgentDefinition, type GameCatalog } from './agent_configuration.js';
 import { AgentsConfig } from './wrappers/agents.config.js';
 import { createMastraAgent } from './wrappers/agents.js';
 
 const MASTRA_CHAT_API = 'chat';
 const ANTHROPIC_MESSAGES_PATH_SUFFIX = '/messages';
+const LOG_SOURCE_FILE = 'agent_manager.ts';
 
 /** 服务端注册的工具实现，输入和返回值由配置中的 Schema 校验。 */
 type AgentToolHandler = (input: unknown, context: ToolExecutionContext) => unknown;
@@ -63,7 +65,11 @@ class AgentManager {
       options.llmConfig ?? LLMConfig.load(),
       options.configUrl && !options.gameConfigUrl ? undefined : loadGameCatalog(options.gameConfigUrl),
     ]);
-    return new AgentManager(catalog, llmConfig, { ...options.toolHandlers }, games);
+    const manager = new AgentManager(catalog, llmConfig, { ...options.toolHandlers }, games);
+    getLogManager().info(LOG_SOURCE_FILE, 'Agent 管理器已就绪', {
+      agentCount: Object.keys(catalog.agents).length, gameCount: games?.games.size ?? 0,
+    });
+    return manager;
   }
 
   /** 提供游戏列表和运行设置，以供工作区管理器使用。 */
@@ -126,13 +132,23 @@ class AgentManager {
   /** 使用已保存的构建参数，并绑定本次任务的模型连接和工具实现。 */
   public async createGameAgent(input: GameAgentInput, handlers: Record<string, AgentToolHandler>): Promise<Agent> {
     const { id, name, instructions, model: selection, skills, tools, defaultOptions, maxRetries } = input;
-    const { model } = this.resolveModel(selection.provider, selection.name);
-    return createMastraAgent(new AgentsConfig({
-      id, name, instructions, model, defaultOptions, maxRetries,
-      mastra: this.mastra,
-      skills: skills.map((skill) => createSkill(skill)),
-      tools: Object.fromEntries(Object.entries(tools).map(([toolId, tool]) => [toolId, this.createConfiguredTool(toolId, tool, handlers)])),
-    }));
+    const logDetails = { runId: id, game: input.game, provider: selection.provider, model: selection.name };
+    try {
+      const { model } = this.resolveModel(selection.provider, selection.name);
+      const agent = await createMastraAgent(new AgentsConfig({
+        id, name, instructions, model, defaultOptions, maxRetries,
+        mastra: this.mastra,
+        skills: skills.map((skill) => createSkill(skill)),
+        tools: Object.fromEntries(Object.entries(tools).map(([toolId, tool]) => [toolId, this.createConfiguredTool(toolId, tool, handlers)])),
+      }));
+      getLogManager().info(LOG_SOURCE_FILE, '游戏 Agent 已构建', logDetails);
+      return agent;
+    } catch (error) {
+      getLogManager().error(LOG_SOURCE_FILE, '构建游戏 Agent 失败', {
+        ...logDetails, errorType: error instanceof Error ? error.name : typeof error,
+      });
+      throw error;
+    }
   }
 
   /** 按 ID 获取或构建 Agent，构建失败后允许重试。 */
@@ -141,8 +157,13 @@ class AgentManager {
     const cached = this.agents.get(agentId);
     if (cached) return cached;
 
-    const pending = this.buildAgent(agentId, this.catalog.agents[agentId]).catch((error: unknown) => {
+    const definition = this.catalog.agents[agentId];
+    const pending = this.buildAgent(agentId, definition).catch((error: unknown) => {
       this.agents.delete(agentId);
+      getLogManager().error(LOG_SOURCE_FILE, '构建 Mastra Agent 失败', {
+        agentId, provider: definition.model.provider, model: definition.model.name,
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
       throw error;
     });
     this.agents.set(agentId, pending);
@@ -198,6 +219,9 @@ class AgentManager {
       },
     }));
     this.mastra.addAgent(agent);
+    getLogManager().info(LOG_SOURCE_FILE, 'Mastra Agent 已注册', {
+      agentId, provider: definition.model.provider, model: definition.model.name, subagentCount: agents.length,
+    });
     return agent;
   }
 

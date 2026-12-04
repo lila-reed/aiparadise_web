@@ -9,6 +9,7 @@ import { getLoginManager } from '../login/login_manager.js';
 import type { HTTPResponse, LoginManager } from '../login/login_manager.js';
 import { getSqliteManager, type SqliteManager } from '../sqlite/sqlite_manager.js';
 import { EUserRole, type UserRow } from '../sqlite/user.data.js';
+import { getLogManager } from '../utility/log_manager.js';
 
 interface AIUserConfiguration {
   constants: {
@@ -47,6 +48,7 @@ interface AIUserListEntry {
 
 const AI_USER_CONFIG: AIUserConfiguration = aiUserConfig;
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
+const LOG_SOURCE_FILE = 'ai_user_manager.ts';
 const AI_USER_GENDERS = new Map([['female', '女'], ['male', '男'], ['other', '其他']]);
 
 /** 管理 AI 基础资料，并提供仅管理员可访问的资料和图片接口。 */
@@ -70,6 +72,9 @@ class AIUserManager {
       }
       this.aiUsers.set(baseInfo.id, new AIUserBase(group, baseInfo));
     }
+    getLogManager().info(LOG_SOURCE_FILE, 'AI 用户资料已加载', {
+      groupCount: Object.keys(AI_USER_CONFIG.ai_groups).length, baseCount: this.aiUsers.size,
+    });
   }
 
   /** 为数据库中的 AI 角色查找基础资料，兼容尚未保存基础资料 ID 的旧角色。 */
@@ -106,6 +111,7 @@ class AIUserManager {
         chibiWaitingPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.chibi_waiting),
       }));
 
+    getLogManager().info(LOG_SOURCE_FILE, '已读取 AI 用户目录', { baseCount: aiUsers.length });
     return this.createResponse(authConfig.successStatusCode, { aiUsers });
   }
 
@@ -126,6 +132,7 @@ class AIUserManager {
 
     const aiUser = this.aiUsers.get(aiUserId);
     if (aiUser === undefined) {
+      getLogManager().warn(LOG_SOURCE_FILE, '创建 AI 用户角色失败，基础资料不存在', { aiBaseId: aiUserId });
       return this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.aiUserNotFoundError });
     }
 
@@ -136,8 +143,10 @@ class AIUserManager {
         aiBaseId: aiUser.base.id,
         avatarPath: this.getResourceUrl(aiUser, AI_USER_CONFIG.constants.icon_images.headicon),
       });
+      getLogManager().info(LOG_SOURCE_FILE, 'AI 用户角色已创建', { aiBaseId: aiUserId, userId: user.id });
       return this.loginManager.createAdminOperationResponse({ user });
-    } catch {
+    } catch (error) {
+      getLogManager().error(LOG_SOURCE_FILE, '创建 AI 用户角色失败', { aiBaseId: aiUserId, error });
       return this.loginManager.createAdminOperationErrorResponse();
     }
   }
@@ -153,6 +162,7 @@ class AIUserManager {
 
     const aiUser = this.aiUsers.get(aiUserId);
     if (aiUser === undefined) {
+      getLogManager().warn(LOG_SOURCE_FILE, '读取 AI 用户资源失败，基础资料不存在', { aiBaseId: aiUserId, resourceType });
       return this.createResponse(authConfig.notFoundStatusCode, { error: authConfig.aiUserNotFoundError });
     }
 
@@ -163,6 +173,9 @@ class AIUserManager {
       key,
       path: this.getResourceUrl(aiUser, relativePath),
     }));
+    getLogManager().info(LOG_SOURCE_FILE, '已读取 AI 用户资源', {
+      aiBaseId: aiUserId, resourceType, resourceCount: resources.length,
+    });
     return this.createResponse(authConfig.successStatusCode, { resources });
   }
 

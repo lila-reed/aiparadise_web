@@ -1,10 +1,11 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { once } = require('node:events');
 const http = require('node:http');
 const path = require('node:path');
 require('tsx/cjs');
 
-const { initializeLogManager, getLogManager } = require('./utility/log_manager.ts');
+const { initializeLogManager, getLogManager, runWithLogRequestId, bindLogRequestId } = require('./utility/log_manager.ts');
 
 const LOG_SOURCE_FILE = 'main.js';
 const MAIN_CONFIG_PATH = '../config/main.json';
@@ -19,6 +20,8 @@ const MAX_PORT = 65535;
 const HTTP_METHOD_GET = 'GET';
 const HTTP_METHOD_HEAD = 'HEAD';
 const HTTP_METHOD_PATCH = 'PATCH';
+const HTTP_HEADER_UPGRADE = 'upgrade';
+const WEBSOCKET_PROTOCOL = 'websocket';
 
 const HTTP_HEADER_ALLOW = 'Allow';
 const HTTP_HEADER_CACHE_CONTROL = 'Cache-Control';
@@ -55,6 +58,49 @@ function sendLoginResponse(response, loginResponse) {
 function parseRequestUrl(request) {
   const requestHost = request.headers.host || LOCALHOST_FALLBACK;
   return new URL(request.url, `${URL_SCHEME_HTTP}${requestHost}`);
+}
+
+/** 记录请求到达、响应结果和提前断开，使用请求编号关联处理过程。 */
+function logHttpRequest(request, response, requestId, requestPath, mainConfig) {
+  const logManager = getLogManager();
+  const startedAt = performance.now();
+  const details = {
+    requestId,
+    method: request.method,
+    path: requestPath,
+    remoteAddress: request.socket.remoteAddress,
+    remotePort: request.socket.remotePort,
+  };
+  logManager.info(LOG_SOURCE_FILE, '收到 HTTP 请求', details);
+  response.once('finish', () => {
+    const statusCode = response.statusCode;
+    const result = { ...details, statusCode, durationMs: Math.round(performance.now() - startedAt) };
+    if (statusCode >= mainConfig.serverErrorStatusCode) logManager.error(LOG_SOURCE_FILE, 'HTTP 响应已发送', result);
+    else if (statusCode >= mainConfig.badRequestStatusCode) logManager.warn(LOG_SOURCE_FILE, 'HTTP 响应已发送', result);
+    else logManager.info(LOG_SOURCE_FILE, 'HTTP 响应已发送', result);
+  });
+  response.once('close', () => {
+    if (response.writableFinished) return;
+    logManager.warn(LOG_SOURCE_FILE, 'HTTP 响应完成前连接已关闭', {
+      ...details,
+      statusCode: response.headersSent ? response.statusCode : undefined,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+  });
+  if (request.headers[HTTP_HEADER_UPGRADE]?.toLowerCase() === WEBSOCKET_PROTOCOL) {
+    logManager.warn(LOG_SOURCE_FILE, '收到 WebSocket 升级请求', { ...details, upgradeAccepted: false });
+  }
+}
+
+/** 发送静态资源或上传文件，并记录读取失败。 */
+function streamResourceFile(filePath, response) {
+  const fileStream = fs.createReadStream(filePath);
+  response.once('close', () => fileStream.destroy());
+  fileStream.once('error', (error) => {
+    getLogManager().error(LOG_SOURCE_FILE, '读取资源文件失败', { filePath, error });
+    response.destroy(error);
+  });
+  fileStream.pipe(response);
 }
 
 async function serveResource(request, response, realResourceRoot, mainConfig) {
@@ -133,12 +179,7 @@ async function serveResource(request, response, realResourceRoot, mainConfig) {
     return;
   }
 
-  const fileStream = fs.createReadStream(requestedPath);
-  fileStream.on('error', (error) => {
-    getLogManager().error(LOG_SOURCE_FILE, 'Failed to stream resource file', { filePath: requestedPath, error });
-    response.destroy(error);
-  });
-  fileStream.pipe(response);
+  streamResourceFile(requestedPath, response);
 }
 
 async function serveUploadedFile(request, response, uploadRoot, requestPath, mainConfig, uploadManager) {
@@ -150,7 +191,10 @@ async function serveUploadedFile(request, response, uploadRoot, requestPath, mai
   let realFilePath;
   try {
     realFilePath = await fs.promises.realpath(filePath);
-  } catch {
+  } catch (error) {
+    if (error.code !== FILE_SYSTEM_ERROR_NOT_FOUND && error.code !== FILE_SYSTEM_ERROR_NOT_DIRECTORY) {
+      getLogManager().warn(LOG_SOURCE_FILE, '解析上传文件路径失败', { error });
+    }
     response.writeHead(mainConfig.notFoundStatusCode).end(mainConfig.notFoundError);
     return;
   }
@@ -164,7 +208,7 @@ async function serveUploadedFile(request, response, uploadRoot, requestPath, mai
     [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[path.extname(realFilePath).toLowerCase()] || mainConfig.defaultContentType,
   });
   if (request.method === HTTP_METHOD_HEAD) response.end();
-  else fs.createReadStream(realFilePath).pipe(response);
+  else streamResourceFile(realFilePath, response);
 }
 
 /** 按顺序初始化服务器组件，并记录当前启动阶段及相关配置。 */
@@ -225,7 +269,6 @@ async function startServer(startup) {
   await fs.promises.mkdir(uploadRoot, { recursive: true });
   initializeUploadManager(uploadRoot);
   const uploadManager = getUploadManager();
-  logManager.info(LOG_SOURCE_FILE, '上传目录已就绪', { uploadRoot });
 
   startup.stage = '初始化停机生命周期管理器';
   startup.details = {};
@@ -257,20 +300,14 @@ async function startServer(startup) {
 
   startup.stage = HTTP_LISTEN_STAGE;
   startup.details = { host: HTTP_LISTEN_HOST, port };
-  const server = http.createServer((request, response) => {
-    let requestUrl;
-    let requestPath;
-    try {
-      requestUrl = parseRequestUrl(request);
-      requestPath = requestUrl.pathname;
-    } catch {
-      response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
-      return;
-    }
+  /** 按已解析的路径分发 HTTP 请求。 */
+  function handleRequest(request, response, requestUrl) {
+    const requestPath = requestUrl.pathname;
+    const requestDetails = { method: request.method, path: requestPath };
 
     if (requestPath === agentLabPath || requestPath.startsWith(`${agentLabPath}/`)) {
       agentLab.handle(request, requestUrl).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        logManager.error(LOG_SOURCE_FILE, AGENT_LAB_REQUEST_FAILURE, { method: request.method, path: requestPath, error });
+        logManager.error(LOG_SOURCE_FILE, AGENT_LAB_REQUEST_FAILURE, { ...requestDetails, error });
         if (!response.headersSent) response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
         else response.destroy();
       });
@@ -294,7 +331,7 @@ async function startServer(startup) {
         }
         return getLoginManager().handleLogoutRequest(request);
       }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
-        getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle login request', { error, method: request.method, url: request.url });
+        logManager.error(LOG_SOURCE_FILE, '处理登录请求失败', { ...requestDetails, error });
         if (!response.headersSent) {
           response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
         } else {
@@ -310,7 +347,7 @@ async function startServer(startup) {
         return;
       }
       getLoginManager().handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle manager login', { error, method: request.method, url: request.url });
+        logManager.error(LOG_SOURCE_FILE, '处理管理员登录请求失败', { ...requestDetails, error });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
       return;
@@ -324,12 +361,16 @@ async function startServer(startup) {
       const shutdownResponse = getAdminOperationManager().handleServerShutdownRequest(request);
       sendLoginResponse(response, shutdownResponse);
       if (shutdownResponse.statusCode === authConfig.successStatusCode) {
-        server.close(() => {
-          getShutdownLifecycleManager().notifyShutdown().catch((error) => {
-            getLogManager().error(LOG_SOURCE_FILE, 'Shutdown lifecycle failed', { error });
+        logManager.info(LOG_SOURCE_FILE, 'HTTP 服务器开始停机');
+        server.close(bindLogRequestId((closeError) => {
+          if (closeError) logManager.error(LOG_SOURCE_FILE, '关闭 HTTP 服务器失败', { error: closeError });
+          getShutdownLifecycleManager().notifyShutdown().then(() => {
+            if (!closeError) logManager.info(LOG_SOURCE_FILE, '服务器停机处理已完成');
+          }).catch((error) => {
+            logManager.error(LOG_SOURCE_FILE, '服务器停机处理失败', { error });
             process.exitCode = 1;
           });
-        });
+        }));
       }
       return;
     }
@@ -347,7 +388,7 @@ async function startServer(startup) {
         return;
       }
       Promise.resolve(profileResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle profile request', { error, method: request.method, url: request.url });
+        logManager.error(LOG_SOURCE_FILE, '处理用户资料请求失败', { ...requestDetails, error });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
       return;
@@ -392,7 +433,7 @@ async function startServer(startup) {
     }
     if (managerResponse !== undefined) {
       Promise.resolve(managerResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle manager request', { error, method: request.method, url: request.url });
+        logManager.error(LOG_SOURCE_FILE, '处理管理员操作请求失败', { ...requestDetails, error });
         if (!response.headersSent) {
           sendLoginResponse(response, getLoginManager().createAdminOperationErrorResponse());
         } else {
@@ -433,11 +474,33 @@ async function startServer(startup) {
       ? serveUploadedFile(request, response, uploadRoot, requestPath, mainConfig, uploadManager)
       : serveResource(request, response, realResourceRoot, mainConfig);
     resourceResponse.catch((error) => {
-      getLogManager().error(LOG_SOURCE_FILE, 'Failed to handle request', { error, method: request.method, url: request.url });
+      logManager.error(LOG_SOURCE_FILE, '处理资源请求失败', { ...requestDetails, error });
       if (!response.headersSent) {
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       } else {
         response.destroy(error);
+      }
+    });
+  }
+
+  const server = http.createServer((request, response) => {
+    const requestId = randomUUID();
+    runWithLogRequestId(requestId, () => {
+      let requestUrl;
+      try {
+        requestUrl = parseRequestUrl(request);
+      } catch {
+        logHttpRequest(request, response, requestId, undefined, mainConfig);
+        response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
+        return;
+      }
+      logHttpRequest(request, response, requestId, requestUrl.pathname, mainConfig);
+      try {
+        handleRequest(request, response, requestUrl);
+      } catch (error) {
+        logManager.error(LOG_SOURCE_FILE, '分发 HTTP 请求失败', { method: request.method, path: requestUrl.pathname, error });
+        if (!response.headersSent) response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+        else response.destroy(error);
       }
     });
   });

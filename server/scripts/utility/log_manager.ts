@@ -1,10 +1,12 @@
 ﻿import { createWriteStream } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, open, rename, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Writable } from 'node:stream';
 import winston from 'winston';
 
 const LOG_SOURCE_FILE = 'log_manager.ts';
+const requestLogContext = new AsyncLocalStorage<string | undefined>();
 type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 type LogMetadata = Record<string, unknown>;
 
@@ -144,6 +146,8 @@ class LogManager {
         ? { name: value.name, message: value.message, code: (value as NodeJS.ErrnoException).code, stack: value.stack }
         : value,
     ]));
+    const requestId = requestLogContext.getStore();
+    if (requestId !== undefined) safeMetadata.requestId ??= requestId;
     this.logger.log(level, message, { ...safeMetadata, source });
   }
 }
@@ -168,4 +172,15 @@ function getLogManager(): LogManager {
   return logManager;
 }
 
-export { initializeLogManager, getLogManager };
+/** 为请求处理及其异步操作产生的日志附加同一个请求编号。 */
+function runWithLogRequestId<T>(requestId: string, handleRequest: () => T): T {
+  return requestLogContext.run(requestId, handleRequest);
+}
+
+/** 保留当前请求编号，供由其他请求或事件触发的延迟操作使用。 */
+function bindLogRequestId<Args extends unknown[], Result>(callback: (...args: Args) => Result): (...args: Args) => Result {
+  const requestId = requestLogContext.getStore();
+  return (...args) => requestLogContext.run(requestId, callback, ...args);
+}
+
+export { initializeLogManager, getLogManager, runWithLogRequestId, bindLogRequestId };

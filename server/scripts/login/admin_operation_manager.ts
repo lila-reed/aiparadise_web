@@ -2,6 +2,9 @@
 import type { LoginManager, HTTPResponse } from './login_manager.js';
 import { getLoginManager } from './login_manager.js'
 import { getSqliteManager, type SqliteManager } from '../sqlite/sqlite_manager.js';
+import { getLogManager } from '../utility/log_manager.js';
+
+const LOG_SOURCE_FILE = 'admin_operation_manager.ts';
 
 /** 处理不直接涉及单个用户账户的管理员操作。 */
 class AdminOperationManager {
@@ -18,10 +21,13 @@ class AdminOperationManager {
   public handleResetDatabaseRequest(request: IncomingMessage): HTTPResponse {
     const deniedResponse = this.loginManager.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
+    const logManager = getLogManager();
+    logManager.warn(LOG_SOURCE_FILE, '管理员已发起数据库重置');
     try {
       this.sqliteManager.resetDatabase();
       return this.loginManager.createAdminOperationResponse({ success: true });
-    } catch {
+    } catch (error) {
+      logManager.error(LOG_SOURCE_FILE, '管理员重置数据库失败', { error });
       return this.loginManager.createAdminOperationErrorResponse();
     }
   }
@@ -30,6 +36,7 @@ class AdminOperationManager {
   public handleServerShutdownRequest(request: IncomingMessage): HTTPResponse {
     const deniedResponse = this.loginManager.authorizeAdminRequest(request);
     if (deniedResponse !== undefined) return deniedResponse;
+    getLogManager().warn(LOG_SOURCE_FILE, '管理员停机请求已获授权');
     return this.loginManager.createAdminOperationResponse({ success: true });
   }
 }
@@ -40,6 +47,7 @@ let adminOperationManager: AdminOperationManager | undefined;
 function initializeAdminOperationManager(): void {
   if (adminOperationManager !== undefined) throw new Error('AdminOperationManager has already been initialized');
   adminOperationManager = new AdminOperationManager();
+  getLogManager().info(LOG_SOURCE_FILE, '管理员操作管理器已就绪');
 }
 
 /** 获取已初始化的管理员操作管理器。 */

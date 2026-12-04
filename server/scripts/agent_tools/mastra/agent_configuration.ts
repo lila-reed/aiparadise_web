@@ -14,6 +14,7 @@ const MAX_SIMULATION_DIMENSION = 50;
 const MAX_SIMULATION_TURNS = 1_000;
 const MIN_BENCHMARK_SEEDS = 2;
 const MAX_BENCHMARK_SEEDS = 10;
+const DEFAULT_MATCHES_PER_TEST = 8;
 const ID_SCHEMA = z.string().regex(AGENT_ID_PATTERN);
 const TEXT_SCHEMA = z.string().trim().min(1);
 const REFERENCES_SCHEMA = z.array(ID_SCHEMA).refine((ids) => new Set(ids).size === ids.length, '引用不能重复');
@@ -153,13 +154,23 @@ const SNAKE_SIMULATION_SCHEMA = z.strictObject({
   benchmarkSeeds: z.array(z.int().nonnegative().max(MAX_MATCH_SEED)).min(MIN_BENCHMARK_SEEDS).max(MAX_BENCHMARK_SEEDS),
 });
 const GAME_SCHEMA = z.strictObject({
+  /** 游戏的展示名称。 */
   name: TEXT_SCHEMA,
+  /** 按顺序提供给游戏 Agent 的系统指令。 */
   instructions: z.array(TEXT_SCHEMA).min(1),
+  /** 游戏允许加载的技能 ID。 */
   skills: REFERENCES_SCHEMA,
+  /** 游戏允许调用的工具 ID。 */
   tools: REFERENCES_SCHEMA,
-  maxSteps: z.int().positive(),
-  maxOutputTokens: z.int().positive(),
-  maxTestBatches: z.int().positive(),
+  /** 每次模型运行的最大步数，0 表示不限。 */
+  maxSteps: z.int().nonnegative(),
+  /** 每次模型请求的输出 Token 上限，0 表示交由模型服务商决定。 */
+  maxOutputTokens: z.int().nonnegative(),
+  /** 每个任务可运行的测试批次，0 表示不限。 */
+  maxTestBatches: z.int().nonnegative(),
+  /** 每批测试的对局数，小于 1 时关闭测试。 */
+  matchesPerTest: z.union([z.int().positive(), z.number().lt(1)]).default(DEFAULT_MATCHES_PER_TEST),
+  /** 由游戏执行器校验的模拟参数。 */
   simulation: z.unknown(),
 });
 const GAME_SKILLS_SCHEMA = z.record(ID_SCHEMA, z.strictObject({ description: TEXT_SCHEMA, instructions: z.array(TEXT_SCHEMA).min(1) }));

@@ -24,6 +24,14 @@ const REPLAY_VERSION_FIELD = 'formatVersion';
 /** 比赛组和单局模拟使用的固定元数据文件名。 */
 type MatchMetadataFile = 'match.json' | 'latest_simulation.json' | 'simulation.json';
 
+/** 一批模拟中单局回放的保存参数。 */
+interface ReplayArtifact {
+  /** 由服务端分配的回放 ID。 */
+  id: string;
+  /** 引擎导出的根级回放数据。 */
+  replay: object;
+}
+
 /** 校验服务器生成的工作区和对局 ID。 */
 function isArtifactId(value: string): boolean {
   return UUID_PATTERN.test(value);
@@ -116,6 +124,20 @@ class AgentWorkspace {
   public async writeReplay(id: string, dataset: object): Promise<void> {
     if (!isArtifactId(id)) throw new Error(INVALID_REPLAY_ID);
     await this.writeArtifact(`${id}${REPLAY_FILE_EXTENSION}`, JSON.stringify(dataset));
+  }
+
+  /** 保存一批新回放，写入失败时清理由本批已创建的文件。 */
+  public async writeReplayBatch(matches: ReplayArtifact[]): Promise<void> {
+    const written: string[] = [];
+    try {
+      for (const { id, replay } of matches) {
+        await this.writeReplay(id, replay);
+        written.push(id);
+      }
+    } catch (error) {
+      await Promise.allSettled(written.map((id) => unlink(join(this.directory, `${id}${REPLAY_FILE_EXTENSION}`))));
+      throw error;
+    }
   }
 
   /** 读取根级录像数据集，兼容早期保存的模拟响应包。 */

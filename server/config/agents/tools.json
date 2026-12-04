@@ -15,7 +15,7 @@
     "outputSchema": { "type": "object", "properties": { "source": { "type": "string" } }, "required": ["source"] }
   },
   "save_bot": {
-    "description": "保存完整 JavaScript 源码到当前工作区的 bot.js，返回版本哈希。每次覆盖后需要重新测试。",
+    "description": "保存完整 JavaScript 源码到当前工作区的 bot.js，返回版本哈希。启用测试时，覆盖后的版本须通过对照才能提交。",
     "handler": "save_bot",
     "inputSchema": {
       "type": "object", "properties": { "source": { "type": "string", "minLength": 1 }, "summary": { "type": "string", "maxLength": 500 } },
@@ -24,22 +24,22 @@
     "outputSchema": { "type": "object", "properties": { "hash": { "type": "string" } }, "required": ["hash"] }
   },
   "test_bot": {
-    "description": "对当前候选运行固定种子的对照测试，返回对局报告、剩余批次和最近一次成功提交的哈希。已测源码可查阅缓存结果。",
+    "description": "对当前候选运行一批固定种子的对照测试，返回全部对局的报告、剩余批次和最近一次成功提交的哈希。剩余批次为 null 表示不限。已测源码可查阅缓存结果。",
     "handler": "test_bot",
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
     "outputSchema": {
       "type": "object", "properties": {
         "passed": { "type": "boolean" }, "report": { "type": "string" },
-        "remainingBatches": { "type": "integer" }, "submittedHash": { "type": "string" }
+        "remainingBatches": { "type": ["integer", "null"] }, "submittedHash": { "type": "string" }
       }, "required": ["passed", "report", "remainingBatches"]
     }
   },
   "submit_bot": {
-    "description": "用当前已通过对照测试的源码替换有效提交。之后仍可修改草稿、测试和再次提交。",
+    "description": "用当前草稿替换有效提交。启用测试时，须先通过对照。之后仍可修改草稿并再次提交。",
     "handler": "submit_bot",
     "inputSchema": { "type": "object", "properties": { "summary": { "type": "string", "minLength": 1, "maxLength": 2000 } }, "required": ["summary"], "additionalProperties": false },
     "outputSchema": {
-      "type": "object", "properties": { "hash": { "type": "string" }, "remainingBatches": { "type": "integer" } },
+      "type": "object", "properties": { "hash": { "type": "string" }, "remainingBatches": { "type": ["integer", "null"] } },
       "required": ["hash", "remainingBatches"]
     }
   },

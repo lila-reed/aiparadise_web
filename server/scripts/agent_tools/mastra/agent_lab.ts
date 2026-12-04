@@ -12,9 +12,9 @@ import { bindLogRequestId, getLogManager } from '../../utility/log_manager.js';
 import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
 import { getAgentManager, type AgentToolHandler, type GameAgentInput } from './agent_manager.js';
 import { readSnakeSimulation } from './agent_configuration.js';
-import { AGENT_TOOL, FILE_NOT_FOUND, UTF8_ENCODING } from './agent_constants.js';
+import { AGENT_TOOL, FILE_NOT_FOUND, UNLIMITED_AGENT_LIMIT, UTF8_ENCODING } from './agent_constants.js';
 import { AgentWorkspace, hashSource, isArtifactId } from './agent_workspace.js';
-import { addSnakeReplayIdentity, benchmarkSnake, readSnakeSpec, simulateCompetition, simulateSnake, type CompetitionBot, type MatchMode, type MatchPlayerIdentity } from './snake_simulation.js';
+import { addSnakeReplayIdentity, benchmarkSnake, readSnakeSpec, simulateCompetition, simulateSnake, type BenchmarkResult, type CompetitionBot, type MatchMode, type MatchPlayerIdentity } from './snake_simulation.js';
 import { SnakeMatchArchive, type SnakeMatchRecord } from './snake_match_archive.js';
 import { classifyAgentRequestFailure } from './agent_request_failure.js';
 
@@ -63,13 +63,15 @@ const AGENT_LAB_MESSAGE = {
   unknownAiUser: '数据库中没有该 AI 用户',
   stopped: '服务器正在停止，Agent 任务已中断',
   timedOut: 'Agent 任务达到运行时限',
-  noSubmission: 'Agent 已停止，尚未提交通过对照的 Bot',
+  noSubmission: 'Agent 已停止，尚未提交 Bot',
+  noPassedSubmission: 'Agent 已停止，尚未提交通过对照的 Bot',
   executionFailed: 'Agent 执行失败，请查看工作记录',
   noDraft: '工作区还没有候选 Bot',
   benchmarkUnavailable: '测试额度已用完',
+  testsDisabled: '当前游戏已关闭测试',
   finalized: '该选手已交卷',
   noTestedSubmission: '测试额度已用完，且未提交通过测试的 Bot',
-  benchmarkRequired: '请先让当前版本通过单人和双人对照',
+  benchmarkRequired: '请先让当前版本通过对照测试',
   missingSubmission: '此任务尚未提交 Bot',
   testsFull: '对局执行器忙，请稍后重试',
   activeTest: '你已有正在模拟的对局',
@@ -123,7 +125,7 @@ function summarizeAgentEvent(event: { id: number; type: string; created_at: stri
     case AGENT_EVENT.modelRetry:
     case AGENT_EVENT.status: return text(data.message);
     case AGENT_EVENT.final: return text(data.error || data.message || (data.status === AGENT_RUN_STATUS.completed ? '选手已完成提交。' : '任务结束。'));
-    case AGENT_EVENT.submission: return text('已保存通过测试的提交。');
+    case AGENT_EVENT.submission: return text(data.tested === false ? '已保存提交。' : '已保存通过测试的提交。');
     case AGENT_EVENT.finalized: return text('选手已确认交卷。');
   }
 }
@@ -143,7 +145,8 @@ function createSnakeRuntime(input: unknown) {
       const spec = await readSnakeSpec();
       return { ...spec, rules: `${spec.rules}${LLM_CONSTANTS.text.separator}${BENCHMARK_RULES_HEADING}\n${JSON.stringify({ width, height, maximumHealth, beanHealthRestore, healthCostPerTurn, maxTurns })}` };
     },
-    benchmark: (source: string, api: string, signal: AbortSignal) => benchmarkSnake(source, api, settings, signal),
+    benchmark: (source: string, api: string, matchesPerTest: number, signal: AbortSignal) =>
+      benchmarkSnake(source, api, settings, matchesPerTest, signal),
     simulate: (source: string, api: string, mode: MatchMode, seed: number, signal: AbortSignal, candidate: MatchPlayerIdentity) =>
       simulateSnake(source, api, settings, mode, seed, signal, candidate),
     simulateMatch: (bots: CompetitionBot[], api: string, rules: SnakeRules, turns: number, seed: number, signal: AbortSignal) =>
@@ -307,7 +310,7 @@ class AgentLab {
         return { id: user.id, name: user.nickname, available: false, reason: (error as Error).message };
       }
     });
-    const games = [...this.catalog.games].map(([id, game]) => ({ id, name: game.name }));
+    const games = [...this.catalog.games].map(([id, { name, matchesPerTest }]) => ({ id, name, matchesPerTest }));
     return { aiUsers, games };
   }
 
@@ -583,7 +586,9 @@ class AgentLab {
   /** 运行 Agent 并保存流式工具、消息和终态。 */
   private async runAgent(input: GameAgentInput, runtime: GameRuntime, shutdownSignal: AbortSignal, matchWorkspace?: AgentWorkspace,
     matchSignal?: AbortSignal) {
-    const { id, runOptions: { taskPrompt, runTimeoutMs, maxTestBatches } } = input;
+    const { id, runOptions } = input;
+    const { taskPrompt, runTimeoutMs, matchesPerTest } = runOptions;
+    const testsEnabled = matchesPerTest >= 1;
     const signal = AbortSignal.any([shutdownSignal, AbortSignal.timeout(runTimeoutMs), ...(matchSignal ? [matchSignal] : [])]);
     let submitted: { hash: string; summary: string } | undefined;
     let finalText = '';
@@ -604,7 +609,7 @@ class AgentLab {
       this.sqlite.startAgentRun(id);
       await recordEvent(AGENT_EVENT.running, {});
       const workspace = matchWorkspace ?? await this.openWorkspace(id, true);
-      const tools = this.createTools(id, runtime, workspace, maxTestBatches, signal,
+      const tools = this.createTools(id, runtime, workspace, runOptions, signal,
         (value) => {
           this.sqlite.saveAgentSubmission(id, value.hash, value.summary);
           submitted = value;
@@ -615,7 +620,8 @@ class AgentLab {
         signal.throwIfAborted();
         const { remainingBatches, hasDraft } = tools.state();
         const prompt = attempt === 0 ? taskPrompt : `${taskPrompt}\n\n模型请求在之前中断，请继续同一任务。`
-          + `剩余测试批次：${remainingBatches}。${hasDraft ? '已有草稿，请先使用 read_bot 查看。' : ''}`
+          + (testsEnabled ? `剩余测试批次：${remainingBatches ?? '不限'}。` : `${AGENT_LAB_MESSAGE.testsDisabled}。`)
+          + (hasDraft ? '已有草稿，请先使用 read_bot 查看。' : '')
           + (submitted ? '已有有效提交，可以继续优化或直接交卷。' : '尚无有效提交，请优先得到可提交的版本。');
         try {
           const stream = await agent.stream(prompt, {
@@ -624,7 +630,7 @@ class AgentLab {
               const state = tools.state();
               if (state.finalized) return { toolChoice: LLM_CONSTANTS.toolChoice.none };
               const toolName = !submitted && state.readyToSubmit ? AGENT_TOOL.submitBot
-                : submitted && !state.readyToSubmit && state.remainingBatches === 0 ? AGENT_TOOL.finalizeBot : undefined;
+                : submitted && !state.readyToSubmit && state.budgetExhausted ? AGENT_TOOL.finalizeBot : undefined;
               if (toolName) return { activeTools: [toolName], toolChoice: { type: LLM_CONSTANTS.role.tool, toolName } };
             },
           });
@@ -641,8 +647,9 @@ class AgentLab {
           await tools.drain();
           signal.throwIfAborted();
           const state = tools.state();
-          if (!submitted) failure = state.remainingBatches ? AGENT_LAB_MESSAGE.noSubmission : AGENT_LAB_MESSAGE.noTestedSubmission;
-          usedLastSubmission = Boolean(submitted && !state.finalized && state.remainingBatches === 0);
+          if (!submitted) failure = !testsEnabled ? AGENT_LAB_MESSAGE.noSubmission
+            : state.budgetExhausted ? AGENT_LAB_MESSAGE.noTestedSubmission : AGENT_LAB_MESSAGE.noPassedSubmission;
+          usedLastSubmission = Boolean(submitted && !state.finalized && state.budgetExhausted);
           break;
         } catch (error) {
           await tools.drain();
@@ -669,7 +676,7 @@ class AgentLab {
     const status = submitted ? AGENT_RUN_STATUS.completed
       : shutdownSignal.aborted || matchSignal?.aborted ? AGENT_RUN_STATUS.interrupted : AGENT_RUN_STATUS.failed;
     const result = submitted ? [submitted.summary, finalText].filter(Boolean).join(LLM_CONSTANTS.text.separator) : finalText || null;
-    const notice = submitted && failure ? `${failure}已保留最后一次通过测试的提交。` : failure;
+    const notice = submitted && failure ? `${failure}已保留最后一次${testsEnabled ? '通过测试的' : ''}提交。` : failure;
     const message = usedLastSubmission ? '测试额度已用完，已采用最后一次通过测试的提交。' : undefined;
     try { await recordEvent(AGENT_EVENT.final, { status, result, hash: submitted?.hash, error: notice, message }); }
     finally { this.sqlite.finishAgentRun(id, status, result, submitted?.hash ?? null, submitted ? null : failure); }
@@ -678,11 +685,13 @@ class AgentLab {
   }
 
   /** 确保写入、评测和提交按顺序操作同一个源码版本。 */
-  private createTools(id: string, runtime: GameRuntime, workspace: AgentWorkspace, maxBatches: number, signal: AbortSignal,
+  private createTools(id: string, runtime: GameRuntime, workspace: AgentWorkspace, runOptions: GameAgentInput['runOptions'], signal: AbortSignal,
     onSubmit: (result: { hash: string; summary: string }) => void,
     recordEvent: RecordAgentEvent) {
+    const { matchesPerTest, maxTestBatches } = runOptions;
+    const testsEnabled = matchesPerTest >= 1;
     let queue = Promise.resolve();
-    const tested = new Map<string, { passed: boolean; report: string }>();
+    const tested = new Map<string, BenchmarkResult>();
     let draftHash: string | undefined;
     let submittedHash: string | undefined;
     let finalized = false;
@@ -693,8 +702,9 @@ class AgentLab {
     }
     /** 让 Agent 在每一步看到当前工作区的有效版本和预算。 */
     function state() {
-      return { finalized, remainingBatches: maxBatches - batches, hasDraft: draftHash !== undefined,
-        readyToSubmit: draftHash !== undefined && draftHash !== submittedHash && tested.get(draftHash)?.passed === true };
+      const remainingBatches = !testsEnabled ? 0 : maxTestBatches === UNLIMITED_AGENT_LIMIT ? null : maxTestBatches - batches;
+      return { finalized, remainingBatches, budgetExhausted: testsEnabled && remainingBatches === 0, hasDraft: draftHash !== undefined,
+        readyToSubmit: draftHash !== undefined && draftHash !== submittedHash && (!testsEnabled || tested.get(draftHash)?.passed === true) };
     }
     /** 串行工具函数，并把安全的错误信息写入任务记录。 */
     const tool = <T>(name: string, work: (input: unknown) => Promise<T>): AgentToolHandler => (input) => {
@@ -716,7 +726,7 @@ class AgentLab {
       [AGENT_TOOL.readBot]: tool(AGENT_TOOL.readBot, async () => ({ source: await workspace.readDraft() })),
       [AGENT_TOOL.saveBot]: tool(AGENT_TOOL.saveBot, async (input) => {
         requireOpen();
-        if (state().readyToSubmit && !submittedHash) throw new Error('当前草稿已通过测试，请先提交这个版本。');
+        if (testsEnabled && state().readyToSubmit && !submittedHash) throw new Error('当前草稿已通过测试，请先提交这个版本。');
         const { source, summary } = WRITE_SCHEMA.parse(input);
         const hash = await workspace.writeDraft(source);
         draftHash = hash;
@@ -726,16 +736,17 @@ class AgentLab {
       }),
       [AGENT_TOOL.testBot]: tool(AGENT_TOOL.testBot, async () => {
         requireOpen();
+        if (!testsEnabled) throw new Error(AGENT_LAB_MESSAGE.testsDisabled);
         const source = await workspace.readDraft();
         const hash = hashSource(source);
         const previous = tested.get(hash);
         if (previous) return { ...previous, remainingBatches: state().remainingBatches, submittedHash };
-        if (batches >= maxBatches) return { passed: false, report: AGENT_LAB_MESSAGE.benchmarkUnavailable, remainingBatches: 0, submittedHash };
+        if (state().budgetExhausted) return { passed: false, report: AGENT_LAB_MESSAGE.benchmarkUnavailable, remainingBatches: 0, submittedHash };
         const { botInterface } = await runtime.readSpec();
         const result = await this.withBenchmarkSlot(signal, async () => {
           batches++;
-          await recordEvent(AGENT_EVENT.benchmarkStart, { hash, batch: batches });
-          try { return await runtime.benchmark(source, botInterface, signal); }
+          await recordEvent(AGENT_EVENT.benchmarkStart, { hash, batch: batches, matchesPerTest });
+          try { return await runtime.benchmark(source, botInterface, matchesPerTest, signal); }
           catch (error) { return { passed: false, report: (error as Error).message }; }
         });
         tested.set(hash, result);
@@ -747,13 +758,13 @@ class AgentLab {
         requireOpen();
         const source = await workspace.readDraft();
         const hash = hashSource(source);
-        if (!tested.get(hash)?.passed) throw new Error(AGENT_LAB_MESSAGE.benchmarkRequired);
+        if (testsEnabled && !tested.get(hash)?.passed) throw new Error(AGENT_LAB_MESSAGE.benchmarkRequired);
         const { summary } = SUMMARY_SCHEMA.parse(input);
         await workspace.writeFinal(source);
         signal.throwIfAborted();
         onSubmit({ hash, summary });
         submittedHash = hash;
-        await recordEvent(AGENT_EVENT.submission, { hash, summary });
+        await recordEvent(AGENT_EVENT.submission, { hash, summary, tested: testsEnabled });
         this.logger.info(LOG_SOURCE, 'Agent 已保存有效提交', { runId: id, hash });
         return { hash, remainingBatches: state().remainingBatches };
       }),
@@ -811,26 +822,39 @@ class AgentLab {
     return next;
   }
 
-  /** 模拟已提交的 Bot 并记录可重新下载的结果。 */
+  /** 批量模拟已提交的 Bot，并为每一局保存可下载的回放。 */
   private async runManualTest(run: AgentRunRow, mode: MatchMode, seed = randomInt(MATCH_SEED_RANGE)) {
     if (this.manualTests.has(run.owner_id)) throw new AgentLabError(HTTP_STATUS.conflict, AGENT_LAB_MESSAGE.activeTest);
     const runtime = this.games.get(run.game);
-    if (!runtime) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.noExecutor);
+    const config = this.catalog.games.get(run.game);
+    if (!runtime || !config) throw new AgentLabError(HTTP_STATUS.badRequest, AGENT_LAB_MESSAGE.noExecutor);
+    const { matchesPerTest } = config;
+    if (matchesPerTest < 1) throw new AgentLabError(HTTP_STATUS.forbidden, AGENT_LAB_MESSAGE.testsDisabled);
     this.manualTests.add(run.owner_id);
     try {
       const { workspace, source } = await this.readSubmission(run);
       const { botInterface } = await runtime.readSpec();
       const id = randomUUID();
-      this.sqlite.appendAgentEvent(run.id, AGENT_EVENT.simulationStart, { id, mode, seed });
-      this.logger.info(LOG_SOURCE, '用户发起 Bot 模拟', { runId: run.id, testId: id, mode, seed });
+      this.sqlite.appendAgentEvent(run.id, AGENT_EVENT.simulationStart, { id, mode, seed, matchesPerTest });
+      this.logger.info(LOG_SOURCE, '用户发起 Bot 模拟', { runId: run.id, testId: id, mode, seed, matchesPerTest });
       const candidate = this.getReplayIdentity(run);
-      const result = await this.withTestSlot(() => runtime.simulate(source, botInterface, mode, seed,
-        AbortSignal.timeout(this.catalog.settings.runTimeoutMs), candidate));
-      const payload = { id, mode, seed, ...result };
-      await workspace.writeReplay(id, result.replay);
-      this.sqlite.appendAgentEvent(run.id, AGENT_EVENT.simulation, { id, mode, seed, summary: result.summary });
-      this.logger.info(LOG_SOURCE, '用户 Bot 模拟已结束', { runId: run.id, testId: id, mode, seed });
-      return payload;
+      const matches = await this.withTestSlot(async () => {
+        const signal = AbortSignal.any([this.shutdownSignal.signal, AbortSignal.timeout(this.catalog.settings.runTimeoutMs)]);
+        const results = [];
+        let matchSeed = seed;
+        for (let index = 0; index < matchesPerTest; index++) {
+          const matchId = index === 0 ? id : randomUUID();
+          const result = await runtime.simulate(source, botInterface, mode, matchSeed, signal, candidate);
+          results.push({ id: matchId, mode, seed: matchSeed, ...result });
+          matchSeed = (matchSeed + 1) % MATCH_SEED_RANGE;
+        }
+        return results;
+      });
+      await workspace.writeReplayBatch(matches);
+      const summaries = matches.map(({ id, mode, seed, summary }) => ({ id, mode, seed, summary }));
+      this.sqlite.appendAgentEvent(run.id, AGENT_EVENT.simulation, { ...summaries[0], matches: summaries });
+      this.logger.info(LOG_SOURCE, '用户 Bot 模拟已结束', { runId: run.id, testId: id, mode, seed, matchesPerTest });
+      return { ...matches[0], matches };
     } catch (error) {
       this.sqlite.appendAgentEvent(run.id, AGENT_EVENT.simulationError, { mode, seed, message: (error as Error).message });
       this.logger.warn(LOG_SOURCE, '用户 Bot 模拟失败', { runId: run.id, mode, seed, reason: (error as Error).message });

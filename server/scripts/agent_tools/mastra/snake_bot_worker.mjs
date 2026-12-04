@@ -24,6 +24,7 @@ const STARTING_DIRECTIONS = [SnakeDirection.right, SnakeDirection.left];
 const SECONDARY_MATCH_SEAT = 1;
 const FIRST_BOT_PLAYER_NUMBER = 1;
 const INITIAL_SNAKE_LENGTH = 1;
+const BENCHMARK_SOLO_SHARE = 0.5;
 const REQUIRED_DUEL_WIN_SHARE = 0.5;
 const MAX_WORKER_ERROR_LENGTH = 700;
 const REPLAY_EXPORT_MARGIN_MS = 1500;
@@ -305,16 +306,26 @@ function runCompetition(quickJS, { bots, interfaceSource, settings, rules, maxTu
 
 /** 用相同种子比较单人局，并在双人局中轮换座位。 */
 function benchmark(quickJS, data) {
-  const seeds = data.settings.benchmarkSeeds;
-  const solo = seeds.map(seed => {
+  const { settings: { benchmarkSeeds }, matchesPerTest } = data;
+  const soloCount = Math.floor(matchesPerTest * BENCHMARK_SOLO_SHARE);
+  const duelCount = matchesPerTest - soloCount;
+  const solo = [];
+  const duel = [];
+  /** 优先使用配置中的种子，再从最后一个种子向后取值。 */
+  const seedAt = (index) => benchmarkSeeds[index]
+    ?? (benchmarkSeeds.at(-1) + index - benchmarkSeeds.length + 1) % RANDOM_SCALE;
+  for (let index = 0; index < soloCount; index++) {
+    const seed = seedAt(index);
     const args = { seed, mode: MATCH_MODE.solo, seat: PRIMARY_MATCH_SEAT };
     const candidate = runMatch(quickJS, data, args, false).summary;
     const baseline = runMatch(quickJS, { ...data, source: null }, args, false).summary;
-    return { seed, candidate: candidate.players[0], baseline: baseline.players[0], eliminated: candidate.eliminations[CANDIDATE] };
-  });
-  const duel = seeds.map((seed, index) => runMatch(quickJS, data, {
-    seed, mode: MATCH_MODE.duel, seat: index % STARTING_DIRECTIONS.length,
-  }, false).summary);
+    solo.push({ seed, candidate: candidate.players[0], baseline: baseline.players[0], eliminated: candidate.eliminations[CANDIDATE] });
+  }
+  for (let index = 0; index < duelCount; index++) {
+    duel.push(runMatch(quickJS, data, {
+      seed: seedAt(index), mode: MATCH_MODE.duel, seat: index % STARTING_DIRECTIONS.length,
+    }, false).summary);
+  }
   const wins = duel.filter(match => match.winner === CANDIDATE).length;
   const losses = duel.filter(match => match.winner === BASELINE).length;
   const survivalAdvantage = solo.reduce((sum, { candidate, baseline }) => sum + candidate.survivalTurns - baseline.survivalTurns, 0);

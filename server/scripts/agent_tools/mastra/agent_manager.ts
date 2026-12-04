@@ -9,6 +9,7 @@ import { LLMConfig } from '../../llm_apis/config.js';
 import { LLM_CONSTANTS } from '../../llm_apis/constants.js';
 import { getLogManager } from '../../utility/log_manager.js';
 import { loadAgentCatalog, loadGameCatalog, type AgentCatalog, type AgentDefinition, type GameCatalog } from './agent_configuration.js';
+import { AGENT_TOOL, UNLIMITED_AGENT_LIMIT } from './agent_constants.js';
 import { AgentsConfig } from './wrappers/agents.config.js';
 import { createMastraAgent } from './wrappers/agents.js';
 
@@ -96,6 +97,11 @@ class AgentManager {
     if (!game) throw new Error(`不支持的游戏：${gameId}`);
     const { modelId, modelSettings } = this.resolveModelSelection(identity.provider, identity.model);
     const { providerOptions, modelMaxRetries, taskPrompt, runTimeoutMs } = catalog.settings;
+    const { maxTestBatches, matchesPerTest } = game;
+    const testsEnabled = matchesPerTest >= 1;
+    const testInstructions = testsEnabled
+      ? `保存草稿后调用 test_bot，每批测试 ${matchesPerTest} 局。第一次通过后立即调用 submit_bot。remainingBatches 为 null 表示批次不限，为 0 表示额度已用完。`
+      : '本任务已关闭测试。用 save_bot 保存草稿后直接调用 submit_bot 提交。';
     return {
       /** 当前任务对应的 Agent ID。 */
       id: identity.id,
@@ -106,14 +112,16 @@ class AgentManager {
       /** 模型服务商和实际选择的模型 ID。 */
       model: { provider: identity.provider, name: modelId },
       /** 完整的系统指令。 */
-      instructions: game.instructions.join(LLM_CONSTANTS.text.separator),
+      instructions: [...game.instructions, testInstructions].join(LLM_CONSTANTS.text.separator),
       /** 按配置顺序提供的技能。 */
       skills: game.skills.map((name) => {
         const { description, instructions } = catalog.skills[name];
         return { name, description, instructions: instructions.join(LLM_CONSTANTS.text.separator) };
       }),
       /** 以工具 ID 为键的工具定义及 JSON Schema。 */
-      tools: Object.fromEntries(game.tools.map((id) => [id, catalog.tools[id]])),
+      tools: Object.fromEntries(game.tools
+        .filter((id) => testsEnabled || catalog.tools[id].handler !== AGENT_TOOL.testBot)
+        .map((id) => [id, catalog.tools[id]])),
       /** 传给 Mastra 的默认运行参数。 */
       defaultOptions: {
         maxSteps: game.maxSteps,
@@ -125,7 +133,7 @@ class AgentManager {
       /** 模型请求的重试上限。 */
       maxRetries: modelMaxRetries,
       /** 实验台传入的任务提示和运行预算。 */
-      runOptions: { taskPrompt, runTimeoutMs, maxTestBatches: game.maxTestBatches },
+      runOptions: { taskPrompt, runTimeoutMs, maxTestBatches, matchesPerTest },
     };
   }
 
@@ -135,8 +143,15 @@ class AgentManager {
     const logDetails = { runId: id, game: input.game, provider: selection.provider, model: selection.name };
     try {
       const { model } = this.resolveModel(selection.provider, selection.name);
+      const { maxSteps, modelSettings: { maxOutputTokens, ...sampling }, providerOptions } = defaultOptions;
       const agent = await createMastraAgent(new AgentsConfig({
-        id, name, instructions, model, defaultOptions, maxRetries,
+        id, name, instructions, model, maxRetries,
+        defaultOptions: {
+          // 显式传入停止条件，避免 Mastra 在省略 maxSteps 时使用默认步数。
+          ...(maxSteps === UNLIMITED_AGENT_LIMIT ? { stopWhen: () => false } : { maxSteps }),
+          modelSettings: maxOutputTokens === UNLIMITED_AGENT_LIMIT ? sampling : { ...sampling, maxOutputTokens },
+          providerOptions,
+        },
         mastra: this.mastra,
         skills: skills.map((skill) => createSkill(skill)),
         tools: Object.fromEntries(Object.entries(tools).map(([toolId, tool]) => [toolId, this.createConfiguredTool(toolId, tool, handlers)])),

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AddressInfo } from 'node:net';
-import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE, MATCH_MODE, SNAKE01_MATCH } from '../../resources/scripts/common/agent_lab_protocol.js';
+import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE, MATCH_MODE, MAX_MATCH_SEED, SNAKE01_MATCH } from '../../resources/scripts/common/agent_lab_protocol.js';
 import { initializeAIUserManager } from '../ai_user/ai_user_manager.js';
 import { AgentLab } from '../agent_tools/mastra/agent_lab.js';
 import { initializeAgentManager, getAgentManager } from '../agent_tools/mastra/agent_manager.js';
@@ -122,27 +122,32 @@ async function run(): Promise<void> {
     const serializer = new NativeJsonSerializer();
     const testsPath = `${route}/${AGENT_LAB_API.tests}`;
     for (const mode of Object.values(MATCH_MODE)) {
-      const simulation = await fetchApi(testsPath, { mode, seed });
+      const simulation = await fetchApi(testsPath, { mode, seed: MAX_MATCH_SEED });
       assert.equal(simulation.status, HTTP_STATUS.ok);
-      const match = await simulation.json();
-      assert.ok(match.replay.turns.length > 0);
-      assert.equal(match.replay.players.length, mode === MATCH_MODE.solo ? 1 : 2);
-      const [candidate, baseline] = match.replay.players;
-      assert.equal(candidate.username, ai.username);
-      assert.equal(candidate.nickname, ai.nickname);
-      if (baseline) assert.equal(baseline.username, SNAKE01_MATCH.systemBotUsername);
-      const download = await fetchApi(`${testsPath}/${match.id}`);
-      assert.equal(download.status, HTTP_STATUS.ok);
-      const saved = await download.text();
-      assert.deepEqual(JSON.parse(saved), match.replay);
-      const dataset = SnakeReplayDataset.fromJson(saved, serializer);
-      const playback = SnakeGame.createReplay(dataset);
-      playback.start();
-      for (let turn = 0; turn < dataset.turnCount; turn++) playback.advanceTurn();
-      assert.equal(playback.turnCount, match.replay.turnCount);
-      assert.equal(playback.isReplayFinished, true);
-      assert.equal(playback.isGameOver, match.replay.isGameOver);
-      console.log(`通过：${mode} 模拟及回放 JSON 下载（${match.replay.turnCount} 回合）。`);
+      const { matches, ...first } = await simulation.json();
+      assert.equal(matches.length, config.matchesPerTest);
+      assert.deepEqual(first, matches[0]);
+      for (const [index, match] of matches.entries()) {
+        assert.equal(match.seed, (MAX_MATCH_SEED + index) % (MAX_MATCH_SEED + 1));
+        assert.ok(match.replay.turns.length > 0);
+        assert.equal(match.replay.players.length, mode === MATCH_MODE.solo ? 1 : 2);
+        const [candidate, baseline] = match.replay.players;
+        assert.equal(candidate.username, ai.username);
+        assert.equal(candidate.nickname, ai.nickname);
+        if (baseline) assert.equal(baseline.username, SNAKE01_MATCH.systemBotUsername);
+        const download = await fetchApi(`${testsPath}/${match.id}`);
+        assert.equal(download.status, HTTP_STATUS.ok);
+        const saved = await download.text();
+        assert.deepEqual(JSON.parse(saved), match.replay);
+        const dataset = SnakeReplayDataset.fromJson(saved, serializer);
+        const playback = SnakeGame.createReplay(dataset);
+        playback.start();
+        for (let turn = 0; turn < dataset.turnCount; turn++) playback.advanceTurn();
+        assert.equal(playback.turnCount, match.replay.turnCount);
+        assert.equal(playback.isReplayFinished, true);
+        assert.equal(playback.isGameOver, match.replay.isGameOver);
+      }
+      console.log(`通过：一批 ${matches.length} 局 ${mode} 模拟，均可下载和播放。`);
     }
     console.log('通过：DeepSeek 实际读取规则、写入 Bot、评测并提交，任务归属与工作记录可查询。');
   } finally {

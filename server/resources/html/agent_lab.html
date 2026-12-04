@@ -49,12 +49,12 @@
             <details><summary>查看源代码</summary><pre id="source"></pre></details>
             <form id="simulate" class="simulate">
               <label for="mode">模拟方式<select id="mode"></select></label>
-              <label for="seed">种子<input id="seed" type="number" min="0" placeholder="随机"></label>
+              <label for="seed">起始种子<input id="seed" type="number" min="0" placeholder="随机"></label>
               <button id="simulate-button">运行模拟</button>
             </form>
             <section id="match" aria-labelledby="match-title" hidden>
               <h3 id="match-title">对局结果</h3>
-              <a id="download" download>下载完整对局 JSON</a>
+              <ul id="replay-downloads"></ul>
               <pre id="match-json"></pre>
             </section>
           </section>

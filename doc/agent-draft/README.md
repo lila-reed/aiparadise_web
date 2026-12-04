@@ -9,7 +9,7 @@
 | 配置项 | 用途 | 文件 |
 | --- | --- | --- |
 | 全局运行配置 | `games` 声明已接入的游戏。其余字段控制任务提示 `taskPrompt`、模型重试、服务商选项、运行超时、任务与测试并发、工作区名称、源码大小和 HTTP 分页。 | [mastra_agents.json](../../server/config/mastra_agents.json) |
-| 游戏配置 | 每个游戏 ID 对应 `agents/games/<gameId>.json`。`instructions` 是按顺序拼接的文本段落，`skills` 和 `tools` 是 ID 列表。`maxSteps`、`maxOutputTokens`、`maxTestBatches` 分别限制模型步骤、模型输出和评测批次。`simulation` 由对应的对局适配器校验。 | [snake01.json](../../server/config/agents/games/snake01.json) |
+| 游戏配置 | 每个游戏 ID 对应 `agents/games/<gameId>.json`。`instructions` 是按顺序拼接的文本段落，`skills` 和 `tools` 是 ID 列表。`maxSteps`、`maxOutputTokens`、`maxTestBatches` 分别限制模型步骤、单次模型请求的输出和评测批次，设为 `0` 时项目不施加对应上限。`matchesPerTest` 指定每批的参赛 Bot 对局数，缺省为 `8`，小于 `1` 时关闭工具评测和实验台模拟。`simulation` 由对应的对局适配器校验。 | [snake01.json](../../server/config/agents/games/snake01.json) |
 | 技能目录 | 按技能 ID 配置说明和指令段落。创建 Agent 时按游戏指定的顺序拼接技能指令，并用 Mastra 的 `createSkill` 装配。 | [skills.json](../../server/config/agents/skills.json) |
 | 工具目录 | 按工具 ID 配置说明、`handler`、`inputSchema` 和 `outputSchema`。两个 Schema 使用对象型 JSON Schema，装配时通过 `z.fromJSONSchema` 转为工具的 Zod Schema。 | [tools.json](../../server/config/agents/tools.json) |
 | AI 用户资料 | SQLite 中角色为 `EUserRole.AIAgent` 的用户通过 `ai_base_id` 关联基础资料。资料组的 `llmId` 指向模型服务商，`modelList` 可限制可用模型。 | [ai_user.json](../../server/config/ai_user.json) |
@@ -30,13 +30,13 @@
 | `get_game_spec` | 处理器 ID 为 `read_game_spec`。返回规则、评测配置摘要、Bot 接口源码及基准 Bot 源码。 |
 | `read_bot` | 读取当前任务的草稿 `bot.js`。 |
 | `save_bot` | 接收完整源码和摘要，原子写入 `bot.js` 并返回源码哈希。 |
-| `test_bot` | 对当前源码运行固定种子的单人、双人对照，返回报告和剩余测试批次。同一哈希复用本任务中的评测结果。 |
-| `submit_bot` | 核对当前源码哈希与已通过评测的版本是否一致，保存提交并更新 `final_bot.js`。可继续优化并替换有效提交。 |
+| `test_bot` | 对当前源码运行一批固定种子的对照，返回每局报告和剩余测试批次。不限批次时 `remainingBatches` 为 `null`。同一哈希复用本任务中的评测结果。 |
+| `submit_bot` | 保存提交并更新 `final_bot.js`。启用测试时，当前源码须通过评测。关闭测试时可直接提交。 |
 | `finalize_bot` | 以最后一次成功提交的版本交卷。 |
 
 - 工具由 `AgentLab.createTools()` 按任务绑定并串行执行。候选首次通过评测后，Agent 会被引导先保存一份有效提交。结束任务时，即使测试额度已用完，也会采用最后一次成功提交。 [agent_lab.ts](../../server/scripts/agent_tools/mastra/agent_lab.ts)
 - 任务文件位于 `.bin/<workspaceDirectory>/<runId>/`，默认目录名为 `agent_workspaces`。工具通过服务端指定的固定文件名访问产物，工作区校验标识、真实路径、文件类型和大小。模型读取的游戏资料限于规则、接口和基准示例，游戏引擎由宿主执行。 [agent_workspace.ts](../../server/scripts/agent_tools/mastra/agent_workspace.ts) · [Snake01 规则](../snake01-rules.md) · [Bot 接口](../../server/resources/scripts/common/games/snake01/iSnakeGameBot.js) · [基准 Bot](../../server/resources/scripts/common/games/snake01/snakeGameBotExample.js)
-- 宿主在 Worker 中运行真实引擎，候选 Bot 在 QuickJS 中执行。沙箱通过模块白名单提供接口及适配模块，并限制加载时间、单回合时间、内存和栈。评测通过条件为单人局累计存活回合达到基准，双人局胜场多于负场且至少赢得一半对局。 [snake_simulation.ts](../../server/scripts/agent_tools/mastra/snake_simulation.ts) · [snake_bot_worker.mjs](../../server/scripts/agent_tools/mastra/snake_bot_worker.mjs)
+- 宿主在 Worker 中运行真实引擎，候选 Bot 在 QuickJS 中执行。沙箱通过模块白名单提供接口及适配模块，并限制加载时间、单回合时间、内存和栈。对照测试将指定局数分给单人和双人，奇数时多安排一局双人对照。单人局累计存活回合须达到基准，双人局胜场须多于负场且至少赢得一半。单人基准数据来自同一种子的系统 Bot。 [snake_simulation.ts](../../server/scripts/agent_tools/mastra/snake_simulation.ts) · [snake_bot_worker.mjs](../../server/scripts/agent_tools/mastra/snake_bot_worker.mjs)
 
 ## 查询、持久化与回放
 
@@ -49,7 +49,7 @@
 | `GET /runs/:id?after=...` | 读取任务状态及指定事件 ID 后的工作记录。 |
 | `GET /runs/:id/input` | 返回 `{ input, recorded }`，用于页面的「查看 Agent 参数」。 |
 | `GET /runs/:id/source` | 读取已完成任务的源码和提交哈希。 |
-| `POST /runs/:id/tests` | 对已提交源码进行模拟，接收 `mode`（`solo` 或 `duel`）和可选的 `seed`，返回摘要和回放。 |
+| `POST /runs/:id/tests` | 对已提交源码进行批量模拟，接收 `mode`（`solo` 或 `duel`）和可选的起始 `seed`。种子逐局递增，达到最大值后从 `0` 开始。`matches` 返回每局摘要和回放，响应根级保留首局字段供现有客户端使用。 |
 | `GET /runs/:id/tests/:testId` | 下载可交给 Snake01 回放入口的 JSON 数据集。 |
 | `GET /matches/history?offset=...` | 分页列出当前发起者的比赛。 |
 | `GET /matches/:id/players/:runId?after=...` | 增量读取比赛页的简略记事，用 `nextAfter` 继续查询。原始记录使用该路径下的 `/events`。 |

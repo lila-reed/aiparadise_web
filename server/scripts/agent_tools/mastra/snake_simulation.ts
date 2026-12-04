@@ -50,8 +50,9 @@ async function readSnakeSpec() {
 }
 
 /** 用固定种子运行候选评测。 */
-function benchmarkSnake(source: string, interfaceSource: string, settings: SnakeSimulation, signal: AbortSignal): Promise<BenchmarkResult> {
-  return execute({ operation: MATCH_OPERATION.benchmark, source, interfaceSource, settings }, settings, signal);
+function benchmarkSnake(source: string, interfaceSource: string, settings: SnakeSimulation, matchesPerTest: number,
+  signal: AbortSignal): Promise<BenchmarkResult> {
+  return execute({ operation: MATCH_OPERATION.benchmark, source, interfaceSource, settings, matchesPerTest }, settings, signal);
 }
 
 /** 运行一次页面发起的模拟对局并导出引擎录像。 */

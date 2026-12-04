@@ -5,7 +5,7 @@
   "maxConcurrentRuns": 3,
   "maxConcurrentTests": 3,
   "maxSourceBytes": 48000,
-  "taskPrompt": "请读取所选游戏资料，在本任务工作区实现并测试 Bot。首次通过测试后立即保存有效提交，再按剩余测试额度优化；准备交卷时调用交卷工具。",
+  "taskPrompt": "请读取所选游戏资料，在本任务工作区实现 Bot，按系统指令保存有效提交。准备交卷时调用交卷工具。",
   "modelMaxRetries": 1,
   "providerOptions": { "deepseek": { "thinking": { "type": "disabled" } } },
   "http": {

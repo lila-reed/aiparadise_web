@@ -39,10 +39,11 @@ const view = {
   agentInputStatus: element('agent-input-status'), agentInputJson: element('agent-input-json'),
   result: element('result'), deliverable: element('deliverable'), launch: element('launch'), source: element('source'),
   simulate: element('simulate'), simulateButton: element('simulate-button'), mode: element('mode'), seed: element('seed'),
-  match: element('match'), matchJson: element('match-json'), download: element('download'),
+  match: element('match'), matchJson: element('match-json'), replayDownloads: element('replay-downloads'),
 };
 const { notice, aiUser, game, events } = view;
 const sourceDetails = view.source.parentElement;
+const matchesPerTestByGame = new Map();
 view.seed.max = String(MAX_MATCH_SEED);
 view.mode.replaceChildren(new Option('单人测试', MATCH_MODE.solo), new Option('双人测试 · 对阵系统 Bot', MATCH_MODE.duel));
 let selected;
@@ -62,10 +63,17 @@ function runPath(id, ...segments) {
   return [RUNS_PATH, id, ...segments].join('/');
 }
 
-/** 为历史记录或当前结果设置同样的对局下载链接。 */
-function setReplayDownload(link, runId, replayId) {
-  link.href = `${AGENT_LAB_API.root}${runPath(runId, AGENT_LAB_API.tests, replayId)}`;
-  link.download = `${SNAKE01_MATCH.gameId}-${replayId}${REPLAY_FILE_EXTENSION}`;
+/** 为历史记录和当前结果生成每局的下载链接。 */
+function showReplayDownloads(list, runId, matches) {
+  list.replaceChildren(...matches.map(({ id, seed }, index) => {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = `${AGENT_LAB_API.root}${runPath(runId, AGENT_LAB_API.tests, id)}`;
+    link.download = `${SNAKE01_MATCH.gameId}-${id}${REPLAY_FILE_EXTENSION}`;
+    link.textContent = `下载第 ${index + 1} 局回放（种子 ${seed}）`;
+    item.append(link);
+    return item;
+  }));
 }
 
 /** 判断任务状态是否还需要轮询。 */
@@ -108,6 +116,7 @@ function updateLaunch() {
 async function loadOptions() {
   const data = await api(OPTIONS_PATH);
   aiUser.replaceChildren(new Option('选择 AI 用户', ''));
+  for (const { id, matchesPerTest } of data.games) matchesPerTestByGame.set(id, matchesPerTest);
   game.replaceChildren(...data.games.map((entry) => new Option(entry.name, entry.id)));
   for (const user of data.aiUsers) {
     const option = new Option(user.available ? `${user.name} · ${user.model}` : `${user.name}（不可用）`, user.id);
@@ -168,10 +177,9 @@ function appendEvent(event) {
   body.textContent = typeof text === 'string' ? text : JSON.stringify(data, null, JSON_INDENT);
   if (typeof text === 'string') lastText = { type, node: body };
   if (type === AGENT_EVENT.simulation && data.id) {
-    const link = document.createElement('a');
-    setReplayDownload(link, selected, data.id);
-    link.textContent = '下载此对局 JSON';
-    row.append(link);
+    const list = document.createElement('ul');
+    showReplayDownloads(list, selected, data.matches ?? [data]);
+    row.append(list);
   }
   details.append(heading, body);
   row.prepend(details);
@@ -201,6 +209,9 @@ async function refreshRun(id) {
     view.result.textContent = [run.result, run.error].filter(Boolean).join('\n\n');
     view.result.hidden = !view.result.textContent;
     view.deliverable.hidden = run.status !== AGENT_RUN_STATUS.completed;
+    const matchesPerTest = matchesPerTestByGame.get(run.game) ?? 1;
+    view.simulate.hidden = matchesPerTest < 1;
+    view.simulateButton.textContent = `运行 ${matchesPerTest} 局模拟`;
     const running = isRunActive(run.status);
     if (running) active = true;
     else if (active) await loadRuns();
@@ -318,8 +329,9 @@ view.simulate.addEventListener('submit', async (event) => {
   try {
     const data = await api(runPath(id, AGENT_LAB_API.tests), { mode: view.mode.value, ...(seed === '' ? {} : { seed: Number(seed) }) });
     if (selected !== id) return;
-    view.matchJson.textContent = JSON.stringify(data.summary, null, JSON_INDENT);
-    setReplayDownload(view.download, id, data.id);
+    const matches = data.matches ?? [data];
+    view.matchJson.textContent = JSON.stringify(matches.map(({ summary }) => summary), null, JSON_INDENT);
+    showReplayDownloads(view.replayDownloads, id, matches);
     view.match.hidden = false;
     showNotice();
   } catch (error) { if (selected === id) showNotice(error.message); }

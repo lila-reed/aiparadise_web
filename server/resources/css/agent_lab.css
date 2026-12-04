@@ -53,8 +53,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 #runs button[aria-current="true"] { border-color: var(--accent); background: #deefe6; }
 #more-runs { margin-top: 0.75rem; }
 #events { min-height: 8rem; max-height: 24rem; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
-#events li { border-bottom: 1px solid #e5eee8; padding: 0.55rem 0.75rem; }
-#events li:last-child { border-bottom: 0; }
+#events > li { border-bottom: 1px solid #e5eee8; padding: 0.55rem 0.75rem; }
+#events > li:last-child { border-bottom: 0; }
 #events summary { cursor: pointer; overflow-wrap: anywhere; }
 pre { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f7f4; border-radius: 7px; padding: 0.65rem; max-height: 30rem; overflow: auto; }
 #deliverable, #match, .simulate { margin-top: 1rem; }

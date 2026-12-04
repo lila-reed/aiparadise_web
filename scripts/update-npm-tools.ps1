@@ -46,14 +46,17 @@ $packages = @(
     @('@mastra/auth',''),
     @('@mastra/memory',''),
     @('@mastra/libsql',''),
+    @('@mastra/pg',''),
+    @('@mastra/cloudflare',''),
     @('@mastra/elysia',''),
     @('@mastra/mcp',''),
     @('@mastra/mcp-apps-components',''),
     @('@mastra/server',''),
-    @('@mastra/client',''),
+    #@('@mastra/client',''),
     @('ai',''),
     @('llamaindex','--allow-scripts=tree-sitter'),
-    @('@llamaindex/workflow','')
+    @('@llamaindex/workflow',''),
+    @('node-modules-inspector', '')
 )
 
 $env:PATH = "$nodeHome;$env:PATH"

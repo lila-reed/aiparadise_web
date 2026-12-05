@@ -56,7 +56,7 @@
     "snake-programmer": {
       "name": "贪吃蛇 Bot 程序员",
       "description": "读取用例并委派规则审查，汇总结果。",
-      "model": { "provider": "deepseek" },
+      "model": { "provider": "deepseek", "name": "deepseek-flash" },
       "instructions": ["snake_role", "smoke_task"],
       "skills": ["snake-wall-review"],
       "tools": ["get_game_spec"],
@@ -71,7 +71,7 @@
     "snake-reviewer": {
       "name": "贪吃蛇规则审查员",
       "description": "接收固定用例，计算目标横坐标并使用规则校验工具检查是否撞墙。",
-      "model": { "provider": "deepseek" },
+      "model": { "provider": "deepseek", "name": "deepseek-flash" },
       "instructions": ["review_role", "wall_rule"],
       "tools": ["review_snake_move"],
       "maxRetries": 1,

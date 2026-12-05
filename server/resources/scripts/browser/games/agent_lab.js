@@ -1,5 +1,6 @@
 import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE,
   MATCH_MODE, MAX_MATCH_SEED, REPLAY_FILE_EXTENSION, SNAKE01_MATCH } from '../../common/agent_lab_protocol.js';
+import { initializeUserBar, renderUserBar } from '../auth/user-bar.js';
 
 const OPTIONS_PATH = `/${AGENT_LAB_API.options}`;
 const RUNS_PATH = `/${AGENT_LAB_API.runs}`;
@@ -32,7 +33,7 @@ const EVENT_LABEL = {
 };
 const element = (id) => document.getElementById(id);
 const view = {
-  notice: element('notice'), login: element('login'), aiUser: element('ai-user'), game: element('game'), start: element('start'),
+  notice: element('notice'), aiUser: element('ai-user'), game: element('game'), start: element('start'),
   availability: element('availability'), runs: element('runs'), noRuns: element('no-runs'), moreRuns: element('more-runs'),
   empty: element('empty'), logs: element('logs'), events: element('events'), runMeta: element('run-meta'), status: element('status'),
   viewAgentInput: element('view-agent-input'), agentInputDialog: element('agent-input-dialog'),
@@ -87,7 +88,7 @@ async function api(path, body) {
     method: HTTP_METHOD.post, headers: { 'Content-Type': JSON_MEDIA_TYPE }, body: JSON.stringify(body),
   });
   if (result.status === HTTP_STATUS.unauthorized) {
-    view.login.hidden = false;
+    renderUserBar();
     aiUser.disabled = true;
     game.disabled = true;
     view.start.disabled = true;
@@ -342,6 +343,7 @@ view.simulate.addEventListener('submit', async (event) => {
   }
 });
 
+await initializeUserBar();
 try {
   const [, runs] = await Promise.all([loadOptions(), loadRuns()]);
   if (runs.length) selectRun(runs[0].id, runs[0].status);

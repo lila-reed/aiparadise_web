@@ -1,4 +1,4 @@
-import { chatCompletion, type ChatMessage } from './common.js';
+import { CHAT_ROLE, chatCompletion, type ChatMessage } from './common.js';
 import type { MemoryConfig } from './memory.config.js';
 
 /** 将最近的历史消息与新问题一起提交给模型，模拟多轮对话记忆。 */
@@ -6,9 +6,9 @@ async function runWithMemory(config: MemoryConfig, prompt: string, history: Chat
   if (!config.instructions) throw new Error('Memory instructions are required');
   if (!Number.isInteger(config.maxHistory) || config.maxHistory < 0) throw new Error('Memory maxHistory must be a non-negative integer');
   const messages: ChatMessage[] = [
-    { role: 'system', content: config.instructions },
+    { role: CHAT_ROLE.system, content: config.instructions },
     ...history.slice(-config.maxHistory),
-    { role: 'user', content: prompt },
+    { role: CHAT_ROLE.user, content: prompt },
   ];
   return chatCompletion(config, messages);
 }

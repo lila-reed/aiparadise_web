@@ -1,6 +1,7 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { SubagentsConfig } from './subagents.config.js';
 import type { ModelConnectionConfig } from './common.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
 
 type SubagentsRunConfig = ModelConnectionConfig & {
   agents: Array<{ id: string; instructions: string }>;
@@ -29,13 +30,13 @@ async function delegateToSubagents(
   const agents = config.agents;
 
   const results = await Promise.all(agents.map(agent => chatCompletion(config, [
-    { role: 'system', content: agent.instructions },
-    { role: 'user', content: task },
+    { role: CHAT_ROLE.system, content: agent.instructions },
+    { role: CHAT_ROLE.user, content: task },
   ])));
 
   const summary = await chatCompletion(config, [
-    { role: 'system', content: config.synthesisInstructions },
-    { role: 'user', content: results.join('\n---\n') },
+    { role: CHAT_ROLE.system, content: config.synthesisInstructions },
+    { role: CHAT_ROLE.user, content: results.join(WRAPPER_PROMPTS.subagentResultSeparator) },
   ]);
 
   return { results, summary };

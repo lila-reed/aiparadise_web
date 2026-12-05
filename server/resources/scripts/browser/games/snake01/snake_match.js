@@ -11,6 +11,8 @@ const DEFAULT_AVATAR = '/image/auth/head.png';
 const POLL_MS = 1000;
 const MAX_POLL_DELAY_MS = 8000;
 const READ_TIMEOUT_MS = 15000;
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
 const STATUS_LABELS = {
   [AGENT_RUN_STATUS.queued]: '排队中',
   [AGENT_RUN_STATUS.running]: '编写中',
@@ -18,6 +20,7 @@ const STATUS_LABELS = {
   [AGENT_RUN_STATUS.failed]: '未提交',
   [AGENT_RUN_STATUS.interrupted]: '已中断',
 };
+const ARCHIVED_RULES_LABEL = '历史规则';
 const MATCH_LABELS = {
   [COMPETITION_STATUS.running]: '编写中',
   [COMPETITION_STATUS.ready]: '可模拟',
@@ -27,8 +30,10 @@ const MATCH_LABELS = {
 const element = (id) => document.getElementById(id);
 const view = {
   rules: element('match-rules'), editRules: element('edit-rules'), ruleDialog: element('rule-dialog'),
+  ruleConfiguration: element('match-rule-configuration'),
   ruleForm: element('rule-form'), ruleError: element('rule-error'), ruleFields: element('rule-fields'),
   roster: element('match-roster'), emptyRoster: element('empty-roster'), editRoster: element('edit-roster'),
+  countdownTemplate: element('agent-countdown-template'),
   rosterDialog: element('roster-dialog'), rosterForm: element('roster-form'), draftRoster: element('draft-roster'),
   emptyDraft: element('empty-draft'), rosterError: element('roster-error'), eligibleAgent: element('eligible-agent'),
   addAgent: element('add-agent'), start: element('start-match'), simulate: element('simulate-match'),
@@ -48,7 +53,9 @@ const logs = new Map();
 let replay;
 let rules;
 let maxTurns;
-let defaultMaxTurns;
+let ruleConfigurations = new Map();
+let selectedConfiguration;
+let customRules = false;
 let eligible = [];
 let roster = [];
 let draft = [];
@@ -147,6 +154,15 @@ async function loadHistory(reset = false) {
 
 /** 显示规则及模拟回合上限。 */
 function renderRules() {
+  const options = [...ruleConfigurations.values()].map(({ id, name }) =>
+    new Option(matchId && id === selectedConfiguration?.id ? selectedConfiguration.name : name, id));
+  if ((matchId || baseMatchId) && !ruleConfigurations.has(selectedConfiguration?.id)) {
+    const archived = new Option(selectedConfiguration?.name ?? ARCHIVED_RULES_LABEL, selectedConfiguration?.id ?? '');
+    archived.disabled = true;
+    options.unshift(archived);
+  }
+  view.ruleConfiguration.replaceChildren(...options);
+  view.ruleConfiguration.value = selectedConfiguration?.id ?? '';
   const fields = SNAKE_RULE_FIELDS.map(({ key, label }) => [label, rules[key]]);
   fields.push(['模拟回合上限', maxTurns]);
   view.rules.replaceChildren(...fields.flatMap(([label, value]) => {
@@ -158,7 +174,34 @@ function renderRules() {
   }));
 }
 
-/** 创建相同的选手头像和昵称行，弹窗可另附移除按钮。 */
+/** 从目录载入规则和回合上限作为新比赛的初始设置。 */
+function selectRuleConfiguration(configuration) {
+  selectedConfiguration = configuration;
+  rules = configuration.rules;
+  maxTurns = configuration.maxTurns;
+  customRules = false;
+}
+
+/** 根据当前席位的服务端读数显示余量和暂停状态。 */
+function renderCountdown(row, player) {
+  const { countdown, status } = player;
+  const existing = row.querySelector('.agent-countdown');
+  if (countdown?.remainingMs == null) {
+    existing?.remove();
+    return;
+  }
+  const timer = existing ?? view.countdownTemplate.content.firstElementChild.cloneNode(true);
+  const [time, label] = timer.children;
+  const seconds = Math.ceil(countdown.remainingMs / MS_PER_SECOND);
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE);
+  time.dateTime = `PT${seconds}S`;
+  time.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds % SECONDS_PER_MINUTE).padStart(2, '0')}`;
+  label.textContent = seconds === 0 ? '已到时' : status === AGENT_RUN_STATUS.queued ? '待开始'
+    : !isActive(player) ? '已停止' : countdown.paused ? '已暂停' : '';
+  if (!existing) row.append(timer);
+}
+
+/** 创建选手头像和昵称行，比赛期间附倒计时，弹窗可附移除按钮。 */
 function rosterRow(player, remove) {
   const row = document.createElement('li');
   const avatar = document.createElement('img');
@@ -168,6 +211,7 @@ function rosterRow(player, remove) {
   const name = document.createElement('span');
   name.textContent = player.name;
   row.append(avatar, name);
+  renderCountdown(row, player);
   if (remove) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -246,8 +290,11 @@ function renderControls() {
   const completed = roster.filter(({ status }) => status === AGENT_RUN_STATUS.completed).length;
   const editable = Boolean(rules) && !matchId && !launching;
   view.editRules.disabled = view.editRoster.disabled = !editable;
+  view.ruleConfiguration.disabled = !editable;
   const hasUnavailablePlayers = !matchId && roster.some((player) => !eligible.some(({ id }) => player.id === id));
-  view.start.disabled = !editable || roster.length === 0 || hasUnavailablePlayers;
+  const invalidConfiguration = editable && selectedConfiguration && !ruleConfigurations.has(selectedConfiguration.id);
+  const ruleIssue = editable && findSnakeRuleError(rules, roster.length);
+  view.start.disabled = !editable || roster.length === 0 || hasUnavailablePlayers || Boolean(invalidConfiguration || ruleIssue);
   view.simulate.disabled = matchStatus !== COMPETITION_STATUS.ready || simulating;
   view.newMatch.hidden = !matchId || active || launching;
   view.newMatch.disabled = simulating;
@@ -258,7 +305,8 @@ function renderControls() {
   if (launching) view.status.textContent = '正在创建比赛…';
   else if (simulating) view.status.textContent = '正在模拟比赛…';
   else if (!matchId) view.status.textContent = hasUnavailablePlayers ? '部分原参赛选手已不可用，请在参赛选手选择中更换或移除。'
-    : roster.length ? '选手已就绪，可以开始比赛。' : '请先选择参赛选手。';
+    : invalidConfiguration ? '历史规则配置已不可用，请选择一项当前规则。'
+    : ruleIssue?.message ?? (roster.length ? '选手已就绪，可以开始比赛。' : '请先选择参赛选手。');
   else if (matchStatus === COMPETITION_STATUS.cancelled) view.status.textContent = active ? '比赛已取消，正在结束其他选手的任务。' : '比赛已取消。';
   else if (active) view.status.textContent = `已提交 ${completed} / ${roster.length}，Agent 正在编写 Bot。`;
   else if (!roster.length) view.status.textContent = '正在读取比赛记录…';
@@ -411,6 +459,8 @@ async function refreshMatch() {
     const firstRead = logs.size === 0;
     rules = data.rules;
     maxTurns = data.maxTurns;
+    selectedConfiguration = data.configuration;
+    customRules = false;
     roster = data.players;
     matchStatus = data.status;
     cancellation = data.cancellation;
@@ -423,7 +473,7 @@ async function refreshMatch() {
       renderRules();
       renderRoster();
       if (!replay.hasStarted) replay.resetReplay(rules.width, rules.height);
-    }
+    } else roster.forEach((player, index) => renderCountdown(view.roster.children[index], player));
     if (data.simulation && (!simulation || data.simulation.createdAt > simulation.createdAt)) {
       simulation = data.simulation;
       renderSimulation();
@@ -511,7 +561,7 @@ async function openMatch(id) {
 function prepareNewMatch(fromHistory) {
   baseMatchId = fromHistory ? matchId : undefined;
   roster = fromHistory ? roster.map(({ id, name, avatarPath }) => ({ id, name, avatarPath })) : [];
-  if (!fromHistory) maxTurns = defaultMaxTurns;
+  if (!fromHistory) selectRuleConfiguration(ruleConfigurations.values().next().value);
   resetMatchView();
   setMatchId(null);
   renderHistory();
@@ -520,6 +570,16 @@ function prepareNewMatch(fromHistory) {
   renderControls();
   replay.resetReplay(rules.width, rules.height);
 }
+
+view.ruleConfiguration.addEventListener('change', () => {
+  const configuration = ruleConfigurations.get(view.ruleConfiguration.value);
+  if (!configuration) return;
+  baseMatchId = undefined;
+  selectRuleConfiguration(configuration);
+  renderRules();
+  renderControls();
+  if (!replay.hasStarted) replay.resetReplay(rules.width, rules.height);
+});
 
 view.editRules.addEventListener('click', () => {
   for (const [key, input] of Object.entries(ruleInputs)) input.value = rules[key];
@@ -537,6 +597,7 @@ view.ruleForm.addEventListener('submit', (event) => {
     return;
   }
   rules = values;
+  customRules = true;
   renderRules();
   if (!replay.hasStarted) replay.resetReplay(rules.width, rules.height);
   view.ruleDialog.close();
@@ -594,7 +655,10 @@ view.start.addEventListener('click', async () => {
   view.error.textContent = '';
   renderControls();
   try {
-    const { id } = await (await request(MATCH_API, { rules, aiUserIds: roster.map((player) => player.id), baseMatchId })).json();
+    const { id } = await (await request(MATCH_API, {
+      configId: selectedConfiguration?.id, rules: customRules ? rules : undefined,
+      aiUserIds: roster.map((player) => player.id), baseMatchId,
+    })).json();
     await openMatch(id);
   } catch (error) { view.error.textContent = error.message; }
   finally {
@@ -641,14 +705,14 @@ async function initialize() {
     window.location.replace(LOGIN_PAGE_PATH);
     return;
   }
-  renderUserBar(user, true);
+  renderUserBar(user);
   replay = new SnakeReplayPage();
   replay.resetReplay();
   element('clear-replay').addEventListener('click', () => replay.resetReplay(rules?.width, rules?.height));
   try {
     const data = await (await request(MATCH_API)).json();
-    rules = data.defaults;
-    defaultMaxTurns = maxTurns = data.maxTurns;
+    ruleConfigurations = new Map(data.configurations.map((configuration) => [configuration.id, configuration]));
+    selectRuleConfiguration(ruleConfigurations.values().next().value);
     eligible = data.aiUsers;
     renderRules();
     replay.resetReplay(rules.width, rules.height);
@@ -662,4 +726,5 @@ async function initialize() {
   }
 }
 
+renderUserBar();
 void initialize();

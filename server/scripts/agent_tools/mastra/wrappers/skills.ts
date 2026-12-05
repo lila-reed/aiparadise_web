@@ -1,5 +1,7 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { SkillsConfig } from './skills.config.js';
+import { renderAgentText } from '../agent_text.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
 
 /** 将选定技能说明合并进系统提示，再根据提示生成回复。 */
 async function runWithSkills(config: SkillsConfig, prompt: string, skillNames?: string[]): Promise<string> {
@@ -9,8 +11,9 @@ async function runWithSkills(config: SkillsConfig, prompt: string, skillNames?: 
     throw new Error('Every skill must provide a name and instructions');
   }
   const skills = config.skills.filter(s => !skillNames || skillNames.includes(s.name));
-  const instructions = [config.baseInstructions, ...skills.map(s => `Skill ${s.name}: ${s.instructions}`)].join('\n');
-  return chatCompletion(config, [{ role: 'system', content: instructions }, { role: 'user', content: prompt }]);
+  const skillInstructions = skills.map(({ name, instructions }) => renderAgentText(WRAPPER_PROMPTS.skill, { name, instructions }));
+  const instructions = [config.baseInstructions, ...skillInstructions].join('\n');
+  return chatCompletion(config, [{ role: CHAT_ROLE.system, content: instructions }, { role: CHAT_ROLE.user, content: prompt }]);
 }
 
 /** 将配置转换为 Mastra 原生 inline skills，可传入 Agent 的 skills 选项。 */

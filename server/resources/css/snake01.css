@@ -27,79 +27,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  padding: 28px 18px 40px;
-}
-
-.user-bar {
-  width: calc(100% + 36px);
-  margin: -28px -18px 24px;
-  padding: 12px 18px;
-  border-bottom: 1px solid #d5dfd4;
-  background: #fff;
-  box-shadow: 0 4px 16px rgb(34 61 43 / 5%);
-}
-
-.user-bar-content {
-  display: flex;
-  width: min(100%, 1260px);
-  min-height: 38px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 auto;
-}
-
-.home-link {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  padding: 7px 12px;
-  border: 1px solid #b7c8b9;
-  border-radius: 7px;
-  color: #31533b;
-  background: #f7faf6;
-  font-size: 0.9rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.home-link:hover {
-  background: #eaf2e9;
-}
-
-.user-greeting {
-  margin: 0;
-  color: #53665a;
-  font-size: 0.92rem;
-}
-
-.user-greeting strong {
-  color: #244e33;
-}
-
-.user-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.profile-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: #31533b;
-  font-size: 0.9rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.profile-link img {
-  width: 36px;
-  height: 36px;
-  border: 1px solid #b7c8b9;
-  border-radius: 50%;
-  background: #eaf2e9;
-  object-fit: cover;
+  padding-bottom: 40px;
 }
 
 button {
@@ -107,8 +35,8 @@ button {
 }
 
 .game-page {
-  width: min(100%, 1260px);
-  margin: 0 auto;
+  width: min(calc(100% - 36px), 1260px);
+  margin: 24px auto 0;
 }
 
 .page-header {
@@ -608,13 +536,12 @@ noscript {
 
 @media (max-width: 1080px) {
   body {
-    padding: 20px 12px 30px;
+    padding-bottom: 30px;
   }
 
-  .user-bar {
-    width: calc(100% + 24px);
-    margin: -20px -12px 20px;
-    padding: 10px 12px;
+  .game-page {
+    width: calc(100% - 24px);
+    margin-top: 20px;
   }
 
   .game-layout {
@@ -643,16 +570,6 @@ noscript {
 }
 
 @media (max-width: 480px) {
-  .user-bar-content {
-    align-items: flex-start;
-  }
-
-  .user-bar-actions {
-    flex-direction: column-reverse;
-    align-items: flex-end;
-    gap: 4px;
-  }
-
   .info-panel {
     grid-template-columns: 1fr;
   }

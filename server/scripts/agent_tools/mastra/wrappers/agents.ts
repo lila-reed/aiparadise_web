@@ -1,4 +1,4 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { AgentsConfig } from './agents.config.js';
 import type { ModelConnectionConfig } from './common.js';
 import type { AgentConfig } from '@mastra/core/agent';
@@ -9,8 +9,8 @@ type AgentRunConfig = ModelConnectionConfig & { instructions: string };
 async function runAgent(config: AgentRunConfig, prompt: string): Promise<string> {
   if (!config.instructions) throw new Error('Agent instructions are required');
   return chatCompletion(config, [
-    { role: 'system', content: config.instructions },
-    { role: 'user', content: prompt },
+    { role: CHAT_ROLE.system, content: config.instructions },
+    { role: CHAT_ROLE.user, content: prompt },
   ]);
 }
 

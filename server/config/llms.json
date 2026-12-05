@@ -4,7 +4,6 @@
         "name": "OpenAI ChatGPT",
         "base_url": "https://api.openai.com/v1",
         "api_key_env": "API_KEY_OPENAI",
-        "default_model": "gpt-6.2-astra",
         "client_urls": {
             "completions": "https://api.openai.com/v1/chat/completions",
             "responses": "https://api.openai.com/v1/responses",
@@ -28,11 +27,27 @@
                 "default_request": {}
             }
         },
-        "models": [
-            "gpt-6.2-astra",
-            "gpt-6.2-sol",
-            "gpt-6.1-terra",
-            "gpt-6-luna"
+        "model_groups": [
+            {
+                "id": "astra",
+                "name": "GPT Astra",
+                "models": ["gpt-6.2-astra"]
+            },
+            {
+                "id": "sol",
+                "name": "GPT Sol",
+                "models": ["gpt-6.2-sol"]
+            },
+            {
+                "id": "terra",
+                "name": "GPT Terra",
+                "models": ["gpt-6.1-terra"]
+            },
+            {
+                "id": "luna",
+                "name": "GPT Luna",
+                "models": ["gpt-6-luna"]
+            }
         ]
     },
     {
@@ -40,7 +55,6 @@
         "name": "Anthropic Claude",
         "base_url": "https://api.anthropic.com",
         "api_key_env": "API_KEY_ANTHROPIC",
-        "default_model": "claude-fable-5-2",
         "client_urls": {
             "completions": "",
             "responses": "",
@@ -63,11 +77,27 @@
                 }
             }
         },
-        "models": [
-            "claude-fable-5-2",
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-haiku-5-5"
+        "model_groups": [
+            {
+                "id": "fable",
+                "name": "Claude Fable",
+                "models": ["claude-fable-5-2"]
+            },
+            {
+                "id": "opus",
+                "name": "Claude Opus",
+                "models": ["claude-opus-5-5"]
+            },
+            {
+                "id": "sonnet",
+                "name": "Claude Sonnet",
+                "models": ["claude-sonnet-5-5"]
+            },
+            {
+                "id": "haiku",
+                "name": "Claude Haiku",
+                "models": ["claude-haiku-5-5"]
+            }
         ]
     },
     {
@@ -75,7 +105,6 @@
         "name": "Google Gemini",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
         "api_key_env": "API_KEY_GOOGLE",
-        "default_model": "gemini-4-hydrogen",
         "documentation_url": "https://aistudio.google.com/docs/models",
         "client_urls": {
             "completions": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -102,11 +131,27 @@
                 "default_request": {}
             }
         },
-        "models": [
-            "gemini-4-carbon",
-            "gemini-4-neon",
-            "gemini-4-hydrogen",
-            "gemini-4-argon"
+        "model_groups": [
+            {
+                "id": "carbon",
+                "name": "Gemini Carbon",
+                "models": ["gemini-4-carbon"]
+            },
+            {
+                "id": "neon",
+                "name": "Gemini Neon",
+                "models": ["gemini-4-neon"]
+            },
+            {
+                "id": "hydrogen",
+                "name": "Gemini Hydrogen",
+                "models": ["gemini-4-hydrogen"]
+            },
+            {
+                "id": "argon",
+                "name": "Gemini Argon",
+                "models": ["gemini-4-argon"]
+            }
         ]
     },
     {
@@ -114,7 +159,6 @@
         "name": "xAI Grok",
         "base_url": "https://api.x.ai/v1",
         "api_key_env": "API_KEY_XAI",
-        "default_model": "grok-4.20-0309-reasoning",
         "documentation_url": "https://docs.x.ai/developers/models",
         "notes": "Grok reasoning models 建议优先使用 Responses 协议；Chat Completions 为旧版接口。xAI 已弃用 Anthropic 兼容接口。",
         "client_urls": {
@@ -142,12 +186,27 @@
                 "default_request": {}
             }
         },
-        "models": [
-            "grok-4.20-0309-reasoning",
-            "grok-4.20-0309-non-reasoning",
-            "grok-4.20-multi-agent-0309",
-            "grok-4.7",
-            "grok-4.6"
+        "model_groups": [
+            {
+                "id": "reasoning",
+                "name": "Grok 推理版",
+                "models": ["grok-4.20-0309-reasoning"]
+            },
+            {
+                "id": "non-reasoning",
+                "name": "Grok 非推理版",
+                "models": ["grok-4.20-0309-non-reasoning"]
+            },
+            {
+                "id": "multi-agent",
+                "name": "Grok 多智能体版",
+                "models": ["grok-4.20-multi-agent-0309"]
+            },
+            {
+                "id": "grok-4",
+                "name": "Grok 4",
+                "models": ["grok-4.7", "grok-4.6"]
+            }
         ]
     },
     {
@@ -155,7 +214,6 @@
         "name": "DeepSeek",
         "base_url": "https://api.deepseek.com",
         "api_key_env": "API_KEY_DEEPSEEK",
-        "default_model": "deepseek-flash",
         "documentation_url": "https://api-docs.deepseek.com/quick_start/pricing/",
         "client_urls": {
             "completions": "https://api.deepseek.com/chat/completions",
@@ -184,9 +242,17 @@
                 }
             }
         },
-        "models": [
-            "deepseek-flash",
-            "deepseek-v4-pro"
+        "model_groups": [
+            {
+                "id": "flash",
+                "name": "DeepSeek Flash",
+                "models": ["deepseek-flash"]
+            },
+            {
+                "id": "pro",
+                "name": "DeepSeek Pro",
+                "models": ["deepseek-v4-pro"]
+            }
         ]
     },
     {
@@ -194,7 +260,6 @@
         "name": "GLM",
         "base_url": "https://open.bigmodel.cn",
         "api_key_env": "API_KEY_GLM",
-        "default_model": "glm-5.3",
         "documentation_url": "https://docs.bigmodel.cn/cn/guide/start/pricing",
         "notes": "GLM Coding Plan 订阅（包括已过期订阅）目前仅能使用 Chat Completions 兼容协议；具体可用协议也受账号套餐限制。",
         "client_urls": {
@@ -234,11 +299,17 @@
                 }
             }
         },
-        "models": [
-            "glm-5.4",
-            "glm-5.3",
-            "glm-5.3-flashx",
-            "glm-5.3-flash"
+        "model_groups": [
+            {
+                "id": "flagship",
+                "name": "GLM 旗舰",
+                "models": ["glm-5.4", "glm-5.3"]
+            },
+            {
+                "id": "flash",
+                "name": "GLM Flash",
+                "models": ["glm-5.3-flashx", "glm-5.3-flash"]
+            }
         ]
     },
     {
@@ -246,7 +317,6 @@
         "name": "Z.AI GLM",
         "base_url": "https://api.z.ai",
         "api_key_env": "API_KEY_ZAI",
-        "default_model": "glm-5.3",
         "documentation_url": "https://docs.z.ai/guides/llm/glm-5.3",
         "notes": "GLM Coding Plan 订阅（包括已过期订阅）目前仅能使用 Chat Completions 兼容协议；具体可用协议也受账号套餐限制。",
         "client_urls": {
@@ -286,11 +356,17 @@
                 }
             }
         },
-        "models": [
-            "glm-5.4",
-            "glm-5.3",
-            "glm-5.3-flashx",
-            "glm-5.3-flash"
+        "model_groups": [
+            {
+                "id": "flagship",
+                "name": "GLM 旗舰",
+                "models": ["glm-5.4", "glm-5.3"]
+            },
+            {
+                "id": "flash",
+                "name": "GLM Flash",
+                "models": ["glm-5.3-flashx", "glm-5.3-flash"]
+            }
         ]
     },
     {
@@ -298,7 +374,6 @@
         "name": "Moonshot Kimi International",
         "base_url": "https://api.moonshot.cn/v1",
         "api_key_env": "API_KEY_MOONSHOT",
-        "default_model": "kimi-k3.1-pro",
         "documentation_url": "https://platform.kimi.com/docs/models",
         "client_urls": {
             "completions": "https://api.moonshot.cn/v1/chat/completions",
@@ -328,10 +403,17 @@
                 }
             }
         },
-        "models": [
-            "kimi-k3.1-pro",
-            "kimi-k3.1-pro-highspeed",
-            "kimi-k3"
+        "model_groups": [
+            {
+                "id": "pro",
+                "name": "Kimi Pro",
+                "models": ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
+            },
+            {
+                "id": "standard",
+                "name": "Kimi 标准版",
+                "models": ["kimi-k3"]
+            }
         ]
     },
     {
@@ -339,7 +421,6 @@
         "name": "Moonshot Kimi",
         "base_url": "https://api.moonshot.ai/v1",
         "api_key_env": "API_KEY_MOONSHOT_COM",
-        "default_model": "kimi-k3.1-pro",
         "documentation_url": "https://platform.kimi.ai/docs/models",
         "client_urls": {
             "completions": "https://api.moonshot.ai/v1/chat/completions",
@@ -369,10 +450,17 @@
                 }
             }
         },
-        "models": [
-            "kimi-k3.1-pro",
-            "kimi-k3.1-pro-highspeed",
-            "kimi-k3"
+        "model_groups": [
+            {
+                "id": "pro",
+                "name": "Kimi Pro",
+                "models": ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
+            },
+            {
+                "id": "standard",
+                "name": "Kimi 标准版",
+                "models": ["kimi-k3"]
+            }
         ]
     },
     {
@@ -380,7 +468,6 @@
         "name": "Aliyun Qwen",
         "base_url": "https://ws-2l5jwmp5kbka83ap.cn-beijing.maas.aliyuncs.com",
         "api_key_env": "API_KEY_ALIYUN",
-        "default_model": "qwen4-max",
         "documentation_url": "https://platform.kimi.ai/docs/models",
         "notes": "千问使用阿里云生成的私有访问地址。",
         "client_urls": {
@@ -411,10 +498,69 @@
                 }
             }
         },
-        "models": [
-            "qwen4-max",
-            "qwen3.8-max-0902",
-            "qwen3.8-flash"
+        "model_groups": [
+            {
+                "id": "max",
+                "name": "千问 Max",
+                "models": ["qwen4-max", "qwen3.8-max-0902"]
+            },
+            {
+                "id": "flash",
+                "name": "千问 Flash",
+                "models": ["qwen3.8-flash"]
+            }
+        ]
+    },
+    {
+        "id": "cherryin",
+        "name": "CherryIN",
+        "base_url": "https://open.cherryin.ai",
+        "api_key_env": "API_KEY_CHERRYIN",
+        "documentation_url": "https://platform.kimi.ai/docs/models",
+        "client_urls": {
+            "completions": "https://open.cherryin.ai/v1/chat/completions",
+            "responses": "https://open.cherryin.ai/v1/responses",
+            "anthropic": ""
+        },
+        "client_config": {
+            "completions": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "responses": {
+                "headers": {},
+                "default_request": {
+                    "temperature": 0.7
+                }
+            },
+            "anthropic": {
+                "headers": {},
+                "api_key_header": "Authorization",
+                "api_key_prefix": "Bearer ",
+                "default_request": {
+                    "max_tokens": 4096,
+                    "temperature": 0.7
+                }
+            }
+        },
+        "model_groups": [
+            {
+                "id": "deepseek-v3",
+                "name": "DeepSeek V3",
+                "models": ["deepseek/deepseek-v3.2(free)"]
+            },
+            {
+                "id": "sol",
+                "name": "GPT Sol",
+                "models": ["openai/gpt-6.2-sol"]
+            },
+            {
+                "id": "opus",
+                "name": "Claude Opus",
+                "models": ["anthropic/claude-opus-5.5"]
+            }
         ]
     }
 ]

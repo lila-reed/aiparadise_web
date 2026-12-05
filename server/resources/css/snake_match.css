@@ -4,6 +4,11 @@
   gap: 16px;
 }
 
+.match-rule-configuration {
+  width: 100%;
+  min-width: 0;
+}
+
 .match-rules {
   display: grid;
   gap: 7px 10px;
@@ -53,6 +58,15 @@
 
 .match-roster span { overflow-wrap: anywhere; }
 .match-roster .button { margin-left: auto; }
+.agent-countdown {
+  flex: none;
+  margin-left: auto;
+  color: #286145;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.agent-countdown small { display: block; color: #53685b; }
+.agent-countdown small:empty { display: none; }
 .match-history {
   display: grid;
   gap: 6px;

@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import toolFeedback from '../../../config/agents/tool_feedback.json' with { type: 'json' };
 import { REPLAY_FILE_EXTENSION, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
-import { AGENT_ID_PATTERN, FILE_NOT_FOUND, UTF8_ENCODING } from './agent_constants.js';
+import { AGENT_ID_PATTERN, FILE_NOT_FOUND, SOURCE_HASH_PATTERN, UTF8_ENCODING } from './agent_constants.js';
 
 const BIN_DIRECTORY = fileURLToPath(new URL('../../../../.bin', import.meta.url));
 const UUID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -15,7 +16,6 @@ const MAX_METADATA_BYTES = 2 * 1024 * 1024;
 const WORK_LOG_FILE = 'events.jsonl';
 const HASH_ALGORITHM = 'sha256';
 const HASH_ENCODING = 'hex';
-const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const CREATE_FILE_EXCLUSIVELY = 'wx';
 const REGULAR_FILE_LINK_COUNT = 1;
 const INVALID_REPLAY_ID = '对局 ID 无效';
@@ -96,7 +96,7 @@ class AgentWorkspace {
 
   /** 将候选原子地保存到工作区，再返回实际写入版本的哈希。 */
   public async writeDraft(source: string): Promise<string> {
-    if (!source.trim() || Buffer.byteLength(source) > this.maxSourceBytes) throw new Error('候选源码为空或超出体积限制');
+    if (!source.trim() || Buffer.byteLength(source) > this.maxSourceBytes) throw new Error(toolFeedback.workspace.invalidSource);
     await this.writeArtifact(DRAFT_FILE, source);
     return hashSource(source);
   }
@@ -156,7 +156,7 @@ class AgentWorkspace {
     const filename = join(this.directory, name);
     const stats = await lstat(filename);
     if (!stats.isFile() || stats.nlink !== REGULAR_FILE_LINK_COUNT || stats.size > maxBytes || await realpath(filename) !== filename) {
-      throw new Error('无法读取工作区文件');
+      throw new Error(toolFeedback.workspace.unreadableFile);
     }
     return readFile(filename, UTF8_ENCODING);
   }

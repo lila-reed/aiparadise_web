@@ -1,32 +1,10 @@
 .portal-page {
   min-height: 100vh;
-  padding: 0 18px 40px;
+  padding-bottom: 40px;
   background: radial-gradient(ellipse at 12% 6%, #dce9d8 0, transparent 36%), #f2f5f1;
 }
 
-.portal-page .user-bar {
-  width: calc(100% + 36px);
-  margin: 0 -18px;
-  padding: 12px 18px;
-  border-bottom: 1px solid #d5dfd4;
-  background: #fff;
-  box-shadow: 0 4px 16px rgb(34 61 43 / 5%);
-}
-
-.portal-page .user-bar-content {
-  display: flex;
-  width: min(100%, 1120px);
-  min-height: 40px;
-  align-items: center;
-  justify-content: flex-end;
-  margin: 0 auto;
-}
-
-.portal-page .user-bar-actions { display: flex; align-items: center; }
-.portal-page .profile-link { display: inline-flex; align-items: center; gap: 9px; color: #31533b; font-weight: 700; text-decoration: none; }
-.portal-page .profile-link img { width: 38px; height: 38px; border: 1px solid #b7c8b9; border-radius: 50%; background: #eaf2e9; object-fit: cover; }
-.portal-page .user-greeting { font-size: .95rem; }
-.portal-main { width: min(100%, 920px); margin: 0 auto; padding: clamp(56px, 10vh, 100px) 0 30px; }
+.portal-main { width: min(calc(100% - 36px), 920px); margin: 0 auto; padding: clamp(56px, 10vh, 100px) 0 30px; }
 .portal-welcome { margin-bottom: 36px; text-align: center; }
 .portal-eyebrow { margin: 0 0 12px; color: #34764b; font-size: .78rem; font-weight: 800; letter-spacing: .18em; }
 .portal-welcome h1 { margin: 0; color: #203d2b; font-size: clamp(2rem, 5vw, 3.1rem); line-height: 1.2; }

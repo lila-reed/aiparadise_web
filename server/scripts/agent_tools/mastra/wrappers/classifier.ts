@@ -1,5 +1,10 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { ClassifierConfig } from './classifier.config.js';
+import { renderAgentText } from '../agent_text.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
+
+/** Mastra 分类题目的协议类型。 */
+const CLASSIFIER_CHOICE_TYPE = 'choice';
 
 /** 文本分类结果，包含命中的类别和模型给出的理由。 */
 interface ClassificationResult {
@@ -19,14 +24,13 @@ async function classify(config: ClassifierConfig, input: string): Promise<Classi
   if (!config.categories?.length) throw new Error('At least one category is required');
   const text = await chatCompletion(config, [
     {
-      role: 'system',
-      content: [
-        config.instructions,
-        'Return only JSON with category and explanation.',
-        `Allowed categories: ${config.categories.join(', ')}`,
-      ].join(' '),
+      role: CHAT_ROLE.system,
+      content: renderAgentText(WRAPPER_PROMPTS.classifier, {
+        instructions: config.instructions,
+        categories: config.categories.join(', '),
+      }),
     },
-    { role: 'user', content: input },
+    { role: CHAT_ROLE.user, content: input },
   ]);
   const parsed = JSON.parse(text) as { category?: string; explanation?: string };
   if (!parsed.category || !config.categories.includes(parsed.category)) {
@@ -49,7 +53,7 @@ async function createMastraClassifier(
     ...options,
     ...config,
     model: config.decisionModel,
-    questions: config.questions ?? { category: { type: 'choice', instructions: config.instructions, criteria } },
+    questions: config.questions ?? { category: { type: CLASSIFIER_CHOICE_TYPE, instructions: config.instructions, criteria } },
   });
 }
 

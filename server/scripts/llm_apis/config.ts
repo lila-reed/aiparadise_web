@@ -36,6 +36,16 @@ interface LLMProtocolConfig<TRequest extends object> {
   api_key_prefix?: string;
 }
 
+/** 同一服务商内的一组模型。 */
+interface LLMModelGroup {
+  /** 模型组 ID，在该服务商内唯一。 */
+  id: string;
+  /** 展示用的模型组名称。 */
+  name: string;
+  /** 请求该服务商时使用的模型 ID。 */
+  models: string[];
+}
+
 /** 可序列化的服务商配置结构；该文件不存放 API Key 本身。 */
 interface LLMProviderDefinition {
   /** 配置项的稳定标识。 */
@@ -46,8 +56,6 @@ interface LLMProviderDefinition {
   base_url: string;
   /** 从运行环境读取密钥的变量名。 */
   api_key_env: string;
-  /** 默认调用的模型 ID。 */
-  default_model: string;
   /** 各种协议的完整 API 地址；不支持的协议填空字符串。 */
   client_urls: LLMClientUrls;
   /** 各种协议各自的请求头和默认请求参数。 */
@@ -59,8 +67,8 @@ interface LLMProviderDefinition {
     /** Anthropic Messages 协议配置。 */
     anthropic: LLMProtocolConfig<AnthropicRequest>;
   };
-  /** 当前配置列出的可用模型 ID。 */
-  models: string[];
+  /** 当前服务商提供的模型组。 */
+  model_groups: LLMModelGroup[];
   /** 厂商文档或此配置的补充说明。 */
   documentation_url?: string;
   /** 协议兼容或模型套餐限制说明。 */
@@ -69,25 +77,45 @@ interface LLMProviderDefinition {
 
 /** 已校验的单个服务商配置；负责将配置映射为实际客户端实例。 */
 class LLMProviderConfig {
-  /** 将 JSON 字段保存为运行时配置。 */
-  constructor(readonly definition: LLMProviderDefinition) {}
+  /** 按 ID 索引当前服务商的模型组。 */
+  private readonly modelGroupsById = new Map<string, LLMModelGroup>();
+
+  /** 将 JSON 字段保存为运行时配置，并检查服务商内的模型组 ID。 */
+  constructor(readonly definition: LLMProviderDefinition) {
+    for (const group of definition.model_groups) {
+      if (this.modelGroupsById.has(group.id)) throw new Error(`服务商 ${this.id} 存在重复的模型组 ID：${group.id}`);
+      this.modelGroupsById.set(group.id, group);
+    }
+  }
 
   /** 服务商配置的稳定标识。 */
   get id(): string { return this.definition.id; }
 
+  /** 查询当前服务商内的模型组。 */
+  getModelGroup(id: string): LLMModelGroup {
+    const group = this.modelGroupsById.get(id);
+    if (!group) throw new Error(`服务商 ${this.id} 未配置模型组：${id}`);
+    return group;
+  }
+
+  /** 判断模型是否属于当前服务商的任一模型组。 */
+  hasModel(model: string): boolean {
+    return this.definition.model_groups.some((group) => group.models.includes(model));
+  }
+
   /** 根据协议和模型创建对应的原生客户端。 */
-  createClient(protocol: 'completions', model?: string): ChatCompletion;
-  createClient(protocol: 'responses', model?: string): Responses;
-  createClient(protocol: 'anthropic', model?: string): AnthropicChat;
-  createClient(protocol: LLMProtocol, model?: string): ChatClient;
-  createClient(protocol: LLMProtocol, model = this.definition.default_model): ChatClient {
+  createClient(protocol: 'completions', model: string, fetcher?: typeof fetch): ChatCompletion;
+  createClient(protocol: 'responses', model: string, fetcher?: typeof fetch): Responses;
+  createClient(protocol: 'anthropic', model: string, fetcher?: typeof fetch): AnthropicChat;
+  createClient(protocol: LLMProtocol, model: string, fetcher?: typeof fetch): ChatClient;
+  createClient(protocol: LLMProtocol, model: string, fetcher?: typeof fetch): ChatClient {
     const url = this.definition.client_urls[protocol];
     if (!url) throw new Error(`服务商 ${this.id} 未配置 ${protocol} 协议 URL`);
     if (!this.definition.base_url) throw new Error(`服务商 ${this.id} 未配置 base_url`);
     if (!this.definition.api_key_env) throw new Error(`服务商 ${this.id} 未配置 api_key_env`);
-    if (!model) throw new Error(`服务商 ${this.id} 未配置 default_model，且未传入 model`);
-    if (!this.definition.models.includes(model)) {
-      throw new Error(`模型 ${model} 不在服务商 ${this.id} 的 models 列表中`);
+    if (!model) throw new Error(`创建服务商 ${this.id} 的客户端时必须指定模型`);
+    if (!this.hasModel(model)) {
+      throw new Error(`服务商 ${this.id} 未配置模型：${model}`);
     }
 
     const shared = {
@@ -95,6 +123,7 @@ class LLMProviderConfig {
       apiKeyEnv: this.definition.api_key_env,
       model,
       headers: this.definition.client_config[protocol].headers,
+      fetch: fetcher,
     };
 
     switch (protocol) {
@@ -153,15 +182,20 @@ class LLMConfig {
     return provider;
   }
 
-  /** 直接按服务商 ID 和协议创建客户端。 */
-  createClient(id: string, protocol: 'completions', model?: string): ChatCompletion;
-  createClient(id: string, protocol: 'responses', model?: string): Responses;
-  createClient(id: string, protocol: 'anthropic', model?: string): AnthropicChat;
-  createClient(id: string, protocol: LLMProtocol, model?: string): ChatClient;
-  createClient(id: string, protocol: LLMProtocol, model?: string): ChatClient {
+  /** 按配置顺序列出供应商。 */
+  listProviders(): LLMProviderConfig[] {
+    return [...this.providersById.values()];
+  }
+
+  /** 直接按服务商 ID、协议和模型创建客户端。 */
+  createClient(id: string, protocol: 'completions', model: string): ChatCompletion;
+  createClient(id: string, protocol: 'responses', model: string): Responses;
+  createClient(id: string, protocol: 'anthropic', model: string): AnthropicChat;
+  createClient(id: string, protocol: LLMProtocol, model: string): ChatClient;
+  createClient(id: string, protocol: LLMProtocol, model: string): ChatClient {
     return this.getProvider(id).createClient(protocol, model);
   }
 }
 
 export { LLMConfig, LLMProviderConfig };
-export type { LLMProtocol, LLMClientUrls, LLMProtocolConfig, LLMProviderDefinition };
+export type { LLMProtocol, LLMClientUrls, LLMProtocolConfig, LLMModelGroup, LLMProviderDefinition };

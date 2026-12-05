@@ -1,8 +1,13 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { WorkflowsConfig } from './workflows.config.js';
 import type { ModelConnectionConfig } from './common.js';
 import { createStep, createWorkflow } from '@mastra/core/workflows';
 import { z } from 'zod';
+import { renderAgentText } from '../agent_text.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
+
+/** 原生工作流中执行配置步骤的固定节点 ID。 */
+const CONFIGURED_STEPS_ID = 'run-configured-steps';
 
 type WorkflowRunConfig = ModelConnectionConfig & Pick<WorkflowsConfig, 'instructions' | 'steps'>;
 
@@ -16,8 +21,8 @@ async function runWorkflow(config: WorkflowRunConfig, input: string): Promise<st
   let current = input;
   for (const step of steps) {
     current = await chatCompletion(config, [
-      { role: 'system', content: config.instructions },
-      { role: 'user', content: `Workflow step: ${step}\nInput: ${current}` },
+      { role: CHAT_ROLE.system, content: config.instructions },
+      { role: CHAT_ROLE.user, content: renderAgentText(WRAPPER_PROMPTS.workflow, { step, input: current }) },
     ]);
     output.push(current);
   }
@@ -31,7 +36,7 @@ function createMastraWorkflow(
 ) {
   if (!config.id) throw new Error('Workflow id is required');
   const step = createStep({
-    id: 'run-configured-steps',
+    id: CONFIGURED_STEPS_ID,
     description: config.stepDescription,
     retries: config.stepRetries,
     scorers: config.stepScorers,

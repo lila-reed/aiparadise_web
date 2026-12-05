@@ -1,5 +1,9 @@
 import { createChatClient } from '../../../llm_apis/chat.js';
 import type { ChatClientConfig, UnifiedMessage } from '../../../llm_apis/chat.js';
+import { LLM_CONSTANTS } from '../../../llm_apis/constants.js';
+
+/** 兼容模型请求与原生 Agent 共用的消息角色。 */
+const CHAT_ROLE = LLM_CONSTANTS.role;
 
 interface ModelConnectionConfig {
   provider: ChatClientConfig['provider'];
@@ -44,5 +48,5 @@ class BaseToolConfig implements ModelConnectionConfig {
   temperature?: number;
 }
 
-export { BaseToolConfig, chatCompletion };
+export { BaseToolConfig, CHAT_ROLE, chatCompletion };
 export type { UnifiedMessage as ChatMessage, ModelConnectionConfig };

@@ -14,6 +14,7 @@ const HTTP_LISTEN_HOST = '0.0.0.0';
 const HTTP_LISTEN_STAGE = '监听 HTTP 端口';
 const AGENT_LAB_STARTUP_STAGE = '初始化游戏 Agent 工作台';
 const AGENT_LAB_REQUEST_FAILURE = 'Agent 工作台请求失败';
+const LLM_CHAT_REQUEST_FAILURE = 'LLM 聊天请求失败';
 const HTTP_ADDRESS_IN_USE = 'EADDRINUSE';
 const MAX_PORT = 65535;
 
@@ -255,7 +256,7 @@ async function startServer(startup) {
   const databaseRoot = path.resolve(__dirname, mainConfig.databaseRoot);
   const databasePath = path.join(databaseRoot, mainConfig.databaseFileName);
   startup.details = { databasePath };
-  const { initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
+  const { getSqliteManager, initializeSqliteManager } = require('./sqlite/sqlite_manager.ts');
   await fs.promises.mkdir(databaseRoot, { recursive: true });
   const databaseAlreadyExists = fs.existsSync(databasePath);
   initializeSqliteManager(databasePath);
@@ -291,12 +292,23 @@ async function startServer(startup) {
   initializeAIUserManager();
 
   startup.stage = AGENT_LAB_STARTUP_STAGE;
-  startup.details = {};
-  const { initializeAgentManager } = require('./agent_tools/mastra/agent_manager.ts');
+  startup.details = { databaseRoot };
+  const { getAgentManager, initializeAgentManager } = require('./agent_tools/mastra/agent_manager.ts');
   const { AgentLab, API_ROOT: agentLabPath } = require('./agent_tools/mastra/agent_lab.ts');
-  await initializeAgentManager();
+  const { LLMConfig } = require('./llm_apis/config.ts');
+  const { LLMChatService } = require('./llm_apis/llm_chat.ts');
+  const { LLM_CHAT_API } = require('../resources/scripts/common/llm_chat_protocol.js');
+  const llmConfig = await LLMConfig.load();
+  const llmChat = new LLMChatService(llmConfig, getSqliteManager().llmChat);
+  await initializeAgentManager({ storageDirectory: databaseRoot, llmConfig });
   const agentLab = new AgentLab();
-  getShutdownLifecycleManager().registerShutdownHandler(() => agentLab.stop());
+  getShutdownLifecycleManager().registerShutdownHandler(async () => {
+    try {
+      await agentLab.stop();
+    } finally {
+      await getAgentManager().stop();
+    }
+  });
 
   startup.stage = HTTP_LISTEN_STAGE;
   startup.details = { host: HTTP_LISTEN_HOST, port };
@@ -304,6 +316,15 @@ async function startServer(startup) {
   function handleRequest(request, response, requestUrl) {
     const requestPath = requestUrl.pathname;
     const requestDetails = { method: request.method, path: requestPath };
+
+    if (requestPath === LLM_CHAT_API.root || requestPath.startsWith(`${LLM_CHAT_API.root}/`)) {
+      llmChat.handle(request, requestUrl).then((result) => sendLoginResponse(response, result)).catch((error) => {
+        logManager.error(LOG_SOURCE_FILE, LLM_CHAT_REQUEST_FAILURE, { ...requestDetails, error });
+        if (!response.headersSent) response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
+        else response.destroy();
+      });
+      return;
+    }
 
     if (requestPath === agentLabPath || requestPath.startsWith(`${agentLabPath}/`)) {
       agentLab.handle(request, requestUrl).then((result) => sendLoginResponse(response, result)).catch((error) => {

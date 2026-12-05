@@ -2,6 +2,7 @@
 import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
 import { AGENT_EVENT, AGENT_RUN_STATUS } from '../../resources/scripts/common/agent_lab_protocol.js';
 import { getLogManager } from '../utility/log_manager.js';
+import { LLMChatStore } from './llm_chat_store.js';
 
 /** SQLite 写入语句的结果。 */
 interface SqliteWriteResult {
@@ -17,7 +18,7 @@ interface SqliteStatement {
 }
 
 /** SQLite 连接需要的最小操作集合。 */
-interface SqliteDatabase {
+export interface SqliteDatabase {
   exec(sql: string): void;
   prepare(sql: string): SqliteStatement;
   close(): void;
@@ -60,6 +61,8 @@ interface AgentRunRow {
   status: AgentRunStatus;
   result: string | null;
   source_hash: string | null;
+  /** 任务结束时剩余的工作毫秒数，旧任务和不限时任务为空。 */
+  remaining_ms: number | null;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -162,13 +165,14 @@ const DELETE_SESSION_SQL = 'DELETE FROM login_sessions WHERE id = ?';
 const UPDATE_SESSION_ACCESS_SQL = 'UPDATE login_sessions SET last_access_at = CURRENT_TIMESTAMP WHERE id = ?';
 const AGENT_INPUT_COLUMN = 'input_json';
 const AGENT_MATCH_COLUMN = 'match_id';
+const AGENT_REMAINING_TIME_COLUMN = 'remaining_ms';
 const CREATE_AGENT_TABLES_SQL = `
   CREATE TABLE IF NOT EXISTS agent_runs (
     id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     ai_user_id INTEGER NOT NULL, ai_username TEXT, ai_name TEXT NOT NULL, game TEXT NOT NULL, model TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT '${AGENT_RUN_STATUS.queued}', result TEXT, source_hash TEXT, error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    ${AGENT_INPUT_COLUMN} TEXT, ${AGENT_MATCH_COLUMN} TEXT
+    ${AGENT_INPUT_COLUMN} TEXT, ${AGENT_MATCH_COLUMN} TEXT, ${AGENT_REMAINING_TIME_COLUMN} INTEGER
   );
   CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs(owner_id, created_at, id);
   CREATE TABLE IF NOT EXISTS agent_run_events (
@@ -182,8 +186,9 @@ const AI_USERNAME_COLUMN = 'ai_username';
 const ADD_AGENT_RUN_USERNAME_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AI_USERNAME_COLUMN} TEXT`;
 const ADD_AGENT_RUN_INPUT_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AGENT_INPUT_COLUMN} TEXT`;
 const ADD_AGENT_RUN_MATCH_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AGENT_MATCH_COLUMN} TEXT`;
+const ADD_AGENT_REMAINING_TIME_SQL = `ALTER TABLE agent_runs ADD COLUMN ${AGENT_REMAINING_TIME_COLUMN} INTEGER`;
 const INSERT_AGENT_RUN_SQL = `INSERT INTO agent_runs (id, owner_id, ai_user_id, ai_name, game, model, ai_username, ${AGENT_INPUT_COLUMN}, ${AGENT_MATCH_COLUMN}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-const AGENT_RUN_COLUMNS_SQL = 'id, owner_id, ai_user_id, ai_username, ai_name, game, model, status, result, source_hash, error, created_at, updated_at';
+const AGENT_RUN_COLUMNS_SQL = `id, owner_id, ai_user_id, ai_username, ai_name, game, model, status, result, source_hash, error, created_at, updated_at, ${AGENT_REMAINING_TIME_COLUMN}`;
 const FIND_AGENT_RUN_SQL = `SELECT ${AGENT_RUN_COLUMNS_SQL} FROM agent_runs WHERE id = ? AND owner_id = ? AND ${AGENT_MATCH_COLUMN} IS ?`;
 const FIND_AGENT_RUN_INPUT_SQL = `SELECT ${AGENT_INPUT_COLUMN} FROM agent_runs WHERE id = ? AND owner_id = ?`;
 const ACTIVE_AGENT_STATES_SQL = `'${AGENT_RUN_STATUS.queued}', '${AGENT_RUN_STATUS.running}'`;
@@ -197,7 +202,7 @@ const LIST_AGENT_MATCHES_SQL = `
   GROUP BY ${AGENT_MATCH_COLUMN} ORDER BY MAX(rowid) DESC LIMIT ? OFFSET ?
 `;
 const START_AGENT_RUN_SQL = `UPDATE agent_runs SET status = '${AGENT_RUN_STATUS.running}', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.queued}'`;
-const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN (${ACTIVE_AGENT_STATES_SQL})`;
+const FINISH_AGENT_RUN_SQL = `UPDATE agent_runs SET status = ?, result = ?, source_hash = ?, error = ?, ${AGENT_REMAINING_TIME_COLUMN} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN (${ACTIVE_AGENT_STATES_SQL})`;
 const SAVE_AGENT_SUBMISSION_SQL = `UPDATE agent_runs SET source_hash = ?, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = '${AGENT_RUN_STATUS.running}'`;
 const INSERT_AGENT_EVENT_SQL = 'INSERT INTO agent_run_events (run_id, type, data) SELECT id, ?, ? FROM agent_runs WHERE id = ?';
 const LIST_AGENT_EVENTS_SQL = 'SELECT id, type, data, created_at FROM agent_run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?';
@@ -222,11 +227,14 @@ const COUNT_LAST_CHANGES_SQL = 'SELECT changes() AS changes';
 /** 提供登录功能所需的 SQLite 用户和临时登录 ID 访问接口。 */
 class SqliteManager {
   private readonly database: SqliteDatabase;
+  /** 使用当前连接保存用户的 LLM 对话。 */
+  public readonly llmChat: LLMChatStore;
 
   /** 根据数据库文件路径打开 SQLite 数据库。 */
   public constructor(filePath: string) {
     this.database = new SQLITE_DATABASE_CONSTRUCTOR(filePath);
     this.database.exec(ENABLE_FOREIGN_KEYS_SQL);
+    this.llmChat = new LLMChatStore(this.database);
   }
 
   /** 创建项目所需的基础用户表。 */
@@ -244,11 +252,13 @@ class SqliteManager {
     if (!columns.some((column) => column.name === 'bio')) this.database.exec(ADD_USER_BIO_COLUMN_SQL);
     if (!columns.some((column) => column.name === 'avatar_path')) this.database.exec(ADD_USER_AVATAR_COLUMN_SQL);
     if (!columns.some((column) => column.name === 'ai_base_id')) this.database.exec(ADD_AI_BASE_COLUMN_SQL);
+    this.llmChat.initialize();
     this.database.exec(CREATE_AGENT_TABLES_SQL);
     const agentColumns = this.database.prepare(CHECK_AGENT_RUN_COLUMNS_SQL).all() as Array<{ name: string }>;
     if (!agentColumns.some((column) => column.name === AI_USERNAME_COLUMN)) this.database.exec(ADD_AGENT_RUN_USERNAME_SQL);
     if (!agentColumns.some((column) => column.name === AGENT_INPUT_COLUMN)) this.database.exec(ADD_AGENT_RUN_INPUT_SQL);
     if (!agentColumns.some((column) => column.name === AGENT_MATCH_COLUMN)) this.database.exec(ADD_AGENT_RUN_MATCH_SQL);
+    if (!agentColumns.some((column) => column.name === AGENT_REMAINING_TIME_COLUMN)) this.database.exec(ADD_AGENT_REMAINING_TIME_SQL);
     getLogManager().info(LOG_SOURCE_FILE, 'SQLite 用户和 Agent 任务表已就绪');
   }
 
@@ -326,6 +336,7 @@ class SqliteManager {
 
   /** 清空并重新创建登录和用户数据表。 */
   public resetDatabase(): void {
+    this.llmChat.reset();
     this.database.exec(DROP_AGENT_TABLES_SQL);
     this.database.exec(DROP_SESSIONS_TABLE_SQL);
     this.database.exec(DROP_USERS_TABLE_SQL);
@@ -397,9 +408,10 @@ class SqliteManager {
     this.database.prepare(SAVE_AGENT_SUBMISSION_SQL).run(hash, summary, id);
   }
 
-  /** 记录任务终态以及已提交源码的哈希。 */
-  public finishAgentRun(id: string, status: AgentRunTerminalStatus, result: string | null, hash: string | null, error: string | null): void {
-    const { changes } = this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, id);
+  /** 记录任务终态、已提交源码的哈希及冻结的倒计时读数。 */
+  public finishAgentRun(id: string, status: AgentRunTerminalStatus, result: string | null, hash: string | null,
+    error: string | null, remainingMs: number | null = null): void {
+    const { changes } = this.database.prepare(FINISH_AGENT_RUN_SQL).run(status, result, hash, error, remainingMs, id);
     if (changes === 0) getLogManager().warn(LOG_SOURCE_FILE, 'Agent 任务终态更新未匹配活动记录', { runId: id, status });
   }
 

@@ -7,6 +7,7 @@ import {
   SnakeTurnRuleContext,
 } from '../../../resources/scripts/common/games/snake01/index.js';
 import { createSnakeSeats } from '../../../resources/scripts/common/games/snake01/snake_rules.js';
+import { renderAgentText } from './agent_text.ts';
 
 const CANDIDATE = SNAKE01_MATCH.candidatePlayerId;
 const BASELINE = SNAKE01_MATCH.baselinePlayerId;
@@ -27,6 +28,7 @@ const INITIAL_SNAKE_LENGTH = 1;
 const BENCHMARK_SOLO_SHARE = 0.5;
 const REQUIRED_DUEL_WIN_SHARE = 0.5;
 const MAX_WORKER_ERROR_LENGTH = 700;
+const SNAKE_FEEDBACK = workerData.feedback;
 const REPLAY_EXPORT_MARGIN_MS = 1500;
 const workerStartedAt = performance.now();
 /** QuickJS 候选 Bot 的固定种子随机数参数。 */
@@ -71,7 +73,7 @@ import { ISnakeGameBot } from './${INTERFACE_FILE}';
 import { SnakeGameOutput } from './${OUTPUT_FILE}';
 const output = new SnakeGameOutput();
 const instance = new Bot();
-if (!(instance instanceof ISnakeGameBot)) throw new TypeError('默认导出必须继承 ISnakeGameBot');
+if (!(instance instanceof ISnakeGameBot)) throw new TypeError(${JSON.stringify(SNAKE_FEEDBACK.invalidExport)});
 export function ${HARNESS_EXPORTS.register}(playerNumber) { instance.register(playerNumber, output); }
 export function ${HARNESS_EXPORTS.turn}(snapshot) { output.setSnapshot(snapshot); return instance.getDirection(); }
 `;
@@ -88,7 +90,7 @@ function loadBot(quickJS, source, interfaceSource, settings, seed) {
     [DIRECTION_FILE, `export const SnakeDirection = Object.freeze({ ...${JSON.stringify(DIRECTION_VALUES)}, isValid(value) { return Number.isInteger(value) && value >= ${SnakeDirection.up} && value <= ${SnakeDirection.left}; } });`],
   ]);
   runtime.setModuleLoader((name) => {
-    if (!modules.has(name)) throw new Error('Bot 导入了未开放的模块');
+    if (!modules.has(name)) throw new Error(SNAKE_FEEDBACK.unavailableModule);
     return modules.get(name);
   });
   const context = runtime.newContext();
@@ -129,9 +131,9 @@ function loadBot(quickJS, source, interfaceSource, settings, seed) {
   return {
     start: (number) => call(register, context.newNumber(number), settings.loadTimeoutMs, () => undefined),
     direction: (snapshot) => call(step, context.newString(snapshot), settings.turnTimeoutMs, (value) => {
-      if (context.typeof(value) !== 'number') throw new Error('getDirection() 必须同步返回数字方向');
+      if (context.typeof(value) !== 'number') throw new Error(SNAKE_FEEDBACK.nonNumericDirection);
       const direction = context.getNumber(value);
-      if (!SnakeDirection.isValid(direction)) throw new Error('getDirection() 返回了非法方向');
+      if (!SnakeDirection.isValid(direction)) throw new Error(SNAKE_FEEDBACK.invalidDirection);
       return direction;
     }),
     close() {
@@ -250,7 +252,7 @@ function playGame(game, maxTurns, deadline = Infinity) {
   game.start();
   while (!game.isGameOver && game.turnCount < maxTurns && performance.now() < deadline) {
     try { game.advanceTurn(); }
-    catch (error) { throw new Error(`第 ${game.turnCount + 1} 回合：${error.message}`); }
+    catch (error) { throw new Error(renderAgentText(SNAKE_FEEDBACK.turnError, { turn: game.turnCount + 1, message: error.message })); }
   }
   return game.exportReplayDataset();
 }

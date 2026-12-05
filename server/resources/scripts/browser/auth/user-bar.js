@@ -1,49 +1,59 @@
+import { HOME_PAGE_PATH, LOGIN_PAGE_PATH, verifyLogin } from './session.js';
+
 const USER_BAR_HOST_ID = 'user-bar-host';
 const DEFAULT_AVATAR_PATH = '/image/auth/head.png';
 const PROFILE_PAGE_PATH = '/html/myprofile.html';
-const LOGIN_PAGE_PATH = '/html/login.html';
-const HEADER_CLASS_NAME = 'user-bar';
-const CONTENT_CLASS_NAME = 'user-bar-content';
-const ACTIONS_CLASS_NAME = 'user-bar-actions';
+const BRAND_NAME = 'AI Paradise';
+const BRAND_MARK = '✦';
 const PROFILE_LINK_CLASS_NAME = 'profile-link';
 const NICKNAME_CLASS_NAME = 'user-greeting';
-const HOME_LINK_PATH = '/index.html';
-const HOME_LINK_TEXT = '返回首页';
-const HOME_LINK_CLASS_NAME = 'home-link';
 
-/** 在首页和游戏页渲染一致的用户顶栏。 */
-function renderUserBar(userInfo, showHomeLink = false) {
-  const host = document.getElementById(USER_BAR_HOST_ID);
-  const header = document.createElement('header');
-  const content = document.createElement('div');
-  const actions = document.createElement('div');
+/** 在页首建立品牌、当前页面名称和账户入口。 */
+function createTopbar(host) {
+  const brand = document.createElement('a');
+  const mark = document.createElement('span');
+  const page = document.createElement('span');
   const profileLink = document.createElement('a');
   const avatar = document.createElement('img');
   const nickname = document.createElement('span');
 
-  header.className = HEADER_CLASS_NAME;
-  content.className = CONTENT_CLASS_NAME;
-  actions.className = ACTIONS_CLASS_NAME;
+  brand.className = 'site-topbar-brand';
+  brand.href = HOME_PAGE_PATH;
+  mark.className = 'site-topbar-mark';
+  mark.setAttribute('aria-hidden', 'true');
+  mark.textContent = BRAND_MARK;
+  brand.append(mark, BRAND_NAME);
+  page.className = 'site-topbar-page';
+  page.textContent = host.dataset.pageName;
   profileLink.className = PROFILE_LINK_CLASS_NAME;
   avatar.alt = '';
-  avatar.src = userInfo?.avatarPath || DEFAULT_AVATAR_PATH;
   nickname.className = NICKNAME_CLASS_NAME;
+  profileLink.append(avatar, nickname);
+  host.replaceChildren(brand, page, profileLink);
+  return profileLink;
+}
+
+/** 根据当前用户更新账户入口，保留顶栏布局与链接焦点。 */
+function renderUserBar(userInfo) {
+  const host = document.getElementById(USER_BAR_HOST_ID);
+  const profileLink = host.querySelector(`.${PROFILE_LINK_CLASS_NAME}`) ?? createTopbar(host);
+  const avatar = profileLink.querySelector('img');
+  const nickname = profileLink.querySelector(`.${NICKNAME_CLASS_NAME}`);
+  avatar.src = userInfo?.avatarPath || DEFAULT_AVATAR_PATH;
   nickname.textContent = userInfo?.nickname || '登录';
   profileLink.href = userInfo ? PROFILE_PAGE_PATH : LOGIN_PAGE_PATH;
   profileLink.setAttribute('aria-label', userInfo ? '个人资料' : '登录');
-  profileLink.append(avatar, nickname);
-  actions.append(profileLink);
-  if (showHomeLink) {
-    const homeLink = document.createElement('a');
-    homeLink.className = HOME_LINK_CLASS_NAME;
-    homeLink.href = HOME_LINK_PATH;
-    homeLink.textContent = HOME_LINK_TEXT;
-    content.append(homeLink, actions);
-  } else {
-    content.append(actions);
-  }
-  header.append(content);
-  host.replaceChildren(header);
 }
 
-export { renderUserBar };
+/** 为允许访客访问的页面读取用户信息。 */
+async function initializeUserBar() {
+  renderUserBar();
+  try {
+    const user = await verifyLogin();
+    if (user.valid) renderUserBar(user);
+  } catch {
+    // 会话查询暂时不可用时保留登录入口。
+  }
+}
+
+export { initializeUserBar, renderUserBar };

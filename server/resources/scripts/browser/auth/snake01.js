@@ -18,7 +18,7 @@ async function requireLogin() {
     return;
   }
 
-  renderUserBar(result, true);
+  renderUserBar(result);
 
   try {
     const { initializeSnake01Page } = await import(GAME_SCRIPT_PATH);
@@ -32,4 +32,5 @@ async function requireLogin() {
   }
 }
 
+renderUserBar();
 requireLogin();

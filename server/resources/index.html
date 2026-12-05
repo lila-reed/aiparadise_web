@@ -7,10 +7,11 @@
     <title>AI Paradise · 欢迎</title>
     <link rel="stylesheet" href="css/auth.css">
     <link rel="stylesheet" href="css/portal.css">
+    <link rel="stylesheet" href="css/site_topbar.css">
     <script type="module" src="scripts/browser/auth/index.js"></script>
   </head>
   <body class="portal-page">
-    <div id="user-bar-host"></div>
+    <header id="user-bar-host" class="site-topbar" data-page-name="首页"></header>
     <main class="portal-main">
       <section class="portal-welcome" aria-labelledby="portal-title">
         <p class="portal-eyebrow">AI PARADISE</p>
@@ -31,6 +32,11 @@
         <a class="portal-entry" href="/html/agent_lab.html">
           <span class="portal-entry-icon" aria-hidden="true">⌘</span>
           <span class="portal-entry-content"><strong>AI Agent 实验台</strong><span>编写、评测并查看游戏 Bot</span></span>
+          <span class="portal-entry-arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="portal-entry" href="/html/llm_chat.html">
+          <span class="portal-entry-icon" aria-hidden="true">✦</span>
+          <span class="portal-entry-content"><strong>LLM 聊天</strong><span>与模型对话并探索不同的聊天分支</span></span>
           <span class="portal-entry-arrow" aria-hidden="true">→</span>
         </a>
         <a class="portal-entry" href="/html/manager-login.html">

@@ -1,5 +1,7 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { HarnessConfig } from './harness.config.js';
+import { renderAgentText } from '../agent_text.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
 
 /** 以一次模型调用推进配置中的目标；适合验证任务提示和模型连接。 */
 async function runHarness(config: HarnessConfig, task = config.goal): Promise<string> {
@@ -10,8 +12,8 @@ async function runHarness(config: HarnessConfig, task = config.goal): Promise<st
   }
 
   return chatCompletion(config, [
-    { role: 'system', content: config.instructions },
-    { role: 'user', content: `Goal: ${task}\nAvailable turns: ${config.maxTurns}` },
+    { role: CHAT_ROLE.system, content: config.instructions },
+    { role: CHAT_ROLE.user, content: renderAgentText(WRAPPER_PROMPTS.harness, { task, maxTurns: config.maxTurns }) },
   ]);
 }
 

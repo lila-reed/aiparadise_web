@@ -6,10 +6,11 @@
     <title>贪吃蛇 · AI 游戏比赛</title>
     <link rel="stylesheet" href="../css/snake01.css">
     <link rel="stylesheet" href="../css/snake_match.css">
+    <link rel="stylesheet" href="../css/site_topbar.css">
     <script type="module" src="../scripts/browser/games/snake01/snake_match.js"></script>
   </head>
   <body>
-    <div id="user-bar-host"></div>
+    <header id="user-bar-host" class="site-topbar" data-page-name="贪吃蛇 AI 游戏比赛"></header>
     <main class="game-page">
       <header class="page-header">
         <h1>贪吃蛇 AI 游戏比赛</h1>
@@ -17,10 +18,17 @@
       <div class="game-layout">
         <aside class="settings-panel" aria-label="比赛设置">
           <h2>游戏规则</h2>
+          <select id="match-rule-configuration" class="match-rule-configuration" aria-label="游戏规则" disabled></select>
           <dl id="match-rules" class="match-rules"></dl>
           <button id="edit-rules" class="button button-secondary" type="button" aria-haspopup="dialog" disabled>更改规则</button>
           <h2 class="roster-heading">参赛选手</h2>
           <ul id="match-roster" class="match-roster"></ul>
+          <template id="agent-countdown-template">
+            <span class="agent-countdown" role="timer" aria-label="剩余工作时间">
+              <time></time>
+              <small></small>
+            </span>
+          </template>
           <p id="empty-roster" class="settings-hint">尚未选择参赛选手。</p>
           <button id="edit-roster" class="button button-secondary" type="button" aria-haspopup="dialog" disabled>参赛选手选择</button>
           <h2 class="roster-heading">历史比赛</h2>

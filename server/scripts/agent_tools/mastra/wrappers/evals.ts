@@ -1,5 +1,7 @@
-import { chatCompletion } from './common.js';
+import { CHAT_ROLE, chatCompletion } from './common.js';
 import type { EvalsConfig } from './evals.config.js';
+import { renderAgentText } from '../agent_text.js';
+import { WRAPPER_PROMPTS } from './prompts.js';
 
 /** 模型评分结果，分数范围为 0 到 1。 */
 interface EvaluationResult {
@@ -14,14 +16,8 @@ interface EvaluationResult {
 async function evaluateResponse(config: EvalsConfig, input: string, output: string): Promise<EvaluationResult> {
   if (!config.criteria) throw new Error('Evaluation criteria are required');
   const text = await chatCompletion(config, [
-    {
-      role: 'system',
-      content: [
-        `Evaluate the response by this criterion: ${config.criteria}.`,
-        'Return only JSON: {"score": number from 0 to 1, "reason": string}.',
-      ].join(' '),
-    },
-    { role: 'user', content: `Input: ${input}\nResponse: ${output}` },
+    { role: CHAT_ROLE.system, content: renderAgentText(WRAPPER_PROMPTS.evaluator.system, { criteria: config.criteria }) },
+    { role: CHAT_ROLE.user, content: renderAgentText(WRAPPER_PROMPTS.evaluator.user, { input, output }) },
   ]);
 
   const value = JSON.parse(text) as { score?: number; reason?: string };

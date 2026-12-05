@@ -9,14 +9,33 @@ interface AIVideo {
   url: string;
 }
 
+/** AI 资料组可使用的模型范围及其默认选择。 */
+interface AIGroupLLMConfig {
+  /** 以服务商 ID 为键，值为该服务商允许使用的模型组 ID。 */
+  providers: Record<string, string[]>;
+  /** 角色未指定模型时使用的选择。 */
+  default: {
+    /** 默认服务商 ID，必须列于 providers。 */
+    provider: string;
+    /** 默认模型组 ID，必须列于默认服务商的允许范围。 */
+    group: string;
+    /** 默认模型 ID，必须属于默认模型组。 */
+    model: string;
+  };
+}
+
+/** 共用模型范围、形象和视频的 AI 资料组。 */
 class AIBaseGroup {
+  /** 资料组的唯一 ID。 */
   id!: string;
+  /** 展示用的资料组名称。 */
   name!: string;
+  /** 模型研发方的展示名称。 */
   creatorName?: string;
   /** 保存该组别的 AI 共用形象的目录名*/
   imageDirectoryName?: string;
-  /** LLM 信息，对应 LLMProviderDefinition.id */
-  llmId!: string;
+  /** 允许使用的服务商和模型组。null 表示尚未配置模型连接。 */
+  llmId!: AIGroupLLMConfig | null;
   /** 该组别共用的视频 ID 列表，对应 AIVideo.id。 */
   videos!: string[];
 }
@@ -36,8 +55,7 @@ class AIBaseInfo {
   description?: string = "";
   /** 保存该 AI 形象的目录名，该目录为 group 目录的子目录 */
   imageDirectoryName?: string;
-  /** 该 AI 可用的模型列表，应当在 group llm 范围内。不填写则默认可用所有 llm */
-  /** todo 不同的 AI 之间的区别不只在于模型，此字段以后可能会扩展 */
+  /** 按优先级排列的模型 ID，限于资料组允许的范围。省略或留空时使用资料组默认模型。 */
   modelList?: string[];
   /** 该 AI 专属的视频 ID 列表，对应 AIVideo.id。 */
   videos!: string[];
@@ -67,4 +85,4 @@ class AIUserConfig {
   systemUid?: string;
 }
 
-export type { AIBaseGroup, AIBaseInfo, AIUserConfig, AIVideo };
+export type { AIBaseGroup, AIBaseInfo, AIGroupLLMConfig, AIUserConfig, AIVideo };

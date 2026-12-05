@@ -3,6 +3,7 @@ import type { SnakeRules } from '../../../resources/scripts/common/games/snake01
 import { AgentWorkspace } from './agent_workspace.js';
 import { FILE_NOT_FOUND } from './agent_constants.js';
 import type { GameAgentInput } from './agent_manager.js';
+import type { SnakeSimulation } from './agent_configuration.js';
 import type { MatchResult } from './snake_simulation.js';
 
 const MATCH_DIRECTORY = 'snake01_matches';
@@ -37,6 +38,15 @@ interface SnakeMatchRecord {
   rules: SnakeRules;
   /** 模拟的终止回合。 */
   maxTurns: number;
+  /** 开赛时选定的配置与模拟参数。旧比赛可能没有配置 ID。 */
+  configuration?: {
+    /** 开赛时使用的配置 ID。 */
+    id: string;
+    /** 开赛时配置的显示名称。 */
+    name: string;
+    /** 开赛时固定的评测和模拟环境。 */
+    simulation: SnakeSimulation;
+  };
   /** 按报名顺序排列的席位。 */
   players: SnakeMatchPlayer[];
 }

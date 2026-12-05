@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
+import toolFeedback from '../../../config/agents/tool_feedback.json' with { type: 'json' };
 import { MATCH_MODE, MATCH_OPERATION, PRIMARY_MATCH_SEAT, SNAKE01_MATCH } from '../../../resources/scripts/common/agent_lab_protocol.js';
 import type { SnakeRules } from '../../../resources/scripts/common/games/snake01/snake_rules.js';
 import type { SnakeSimulation } from './agent_configuration.js';
 import { UTF8_ENCODING } from './agent_constants.js';
+import { agentTextTemplate } from './agent_text.js';
 
 const DOCUMENT_URL = new URL('../../../../doc/snake01-rules.md', import.meta.url);
 const GAME_URL = new URL('../../../resources/scripts/common/games/snake01/', import.meta.url);
@@ -11,12 +13,11 @@ const INTERFACE_URL = new URL(SNAKE01_MATCH.interfaceFile, GAME_URL);
 const EXAMPLE_URL = new URL('snakeGameBotExample.js', GAME_URL);
 const WORKER_URL = new URL('snake_bot_worker.mjs', import.meta.url);
 const WORKER_EXEC_ARGS = ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON'];
-const WORKER_MESSAGE = {
-  timeout: '对局执行超过总时限',
-  cancelled: '对局已取消',
-  failed: '对局执行器异常终止',
-  noResult: '对局执行器未返回结果',
-} as const;
+/** 宿主与它启动的对局执行器共用同一份反馈配置。 */
+const SNAKE_FEEDBACK = {
+  ...toolFeedback.snake,
+  turnError: agentTextTemplate('turn', 'message').parse(toolFeedback.snake.turnError),
+};
 
 /** 页面可发起的两种测试。 */
 type MatchMode = (typeof MATCH_MODE)[keyof typeof MATCH_MODE];
@@ -89,10 +90,10 @@ function addSnakeReplayIdentity(json: string, candidate: MatchPlayerIdentity): s
 function execute<T>(workerData: object, settings: SnakeSimulation, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker(WORKER_URL, { workerData, env: {}, execArgv: WORKER_EXEC_ARGS,
+    const worker = new Worker(WORKER_URL, { workerData: { ...workerData, feedback: SNAKE_FEEDBACK }, env: {}, execArgv: WORKER_EXEC_ARGS,
       resourceLimits: { maxOldGenerationSizeMb: settings.workerHeapLimitMb, maxYoungGenerationSizeMb: settings.workerYoungGenerationLimitMb } });
-    const timer = setTimeout(() => finish(new Error(WORKER_MESSAGE.timeout)), settings.workerTimeoutMs);
-    const abort = () => finish(new Error(WORKER_MESSAGE.cancelled));
+    const timer = setTimeout(() => finish(new Error(SNAKE_FEEDBACK.workerTimeout)), settings.workerTimeoutMs);
+    const abort = () => finish(new Error(SNAKE_FEEDBACK.workerCancelled));
     let settled = false;
     /** 完成并清理计时器，结束 Worker 后才释放上层测试额度。 */
     function finish(error?: Error, result?: T): void {
@@ -108,8 +109,8 @@ function execute<T>(workerData: object, settings: SnakeSimulation, signal: Abort
     signal.addEventListener('abort', abort, { once: true });
     worker.once('message', (message: { ok: boolean; value?: T; error?: string }) =>
       finish(message.ok ? undefined : new Error(message.error), message.value));
-    worker.once('error', () => finish(new Error(WORKER_MESSAGE.failed)));
-    worker.once('exit', () => finish(new Error(WORKER_MESSAGE.noResult)));
+    worker.once('error', () => finish(new Error(SNAKE_FEEDBACK.workerFailed)));
+    worker.once('exit', () => finish(new Error(SNAKE_FEEDBACK.workerNoResult)));
     if (signal.aborted) abort();
   });
 }

@@ -113,8 +113,10 @@ const checks: Array<[string, () => Promise<void>]> = [
   }],
 ];
 
-async function mastra_test(id: string): Promise<void> {
+/** 使用指定服务商和模型验证 Mastra 封装及协议客户端。 */
+async function mastra_test(id: string, model: string): Promise<void> {
   providerConfig = (await LLMConfig.load()).getProvider(id);
+  if (!providerConfig.hasModel(model)) throw new Error(`服务商 ${id} 未配置模型：${model}`);
   const definition = providerConfig.definition;
   const protocol = (['completions', 'responses', 'anthropic'] as const)
     .find(candidate => definition.client_urls[candidate]);
@@ -123,7 +125,7 @@ async function mastra_test(id: string): Promise<void> {
   baseConfig = {
     provider: protocol,
     baseUrl: definition.base_url,
-    model: definition.default_model,
+    model,
     apiKeyEnv: definition.api_key_env,
     headers: protocolConfig.headers,
     defaultRequest: protocolConfig.default_request,
@@ -141,7 +143,7 @@ async function mastra_test(id: string): Promise<void> {
   for (const protocolName of ['completions', 'responses', 'anthropic'] as const) {
     if (!definition.client_urls[protocolName]) continue;
     protocolChecks.push([`${definition.name} ${protocolName} 协议真实请求`, async () => {
-      const client = providerConfig.createClient(protocolName);
+      const client = providerConfig.createClient(protocolName, model);
       const text = await client.complete([{ role: 'user', content: '只回复：接口正常' }], { maxOutputTokens: 128 });
       assert.ok(text.trim().length > 0, '模型应返回非空文本');
       console.log(`${definition.name} ${protocolName} 回复：`, text.trim());

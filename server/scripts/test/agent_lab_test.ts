@@ -9,7 +9,7 @@ import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS,
 import { initializeAIUserManager } from '../ai_user/ai_user_manager.js';
 import { AgentLab } from '../agent_tools/mastra/agent_lab.js';
 import { initializeAgentManager, getAgentManager } from '../agent_tools/mastra/agent_manager.js';
-import { readSnakeSimulation } from '../agent_tools/mastra/agent_configuration.js';
+import { readSnakeSimulation, selectGameConfiguration } from '../agent_tools/mastra/agent_configuration.js';
 import { readSnakeSpec, simulateSnake } from '../agent_tools/mastra/snake_simulation.js';
 import { initializeLoginManager } from '../login/login_manager.js';
 import { getSqliteManager, initializeSqliteManager } from '../sqlite/sqlite_manager.js';
@@ -49,7 +49,7 @@ async function run(): Promise<void> {
   initializeAIUserManager();
   await initializeAgentManager();
   const catalog = getAgentManager().getGameCatalog();
-  const config = catalog.games.get(SNAKE01_MATCH.gameId);
+  const config = selectGameConfiguration(catalog.games.get(SNAKE01_MATCH.gameId));
   assert.ok(config);
   const settings = readSnakeSimulation(config.simulation);
   const { botInterface } = await readSnakeSpec();

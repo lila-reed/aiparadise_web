@@ -1,13 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { MAX_MATCH_SEED } from '../../../resources/scripts/common/agent_lab_protocol.js';
-import { AGENT_ID_PATTERN, UTF8_ENCODING } from './agent_constants.js';
+import { AGENT_ID_PATTERN, MILLISECONDS_PER_SECOND, UNLIMITED_AGENT_LIMIT, UTF8_ENCODING } from './agent_constants.js';
+import { agentTextTemplate } from './agent_text.js';
 
 /** Agent 目录的默认配置文件。 */
-const AGENT_CONFIG_URL = new URL('../../../config/mastra_agents.json', import.meta.url);
-const SKILL_CONFIG_PATH = './agents/skills.json';
-const TOOL_CONFIG_PATH = './agents/tools.json';
-const GAME_CONFIG_DIRECTORY = './agents/games/';
+const AGENT_CONFIG_URL = new URL('../../../config/agents/runtime.json', import.meta.url);
+const SKILL_CONFIG_PATH = './skills.json';
+const TOOL_CONFIG_PATH = './tools.json';
+const GAME_CONFIG_DIRECTORY = './games/';
 const JSON_OBJECT_TYPE = 'object';
 const MIN_SIMULATION_DIMENSION = 7;
 const MAX_SIMULATION_DIMENSION = 50;
@@ -27,8 +28,8 @@ const JSON_OBJECT_SCHEMA = z.looseObject({ type: z.literal(JSON_OBJECT_TYPE) });
 const MODEL_SCHEMA = z.strictObject({
   /** llms.json 中的服务商 ID。 */
   provider: ID_SCHEMA,
-  /** 可选的模型 ID，省略时使用服务商的默认模型。 */
-  name: TEXT_SCHEMA.optional(),
+  /** 该服务商接收的模型 ID。 */
+  name: TEXT_SCHEMA,
 });
 /** 单个 Agent 的声明。 */
 const AGENT_SCHEMA = z.strictObject({
@@ -36,7 +37,7 @@ const AGENT_SCHEMA = z.strictObject({
   name: TEXT_SCHEMA,
   /** Agent 用途，也用于父 Agent 的委派说明。 */
   description: TEXT_SCHEMA.optional(),
-  /** 模型的服务商和可选模型 ID。 */
+  /** 模型的服务商和模型 ID。 */
   model: MODEL_SCHEMA,
   /** 按顺序合并的指令段落 ID。 */
   instructions: INSTRUCTION_REFERENCES_SCHEMA,
@@ -78,6 +79,8 @@ const CATALOG_SCHEMA = z.strictObject({
   tools: z.record(ID_SCHEMA, z.strictObject({
     description: TEXT_SCHEMA,
     handler: ID_SCHEMA,
+    /** 倒计时结束后，这个工具是否仍可调用。 */
+    allowAfterTimeout: z.boolean().default(false),
     inputSchema: JSON_OBJECT_SCHEMA,
     outputSchema: JSON_OBJECT_SCHEMA,
   })).default({}),
@@ -114,12 +117,35 @@ async function loadAgentCatalog(url: URL): Promise<AgentCatalog> {
 const RUNTIME_SCHEMA = z.strictObject({
   games: REFERENCES_SCHEMA,
   workspaceDirectory: ID_SCHEMA,
+  /** 页面发起的对局模拟的总时限。 */
   runTimeoutMs: z.int().positive(),
   maxConcurrentRuns: z.int().positive(),
   maxConcurrentTests: z.int().positive(),
   maxSourceBytes: z.int().positive(),
-  /** 发起游戏 Agent 任务时使用的默认提示。 */
-  taskPrompt: TEXT_SCHEMA,
+  /** 游戏 Agent 的任务提示及随运行状态变化的指令模板。 */
+  prompts: z.strictObject({
+    /** 普通任务与比赛任务共用的初始提示。 */
+    task: TEXT_SCHEMA,
+    /** 系统指令末尾的评测说明。 */
+    testingEnabled: agentTextTemplate('matchesPerTest'),
+    testingDisabled: TEXT_SCHEMA,
+    /** 有时限的任务会收到计时规则和到期后仍可调用的工具。 */
+    countdown: agentTextTemplate('timeLimitSeconds', 'allowedTools'),
+    /** 没有可在到期后调用的工具时使用的提示文本。 */
+    noToolsAfterTimeout: TEXT_SCHEMA,
+    /** 比赛席位收到的当场规则和限时说明。 */
+    competition: agentTextTemplate('playerCount', 'maxTurns', 'rules', 'seat'),
+    /** 模型调用重试时根据工作区、评测预算和提交状态附加的提示。 */
+    retry: z.strictObject({
+      resume: TEXT_SCHEMA,
+      remainingTests: agentTextTemplate('remainingBatches'),
+      unlimitedTests: TEXT_SCHEMA,
+      testsDisabled: TEXT_SCHEMA,
+      draft: TEXT_SCHEMA,
+      submitted: TEXT_SCHEMA,
+      noSubmission: TEXT_SCHEMA,
+    }),
+  }),
   /** 模型请求重试上限及服务商的专用选项。 */
   modelMaxRetries: z.int().nonnegative(),
   providerOptions: PROVIDER_OPTIONS_SCHEMA,
@@ -154,8 +180,12 @@ const SNAKE_SIMULATION_SCHEMA = z.strictObject({
   benchmarkSeeds: z.array(z.int().nonnegative().max(MAX_MATCH_SEED)).min(MIN_BENCHMARK_SEEDS).max(MAX_BENCHMARK_SEEDS),
 });
 const GAME_SCHEMA = z.strictObject({
-  /** 游戏的展示名称。 */
+  /** 在同一个游戏内唯一的配置 ID。 */
+  id: ID_SCHEMA,
+  /** 规则选项的展示名称。 */
   name: TEXT_SCHEMA,
+  /** 由游戏执行器校验的正式比赛规则。 */
+  rules: z.unknown(),
   /** 按顺序提供给游戏 Agent 的系统指令。 */
   instructions: z.array(TEXT_SCHEMA).min(1),
   /** 游戏允许加载的技能 ID。 */
@@ -164,6 +194,8 @@ const GAME_SCHEMA = z.strictObject({
   tools: REFERENCES_SCHEMA,
   /** 每次模型运行的最大步数，0 表示不限。 */
   maxSteps: z.int().nonnegative(),
+  /** 每个任务的独立工作时限，单位为秒，0 表示不限时。 */
+  timeLimitSeconds: z.int().nonnegative().max(Math.floor(Number.MAX_SAFE_INTEGER / MILLISECONDS_PER_SECOND)).default(UNLIMITED_AGENT_LIMIT),
   /** 每次模型请求的输出 Token 上限，0 表示交由模型服务商决定。 */
   maxOutputTokens: z.int().nonnegative(),
   /** 每个任务可运行的测试批次，0 表示不限。 */
@@ -174,6 +206,8 @@ const GAME_SCHEMA = z.strictObject({
   simulation: z.unknown(),
 });
 const GAME_SKILLS_SCHEMA = z.record(ID_SCHEMA, z.strictObject({ description: TEXT_SCHEMA, instructions: z.array(TEXT_SCHEMA).min(1) }));
+/** 每个游戏至少提供一项配置，数组顺序决定默认项和展示顺序。 */
+const GAME_CONFIGURATIONS_SCHEMA = z.array(GAME_SCHEMA).min(1);
 
 /** 一种游戏对 Agent 能力与测试预算的配置。 */
 type GameDefinition = z.infer<typeof GAME_SCHEMA>;
@@ -191,14 +225,25 @@ async function loadGameCatalog(url: URL = AGENT_CONFIG_URL) {
   const settings = RUNTIME_SCHEMA.parse(runtimeJSON);
   const skills = GAME_SKILLS_SCHEMA.parse(skillsJSON);
   const tools = CATALOG_SCHEMA.shape.tools.parse(toolsJSON);
-  const games = new Map<string, GameDefinition>();
+  const games = new Map<string, Map<string, GameDefinition>>();
   for (const gameId of settings.games) {
-    const game = GAME_SCHEMA.parse(await readJson(new URL(`${GAME_CONFIG_DIRECTORY}${gameId}.json`, url)));
-    checkReferences(game.skills, skills, `${gameId} 的技能`);
-    checkReferences(game.tools, tools, `${gameId} 的工具`);
-    games.set(gameId, game);
+    const entries = GAME_CONFIGURATIONS_SCHEMA.parse(await readJson(new URL(`${GAME_CONFIG_DIRECTORY}${gameId}.json`, url)));
+    const configurations = new Map<string, GameDefinition>();
+    for (const config of entries) {
+      const label = `${gameId}/${config.id}`;
+      if (configurations.has(config.id)) throw new Error(`游戏 Agent 配置 ID 重复：${label}`);
+      checkReferences(config.skills, skills, `${label} 的技能`);
+      checkReferences(config.tools, tools, `${label} 的工具`);
+      configurations.set(config.id, config);
+    }
+    games.set(gameId, configurations);
   }
   return { settings, skills, tools, games };
+}
+
+/** 按确切 ID 选择配置，省略 ID 时使用数组首项。 */
+function selectGameConfiguration<T>(configurations: ReadonlyMap<string, T> | undefined, id?: string): T | undefined {
+  return id === undefined ? configurations?.values().next().value : configurations?.get(id);
 }
 
 /** 校验传给 Snake01 执行器的游戏专属配置。 */
@@ -230,5 +275,5 @@ function checkSubagentGraph(
   checkedAgents.add(agentId);
 }
 
-export { loadAgentCatalog, loadGameCatalog, readSnakeSimulation };
-export type { AgentCatalog, AgentDefinition, GameCatalog, SnakeSimulation };
+export { loadAgentCatalog, loadGameCatalog, readSnakeSimulation, selectGameConfiguration };
+export type { AgentCatalog, AgentDefinition, GameCatalog, GameDefinition, SnakeSimulation };

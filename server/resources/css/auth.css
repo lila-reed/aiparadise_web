@@ -99,8 +99,7 @@ body {
 }
 
 .login-form input:focus-visible,
-.auth-button:focus-visible,
-.user-bar button:focus-visible {
+.auth-button:focus-visible {
   outline: 3px solid #e8b95c;
   outline-offset: 2px;
 }

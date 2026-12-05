@@ -7,6 +7,7 @@ $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
     @('tsc',''),
+    @('tsx',''),
     @('esbuild',''),
     @('process',''),
     @('pm2',''),

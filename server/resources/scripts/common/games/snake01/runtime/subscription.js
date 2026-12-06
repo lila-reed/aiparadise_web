@@ -4,6 +4,7 @@
  * 表示可取消的事件订阅。
  */
 export class Subscription {
+  /** @param {() => void} cancelAction 首次取消时执行的清理操作。 */
   constructor(cancelAction) {
     this._cancelAction = cancelAction;
     this._isCancelled = false;

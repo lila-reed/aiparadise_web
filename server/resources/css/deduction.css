@@ -77,6 +77,21 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .rule-lineup { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 11px 0 0; }
 .rule-lineup > div { display: flex; justify-content: space-between; gap: 5px; padding: 4px 6px; border-radius: 5px; color: var(--muted); background: #233029; font-size: 11px; }
 .rule-lineup dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+.faction-card:is([data-faction="village"], [data-faction="good"]) {
+  --faction-background: #263e35;
+  --faction-border: #456d5c;
+  --faction-text: #c3e6d3;
+}
+.faction-card:is([data-faction="wolves"], [data-faction="evil"]) {
+  --faction-background: #432d30;
+  --faction-border: #845556;
+  --faction-text: #f5c9bf;
+}
+.faction-card[data-faction] { border: 1px solid var(--faction-border); color: var(--faction-text); background: var(--faction-background); }
+.faction-legend { display: flex; flex-wrap: wrap; gap: 5px 8px; }
+#rule-factions { margin-top: 7px; }
+.rules-group .faction-legend { margin-bottom: 8px; }
+.faction-legend li { padding: 2px 6px; border-radius: 4px; font-size: 10px; }
 .muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 #rule-note, .identity-panel > p { margin-top: 9px; font-size: 11px; }
 .identity-card { margin-top: 9px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
@@ -95,6 +110,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .table-stage {
   position: relative;
   isolation: isolate;
+  container-type: inline-size;
   height: clamp(339px, 31vw, 453px);
   background: radial-gradient(ellipse at center, #283d2e 0%, #1b2920 55%, #121d17 100%);
   overflow: hidden;
@@ -116,7 +132,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .table-felt::before, .table-felt::after { position: absolute; border: 1px solid #9aaf7c43; border-radius: 50%; content: ""; }
 .table-felt::before { inset: 6% 4%; }
 .table-felt::after { inset: 11% 8%; border-style: dashed; opacity: .68; }
-.table-center { position: absolute; inset: 50% auto auto 50%; display: grid; justify-items: center; gap: 6px; width: min(62%, 320px); transform: translate(-50%, -50%); text-align: center; }
+.table-center { position: absolute; inset: 50% auto auto 50%; display: grid; justify-items: center; gap: 6px; width: min(65%, 410px); transform: translate(-50%, -50%); text-align: center; }
 .table-emblem {
   display: grid;
   width: 68px;
@@ -130,7 +146,19 @@ input[type="checkbox"] { accent-color: var(--accent); }
   box-shadow: inset 0 0 0 5px #1d3428, inset 0 0 0 6px #9e935a4d, 0 2px 20px #101d1399;
   font: 400 42px/1 Georgia, "Segoe UI Symbol", serif;
 }
-.table-center strong { color: #f4e7c9; font: 700 clamp(18px, 2vw, 27px)/1.12 var(--serif); letter-spacing: .06em; text-shadow: 0 2px 10px #14271c; }
+.table-emblem[data-period="day"] {
+  border-color: #e7b961;
+  color: #ffe3a0;
+  background: radial-gradient(#aa6e2e, #4a3822 73%);
+  box-shadow: inset 0 0 0 5px #413222, inset 0 0 0 6px #e3ae5a8c, 0 0 20px #ebad5359;
+}
+.table-emblem[data-period="night"] {
+  border-color: #8ca7c4;
+  color: #cfe4ff;
+  background: radial-gradient(#425b73, #243344 73%);
+  box-shadow: inset 0 0 0 5px #212f3f, inset 0 0 0 6px #8daec477, 0 0 19px #91baf448;
+}
+.table-center strong { color: #f4e7c9; font: 700 clamp(18px, 2vw, 27px)/1.12 var(--serif); letter-spacing: .06em; text-shadow: 0 2px 10px #14271c; text-wrap: balance; }
 .table-center > span:last-child { min-height: 15px; color: #c2d0bc; font-size: 12px; }
 .table-actor { padding: 3px 8px; border: 1px solid #9a814e; border-radius: 20px; color: #f5dba4; background: #242a1c; font-size: 11px; font-weight: 650; }
 .table-seats { position: absolute; inset: 0; }
@@ -181,6 +209,17 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .speech-bubble[data-align="from-left"] { left: 12%; --tail-left: 12px; }
 .speech-bubble[data-align="from-right"] { right: 12%; --tail-left: auto; --tail-right: 12px; }
 
+@container (min-width: 540px) {
+  [data-mode="werewolf"] .table-seat:first-child .speech-bubble { top: 30%; left: calc(100% + 5px); transform: none; }
+  [data-mode="werewolf"] .table-seat:first-child .speech-bubble::before {
+    top: 12px;
+    left: -5px;
+    border: 0;
+    border-bottom: 1px solid #d7bd8a;
+    border-left: 1px solid #d7bd8a;
+  }
+}
+
 .action-panel { min-height: 105px; padding: 13px 16px 15px; border-top: 1px solid var(--line); }
 .action-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
 #action-view { color: var(--muted); font-size: 11px; }
@@ -222,8 +261,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .button-small { min-height: 25px; padding: 2px 6px; font-size: 10px; }
 .button-quiet { border-color: transparent; color: var(--muted); background: transparent; }
 .seat-switch { flex: none; }
-.history-button { width: 100%; margin-top: 12px; }
-.history-button span { font-size: 18px; line-height: 1; }
+.info-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
 .game-controls { grid-column: 1 / -1; padding: 11px 13px; }
 .control-row, .control-buttons, .replay-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .control-row, .replay-controls { justify-content: space-between; }
@@ -242,6 +280,19 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .history-item { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); overflow-wrap: anywhere; }
 .history-item strong { color: var(--accent); font-size: 12px; }
 .history-item p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+.rules-group + .rules-group { margin-top: 17px; }
+.rules-group h3 { margin: 0 0 8px; font-size: 14px; }
+.guide-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.guide-list dt { color: var(--accent); font-size: 12px; font-weight: 650; }
+.guide-list .faction-card dt { color: var(--faction-text); }
+.guide-list dd { margin: 4px 0 0; color: var(--text); font-size: 13px; line-height: 1.6; }
+.night-dialog { width: min(420px, calc(100% - 30px)); }
+.night-dialog .history-content { min-height: 0; }
+.night-summary { margin: 0; font-size: 15px; line-height: 1.5; }
+.night-portraits { display: flex; flex-wrap: wrap; gap: 8px; }
+.night-portraits:not(:empty) { margin-top: 12px; }
+.night-seat { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 12px; }
+.night-controls { display: flex; justify-content: end; padding: 0 17px 15px; }
 
 @media (max-width: 1160px) {
   .deduction-page { width: calc(100% - 42px); }
@@ -270,6 +321,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .table-seat-name { padding-inline: 5px; font-size: 10px; }
   .button.action-handoff { display: inline-flex; margin-top: 7px; }
   .seat-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; max-height: 245px; }
+  .guide-list { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 350px) {
   #match-settings { grid-template-columns: minmax(0, 1fr); }

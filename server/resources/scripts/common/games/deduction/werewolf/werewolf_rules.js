@@ -47,6 +47,9 @@ export const WerewolfSpeechTopic = Object.freeze({ Wolves: "wolves", Day: "day",
 /** 公开出局记录的来源，夜间出局统一记为 Night。 */
 export const WerewolfElimination = Object.freeze({ Night: "night", Exile: "exile", Hunt: "hunt" });
 
+/** 本夜出局情况已经结算的公开行动记录。 */
+export const WEREWOLF_NIGHT_RESULT = "night_result";
+
 /** 各人数板型的狼人数量和有技能的好人角色，其余座位为平民。 */
 const LINEUPS = {
   6: { wolves: 2, specials: [WerewolfRole.Seer, WerewolfRole.Witch] },

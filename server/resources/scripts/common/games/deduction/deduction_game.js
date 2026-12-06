@@ -47,6 +47,7 @@ function copyData(data) {
  * @property {(playerId: string) => DeductionRequest|null} getRequest 计算合法决策请求。
  * @property {(playerId: string, decision: DeductionDecision) => DeductionDecision} applyDecision 验证并应用玩法决策，返回可记录的决策。
  * @property {() => void} finishDiscussion 发言队列完成后继续玩法。
+ * @property {() => unknown[]} getActionHistory 返回全知旁观可读的已发生行动。
  */
 
 /**
@@ -124,7 +125,7 @@ export class DeductionGame {
   }
 
   /**
-   * @param {string|number|null} [targetPlayer] 玩家标识、从 0 开始的座位或旁观视角。
+   * @param {string|number|null} [targetPlayer] 玩家标识、从 0 开始的座位或公开视角。
    * @returns {State & DeductionStateMetadata} 可独立用于显示或决策的快照。
    */
   getState(targetPlayer = null) {
@@ -138,8 +139,25 @@ export class DeductionGame {
   }
 
   /**
+   * 供对局管理方以全知视角读取当前帧，包括所有座位私有状态和已发生的记录。
+   * @returns {State & DeductionStateMetadata & { observer: { players: State["self"][], actionHistory: unknown[] } }} 当前帧的全知快照。
+   */
+  getObserverState() {
+    return copyData({
+      ...this.#rules.getState(null),
+      isReplay: this.isReplay,
+      speakingPlayerId: this.#rules.discussion.speakerId,
+      speechHistory: this.#rules.discussion.getAll(),
+      observer: {
+        players: this.#playerIds.map((id) => this.#rules.getState(id).self),
+        actionHistory: this.#rules.getActionHistory(),
+      },
+    });
+  }
+
+  /**
    * @param {DeductionGameInput<State>} input 状态读取接口。
-   * @param {string|number|null} [targetPlayer] 玩家标识、从 0 开始的座位或旁观视角。
+   * @param {string|number|null} [targetPlayer] 玩家标识、从 0 开始的座位或公开视角。
    * @returns {Subscription} 解除绑定的句柄。
    */
   registerInput(input, targetPlayer = null) {

@@ -88,14 +88,19 @@
             "url": "https://player.bilibili.com/player.html?bvid=BV1qM4J6XEYJ&autoplay=1"
         },
         "bilibili-gemini2": {
-            "id": "bilibili-gemini3",
+            "id": "bilibili-gemini2",
             "name": "故障极其猫~~~",
             "url": "https://player.bilibili.com/player.html?bvid=BV1grWC6qEov&autoplay=1"
         },
         "bilibili-gemini3": {
-            "id": "bilibili-gemini2",
+            "id": "bilibili-gemini3",
             "name": "不要略猫",
             "url": "https://player.bilibili.com/player.html?bvid=BV1QUW46oEHM&autoplay=1"
+        },
+        "bilibili-gemini4": {
+            "id": "bilibili-gemini4",
+            "name": "AI猫娘居然要我续杯冰可乐",
+            "url": "https://player.bilibili.com/player.html?bvid=BV1styLzLE5R&autoplay=1"
         },
         "bilibili-grok": {
             "id": "bilibili-grok",
@@ -198,6 +203,7 @@
                 "bilibili-gemini",
                 "bilibili-gemini2",
                 "bilibili-gemini3",
+                "bilibili-gemini4",
                 "bilibili-aiwithouthumans"
             ]
         },

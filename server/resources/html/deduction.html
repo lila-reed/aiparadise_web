@@ -43,12 +43,13 @@
                 <label class="setting-row" for="player-count"><span>玩家人数</span><select id="player-count"></select></label>
                 <fieldset id="optional-roles" class="optional-roles" hidden disabled>
                   <legend>可选身份</legend>
-                  <label><input type="checkbox" value="percival"> 派西维尔</label>
+                  <label><input type="checkbox" value="percival" checked> 派西维尔</label>
                   <label><input type="checkbox" value="morgana"> 莫甘娜</label>
                   <label><input type="checkbox" value="mordred"> 莫德雷德</label>
                   <label><input type="checkbox" value="oberon"> 奥伯伦</label>
                 </fieldset>
                 <dl id="rule-lineup" class="rule-lineup"></dl>
+                <div id="rule-factions"></div>
                 <p id="rule-note" class="muted"></p>
               </fieldset>
             </fieldset>
@@ -96,7 +97,10 @@
             <div class="section-heading"><h3 id="seat-heading">玩家座次</h3><button id="spectate" class="button button-small" type="button" hidden>旁观</button></div>
             <ol id="seat-list" class="seat-list"></ol>
           </section>
-          <button id="open-history" class="button history-button" type="button" aria-haspopup="dialog" aria-controls="history-dialog"><span aria-hidden="true">≡</span> 对局记录</button>
+          <div class="info-buttons">
+            <button id="open-history" class="button" type="button" aria-haspopup="dialog" aria-controls="history-dialog">对局记录</button>
+            <button id="open-rules" class="button" type="button" aria-haspopup="dialog" aria-controls="rules-dialog">规则说明</button>
+          </div>
         </aside>
 
         <section class="panel game-controls" aria-label="对局控制">
@@ -132,6 +136,20 @@
           <button id="results-tab" class="button" type="button" aria-pressed="false">公开结果</button>
         </div>
         <div id="history-content" class="history-content"></div>
+      </dialog>
+      <dialog id="rules-dialog" class="history-dialog" aria-labelledby="rules-title">
+        <header class="history-heading">
+          <h2 id="rules-title">规则说明</h2>
+          <form method="dialog"><button class="button" type="submit" autofocus>关闭</button></form>
+        </header>
+        <div id="rules-content" class="history-content"></div>
+      </dialog>
+      <dialog id="night-dialog" class="history-dialog night-dialog" aria-labelledby="night-title" aria-describedby="night-content">
+        <header class="history-heading">
+          <h2 id="night-title">昨夜结果</h2>
+        </header>
+        <div id="night-content" class="history-content"></div>
+        <form class="night-controls" method="dialog"><button class="button button-primary" type="submit" autofocus>关闭</button></form>
       </dialog>
       <noscript>请启用 JavaScript 后开始游戏。</noscript>
     </main>

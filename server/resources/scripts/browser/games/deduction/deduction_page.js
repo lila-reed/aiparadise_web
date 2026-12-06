@@ -7,11 +7,13 @@ import {
   createPlayerIds, describePublicAction, getOptionalEvilLimit, HISTORY_TAB, isOptionalEvil, isPrivatePhase,
   MODE, MODES, NIGHT_REQUEST_ORDER, ROLE_LABEL,
 } from "./deduction_page_config.js";
-import { createSeats, renderDeductionHistory, renderDeductionView } from "./deduction_view.js";
+import { createFactionLegend, createSeats, renderDeductionHistory, renderDeductionView, renderNightResult, renderRuleGuide } from "./deduction_view.js";
 
 /** 下载的回放格式及释放临时 URL 的等待时间。 */
 const JSON_MEDIA_TYPE = "application/json";
 const DOWNLOAD_URL_LIFETIME_MS = 1000;
+/** 规则说明和简述由静态配置提供。 */
+const RULE_GUIDE_URL = new URL("../../../../config/deduction_rules.json", import.meta.url);
 
 const settings = byId("deduction-settings");
 const modePicker = settings.elements.namedItem("deduction-mode");
@@ -20,6 +22,8 @@ const optionalRolesField = byId("optional-roles");
 const rolePickers = [...optionalRolesField.querySelectorAll("input")];
 const replayFile = byId("replay-file");
 const history = byId("history-dialog");
+const rulesDialog = byId("rules-dialog");
+const nightDialog = byId("night-dialog");
 
 /** @typedef {object} GameConfiguration
  * @property {string} mode 页面对应的裁判标识。
@@ -31,10 +35,11 @@ const history = byId("history-dialog");
  * @property {GameConfiguration} configuration 当前对局配置。
  * @property {object} game 当前玩法的裁判。
  * @property {Map} seats 座位对应的显示信息。
- * @property {string|null} viewerId 当前视角，null 表示旁观。
+ * @property {string|null} viewerId 当前视角，null 表示全知旁观。
  * @property {object|null} binding 当前视角的注册接口与取消句柄。
  * @property {object|null} lastSpeech 最近一次实时提交或回放应用的发言。
  * @property {{ dataset: object, step: number }|null} replay 回放数据和已播放的记录数。
+ * @property {number} announcedNight 已弹窗公布的最近夜晚。
  */
 
 /** @type {PageSession|null} 当前页面对局，设置阶段为 null。 */
@@ -43,6 +48,10 @@ let session = null;
 let importRevision = 0;
 /** 对局记录弹窗当前显示的页面。 */
 let historyTab = HISTORY_TAB.Speech;
+/** 已载入的玩法规则配置。 */
+let ruleGuides = null;
+/** 供界面初次加载及规则按钮共用的请求。 */
+let ruleGuideRequest = null;
 
 /** 提示设置、回放或玩家操作的错误。 */
 function showError(id, error = null) {
@@ -81,12 +90,54 @@ function renderSettings() {
     lineup.set(role, (lineup.get(role) ?? 0) + 1);
   }
   const pairs = [...lineup].map(([role, count]) => {
-    const pair = element("div", "");
+    const pair = element("div", "faction-card");
+    pair.dataset.faction = config.getFaction(role);
     pair.append(element("dt", "", ROLE_LABEL[role]), element("dd", "", count));
     return pair;
   });
   byId("rule-lineup").replaceChildren(...pairs);
-  byId("rule-note").textContent = config.note;
+  byId("rule-factions").replaceChildren(createFactionLegend(mode));
+  renderRuleSummary();
+}
+
+/** 更新设置侧栏中的当前玩法简述。 */
+function renderRuleSummary() {
+  byId("rule-note").textContent = ruleGuides?.[modePicker.value]?.summary ?? "";
+}
+
+/** 读取两款玩法的静态说明，失败时可从规则按钮重试。 */
+function loadRuleGuides() {
+  if (ruleGuideRequest === null) {
+    ruleGuideRequest = fetch(RULE_GUIDE_URL).then((response) => {
+      if (!response.ok) throw new Error("规则说明加载失败。");
+      return response.json();
+    }).then((guides) => {
+      ruleGuides = guides;
+      renderRuleSummary();
+      return guides;
+    }).catch((error) => {
+      ruleGuideRequest = null;
+      throw error;
+    });
+  }
+  return ruleGuideRequest;
+}
+
+/** 打开与当前玩法对应的规则说明。 */
+async function openRules() {
+  const mode = modePicker.value;
+  rulesDialog.dataset.mode = mode;
+  const guide = ruleGuides?.[mode];
+  renderRuleGuide(mode, guide, "正在载入规则说明…");
+  rulesDialog.showModal();
+  if (guide) return;
+
+  try {
+    const guides = await loadRuleGuides();
+    if (rulesDialog.open && rulesDialog.dataset.mode === mode) renderRuleGuide(mode, guides[mode], "暂无规则说明。");
+  } catch {
+    if (rulesDialog.open && rulesDialog.dataset.mode === mode) renderRuleGuide(mode, null, "规则说明加载失败，请重新打开。");
+  }
 }
 
 /** 读取设置栏及其对应的固定座位。 */
@@ -103,13 +154,15 @@ function readSettings() {
 function bindView(match, viewerId) {
   match.binding?.inputHandle.cancel();
   match.binding?.outputHandle?.cancel();
+  match.viewerId = viewerId;
+  match.binding = null;
+  if (viewerId === null) return;
   const { game, replay, configuration: { mode } } = match;
   const { Input, Output } = MODES[mode];
   const input = new Input();
   const inputHandle = game.registerInput(input, viewerId);
-  const output = replay === null && viewerId !== null ? new Output() : null;
+  const output = replay === null ? new Output() : null;
   const outputHandle = output ? game.registerOutput(output, viewerId) : null;
-  match.viewerId = viewerId;
   match.binding = { input, inputHandle, output, outputHandle };
 }
 
@@ -117,10 +170,12 @@ function bindView(match, viewerId) {
 function installSession(game, configuration, replay, viewerId) {
   session?.binding?.inputHandle.cancel();
   session?.binding?.outputHandle?.cancel();
-  session = { game, configuration, seats: createSeats(configuration.playerIds), replay, binding: null, viewerId, lastSpeech: null };
+  session = { game, configuration, seats: createSeats(configuration.playerIds), replay, binding: null, viewerId, lastSpeech: null, announcedNight: 0 };
   bindView(session, viewerId);
   modePicker.value = configuration.mode;
-  for (const input of rolePickers) input.checked = configuration.optionalRoles.includes(input.value);
+  if (configuration.mode === MODE.Avalon) {
+    for (const input of rolePickers) input.checked = configuration.optionalRoles.includes(input.value);
+  }
   renderSettings();
   showError("action-error");
   showError("control-error");
@@ -150,16 +205,16 @@ function findPendingAction(game, playerIds, mode, state) {
   return pending;
 }
 
-/** 仅在行动者本身或已经知道该行动者有权私聊的座位显示具体身份定位。 */
+/** 发言座位和私有技能按各自的公开范围显示。 */
 function getVisibleActor(mode, state, pending, privateAction) {
   if (pending === null) return null;
   const { playerId, request } = pending;
   const self = state.self;
-  if (!privateAction || self?.playerId === playerId) return playerId;
+  if (!privateAction || state.observer || self?.playerId === playerId) return playerId;
   if (mode === MODE.Werewolf) {
-    const wolfAction = request.type === DEDUCTION_SPEAK || request.type === WerewolfDecisionType.WolfVote;
+    if (request.type === DEDUCTION_SPEAK) return playerId;
     const alive = state.players.some((player) => player.playerId === self?.playerId && player.alive);
-    return wolfAction && alive && self.wolfTeammateIds.includes(playerId) ? playerId : null;
+    return request.type === WerewolfDecisionType.WolfVote && alive && self.wolfTeammateIds.includes(playerId) ? playerId : null;
   }
   return request.type === DEDUCTION_SPEAK && self?.faction === AvalonFaction.Evil && self.knownEvilIds.includes(playerId) ? playerId : null;
 }
@@ -171,17 +226,19 @@ function readView() {
     const game = new MODES[mode].Game({ playerIds, optionalRoles });
     return {
       mode, seats: createSeats(playerIds), viewerId: null, state: game.getState(),
-      activeActor: null, visibleActor: null, actionPrompt: "", privateAction: false, lastSpeech: null, replaying: false, sessionActive: false,
+      activeActor: null, visibleActor: null, visibleSpeaker: null, actionPrompt: "", privateAction: false,
+      lastSpeech: null, replaying: false, sessionActive: false,
     };
   }
   const { configuration: { mode, playerIds }, game, seats, viewerId, replay, binding, lastSpeech } = session;
-  const state = binding.input.getState();
+  const state = viewerId === null ? game.getObserverState() : binding.input.getState();
   const pending = findPendingAction(game, playerIds, mode, state);
   const privateAction = isPrivatePhase(mode, state);
   const activeActor = pending?.playerId ?? null;
   const visibleActor = getVisibleActor(mode, state, pending, privateAction);
-  const actionPrompt = pending === null ? "" : describePublicAction(pending.request);
-  return { mode, state, seats, viewerId, activeActor, visibleActor, actionPrompt, privateAction, lastSpeech, replaying: replay !== null, sessionActive: true };
+  const visibleSpeaker = pending?.request.type === DEDUCTION_SPEAK ? visibleActor : null;
+  const actionPrompt = visibleSpeaker !== null ? "发言" : pending === null ? "" : describePublicAction(pending.request);
+  return { mode, state, seats, viewerId, activeActor, visibleActor, visibleSpeaker, actionPrompt, privateAction, lastSpeech, replaying: replay !== null, sessionActive: true };
 }
 
 /** 同步页面及手动回放控制。 */
@@ -203,6 +260,12 @@ function refresh() {
     byId("replay-progress").textContent = `回放进度 ${replay.step} / ${replay.dataset.actions.length}${session.game.isReplayFinished ? " · 已结束" : ""}`;
     byId("step-replay").disabled = session.game.isReplayFinished;
     byId("rewind-replay").disabled = replay.step === 0;
+  }
+  const latestNight = view.state.nightResults?.at(-1);
+  if (session && latestNight && latestNight.round > session.announcedNight) {
+    session.announcedNight = latestNight.round;
+    renderNightResult(latestNight, view.seats);
+    nightDialog.showModal();
   }
 }
 
@@ -235,7 +298,7 @@ function rememberSpeech(game, playerId, decision) {
 
 /** 使用已绑定的玩家端口提交由当前控制器发出的决策。 */
 function submitDecision(viewerId, decision, requestId) {
-  if (!session || session.viewerId !== viewerId || !session.binding.output) return;
+  if (!session || session.viewerId !== viewerId || !session.binding?.output || nightDialog.open) return;
   try {
     session.binding.output.submitDecision(decision, requestId);
     session.lastSpeech = rememberSpeech(session.game, viewerId, decision);
@@ -277,7 +340,7 @@ async function importReplay(file) {
 
 /** 每次点击恰好应用一条回放记录。 */
 function advanceReplay() {
-  if (!session?.replay) return;
+  if (!session?.replay || nightDialog.open) return;
   const { game, replay } = session;
   try {
     if (!game.advanceReplay()) return;
@@ -306,8 +369,8 @@ function rewindReplay() {
 /** 退出实时或回放对局，保留当前设置供下一局调整。 */
 function returnToSettings() {
   importRevision += 1;
-  session.binding.inputHandle.cancel();
-  session.binding.outputHandle?.cancel();
+  session.binding?.inputHandle.cancel();
+  session.binding?.outputHandle?.cancel();
   session = null;
   showError("control-error");
   showError("action-error");
@@ -344,6 +407,7 @@ byId("open-history").addEventListener("click", () => {
   renderDeductionHistory(readView(), historyTab);
   history.showModal();
 });
+byId("open-rules").addEventListener("click", openRules);
 for (const tab of Object.values(HISTORY_TAB)) {
   byId(`${tab}-tab`).addEventListener("click", () => {
     historyTab = tab;
@@ -354,3 +418,4 @@ for (const tab of Object.values(HISTORY_TAB)) {
 void initializeUserBar();
 renderSettings();
 refresh();
+void loadRuleGuides().catch(() => {});

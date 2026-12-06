@@ -1,6 +1,6 @@
 import { DeductionSpeechChannel } from "../../../common/games/deduction/index.js";
 import { AVALON_QUEST_WIN_COUNT, AVALON_REJECTION_LIMIT, AvalonDecisionType, AvalonPhase } from "../../../common/games/deduction/avalon/index.js";
-import { WerewolfDecisionType, WerewolfFaction, WerewolfPhase, WerewolfPotion, WerewolfRole } from "../../../common/games/deduction/werewolf/index.js";
+import { WEREWOLF_NIGHT_RESULT, WerewolfDecisionType, WerewolfFaction, WerewolfPhase, WerewolfPotion, WerewolfRole } from "../../../common/games/deduction/werewolf/index.js";
 import { renderDecision } from "./deduction_actions.js";
 import { avatar, button, byId, element } from "./deduction_dom.js";
 import { ELIMINATION_LABEL, FACTION_LABEL, HISTORY_TAB, MODES, MODE, REQUEST_LABEL, ROLE_LABEL, SPEECH_LABEL } from "./deduction_page_config.js";
@@ -9,6 +9,36 @@ import { ELIMINATION_LABEL, FACTION_LABEL, HISTORY_TAB, MODES, MODE, REQUEST_LAB
 const TABLE_RADIUS_X = 39;
 const TABLE_RADIUS_Y = 36;
 const TABLE_CENTER = 50;
+
+/** 狼人杀日夜徽记及可读名称。 */
+const WEREWOLF_PERIOD = Object.freeze({
+  Day: { id: "day", mark: "☀︎", label: "白天" },
+  Night: { id: "night", mark: MODES[MODE.Werewolf].mark, label: "夜晚" },
+});
+
+/** 猎人行动沿用触发它的时段，夜间猎人的行动结束后才公布夜晚结果。 */
+function getWerewolfPeriod(state) {
+  switch (state.phase) {
+    case WerewolfPhase.Night: return WEREWOLF_PERIOD.Night;
+    case WerewolfPhase.DayDiscussion:
+    case WerewolfPhase.DayVote: return WEREWOLF_PERIOD.Day;
+    case WerewolfPhase.Hunter:
+      return state.nightResults.at(-1)?.round === state.round ? WEREWOLF_PERIOD.Day : WEREWOLF_PERIOD.Night;
+    default: return null;
+  }
+}
+
+/** 用于身份列表和规则弹窗的阵营配色图例。 */
+export function createFactionLegend(mode) {
+  const legend = element("ul", "faction-legend");
+  legend.setAttribute("aria-label", "阵营配色");
+  for (const faction of MODES[mode].factions) {
+    const key = element("li", "faction-card", FACTION_LABEL[faction]);
+    key.dataset.faction = faction;
+    legend.append(key);
+  }
+  return legend;
+}
 
 /** 将固定标识转换成页面上的坐席序号。 */
 export function getSeatLabel(seats, id) {
@@ -28,8 +58,9 @@ function stat(label, value) {
 }
 
 /** 公开的状态标签，根据玩法展示队伍席位或玩家存活状况。 */
-function seatStatus(mode, state, player) {
-  if (player.role !== null) return ROLE_LABEL[player.role];
+function seatStatus(mode, state, player, observedPlayers) {
+  const revealedRole = player.role ?? observedPlayers.get(player.playerId)?.role;
+  if (revealedRole) return mode === MODE.Werewolf && !player.alive ? `${ROLE_LABEL[revealedRole]} · 出局` : ROLE_LABEL[revealedRole];
   if (mode === MODE.Werewolf) return player.alive ? "存活" : "出局";
   const captain = player.playerId === state.leaderId;
   const onTeam = state.teamIds.includes(player.playerId);
@@ -47,14 +78,18 @@ function visibleSpeech(state, lastSpeech) {
     ? speech : null;
 }
 
-/** 从公开身份、自己身份和阵营线索推导当前视角的座位标签。 */
-function knownSeatIdentity(state, player) {
+/** 从已公开身份、旁观权限或个人线索推导座位标签。 */
+function knownSeatIdentity(state, player, observedPlayers) {
   const self = state.self;
   const id = player.playerId;
-  if (player.role !== null) return ROLE_LABEL[player.role];
+  const revealedRole = player.role ?? observedPlayers.get(id)?.role;
+  if (revealedRole) return ROLE_LABEL[revealedRole];
   if (id === self?.playerId && self.role !== null) return ROLE_LABEL[self.role];
   if (id === state.hunterId) return ROLE_LABEL[WerewolfRole.Hunter];
   if (self?.wolfTeammateIds?.includes(id)) return ROLE_LABEL[WerewolfRole.Werewolf];
+  if (self?.inspections?.some(({ targetId, faction }) => targetId === id && faction === WerewolfFaction.Wolves)) {
+    return ROLE_LABEL[WerewolfRole.Werewolf];
+  }
   if (self?.knownEvilIds?.includes(id)) return "邪恶阵营";
   if (self?.merlinCandidateIds?.includes(id)) return "梅林候选";
   return null;
@@ -63,8 +98,7 @@ function knownSeatIdentity(state, player) {
 /** 将当前视角可见的技能结果定位到圆桌座位。 */
 function getWerewolfSeatClues(state, seats) {
   const clues = new Map();
-  const self = state.self;
-  if (!self) return clues;
+  const actions = state.observer?.actionHistory ?? state.self?.actionHistory ?? [];
 
   /** 为一个座位添加不重复的简短线索。 */
   function add(id, text) {
@@ -73,10 +107,10 @@ function getWerewolfSeatClues(state, seats) {
     clues.get(id).add(text);
   }
 
-  for (const result of self.inspections) {
-    add(result.targetId, `查验：${result.faction === WerewolfFaction.Wolves ? "狼人" : "好人"}`);
-  }
-  for (const action of self.actionHistory) {
+  for (const action of actions) {
+    if (action.type === WerewolfDecisionType.Inspect) {
+      add(action.targetId, `查验：${action.faction === WerewolfFaction.Wolves ? "狼人" : "好人"}`);
+    }
     if (action.round !== state.round) continue;
     if (action.type === WerewolfDecisionType.WolfVote) {
       const target = seats.get(action.targetId);
@@ -88,13 +122,14 @@ function getWerewolfSeatClues(state, seats) {
       add(action.targetId, action.potion === WerewolfPotion.Save ? "解药目标" : "毒杀目标");
     }
   }
-  if (self.request?.type === WerewolfDecisionType.Witch) add(self.request.wolfVictimId, "遭狼人袭击");
+  const witch = state.self ?? state.observer?.players.find((player) => player.request?.type === WerewolfDecisionType.Witch);
+  if (witch?.request?.type === WerewolfDecisionType.Witch) add(witch.request.wolfVictimId, "遭狼人袭击");
   return clues;
 }
 
 /** 圆桌只使用当前座位可见的数据绘制玩家、行动标记和发言气泡。 */
-function renderTable(view) {
-  const { state, mode, seats, viewerId, visibleActor, actionPrompt, privateAction, lastSpeech } = view;
+function renderTable(view, observedPlayers) {
+  const { state, mode, seats, viewerId, visibleActor, visibleSpeaker, actionPrompt, privateAction, lastSpeech } = view;
   const config = MODES[mode];
   const round = mode === MODE.Werewolf ? state.round : state.questNumber;
   const won = state.winner !== null;
@@ -106,16 +141,24 @@ function renderTable(view) {
   byId("board-panel").dataset.phase = state.phase;
   byId("table-title").textContent = config.title;
   byId("mode-mark").textContent = config.mark;
-  byId("table-emblem").textContent = config.mark;
+  const period = mode === MODE.Werewolf ? getWerewolfPeriod(state) : null;
+  const emblem = byId("table-emblem");
+  emblem.textContent = period?.mark ?? config.mark;
+  if (period) emblem.dataset.period = period.id;
+  else delete emblem.dataset.period;
   byId("table-status").textContent = `${seats.size} 人${view.replaying ? " · 回放" : " · 本地对局"}`;
-  byId("table-phase").textContent = won ? `${FACTION_LABEL[state.winner]}获胜`
-    : privateAction && actionPrompt ? `正在等待${actionPrompt}` : phase;
+  let title = phase;
+  if (won) title = `${FACTION_LABEL[state.winner]}获胜`;
+  else if (visibleSpeaker !== null) title = `正在等待 ${seats.get(visibleSpeaker).index + 1} 号位玩家发言`;
+  else if (privateAction && actionPrompt) title = `正在等待${actionPrompt}`;
+  byId("table-phase").textContent = title;
   const turn = byId("table-actor");
-  turn.hidden = visibleActor === null;
-  turn.textContent = visibleActor === null ? "" : `${getSeatLabel(seats, visibleActor)} · 行动中`;
+  turn.hidden = visibleActor === null || visibleSpeaker !== null;
+  turn.textContent = turn.hidden ? "" : `${getSeatLabel(seats, visibleActor)} · 行动中`;
   const showTeamSize = mode === MODE.Avalon && state.phase !== AvalonPhase.Assassination && !won;
   const roundLabel = mode === MODE.Werewolf ? `第 ${round} 轮` : `第 ${round} 项任务`;
-  byId("table-round").textContent = round === 0 ? "" : `${roundLabel}${showTeamSize ? ` · ${state.teamSize} 人组队` : ""}`;
+  const roundDetail = period?.label ?? (showTeamSize ? `${state.teamSize} 人组队` : null);
+  byId("table-round").textContent = round === 0 ? "" : [roundLabel, roundDetail].filter(Boolean).join(" · ");
 
   const speech = visibleSpeech(state, lastSpeech);
   const seatClues = mode === MODE.Werewolf ? getWerewolfSeatClues(state, seats) : new Map();
@@ -134,7 +177,8 @@ function renderTable(view) {
     const portrait = avatar(seat.index);
     const name = element("span", "table-seat-name", seat.label);
     item.append(portrait, name);
-    const identity = knownSeatIdentity(state, player);
+    const knownIdentity = knownSeatIdentity(state, player, observedPlayers);
+    const identity = knownIdentity ?? (player.playerId === visibleSpeaker ? "未知" : null);
     const status = player.playerId === visibleActor ? "行动中"
       : player.alive === false ? "出局" : leader ? "队长" : teammate ? "任务队员"
       : player.playerId === viewerId && !identity ? "当前视角" : null;
@@ -187,6 +231,10 @@ function identityFacts(self, seatLabel) {
 /** 显示当前座位的私有身份，旁观及发牌之前显示空状态。 */
 function renderIdentity({ state, seats, viewerId }) {
   const card = byId("player-identity");
+  if (state.observer) {
+    card.replaceChildren(element("strong", "", "全知旁观"), element("span", "identity-seat", "查看所有身份、发言和行动记录"));
+    return;
+  }
   const self = state.self;
   if (!self || self.role === null) {
     const text = viewerId === null ? "旁观视角" : getSeatLabel(seats, viewerId);
@@ -238,7 +286,7 @@ function renderTurn({ mode, state, seats, viewerId, activeActor, visibleActor, a
 }
 
 /** 构建可切换的玩家列表和旁观入口。 */
-function renderSeats(view, onSwitch) {
+function renderSeats(view, onSwitch, observedPlayers) {
   const { mode, state, seats, viewerId, visibleActor, sessionActive } = view;
   byId("spectate").hidden = !sessionActive || viewerId === null;
   const items = state.players.map((player) => {
@@ -248,7 +296,7 @@ function renderSeats(view, onSwitch) {
     item.classList.toggle("is-selected", selected);
     item.classList.toggle("is-acting", seat.id === visibleActor);
     const details = element("div", "seat-details");
-    details.append(element("strong", "", seat.label), element("small", "", seatStatus(mode, state, player)));
+    details.append(element("strong", "", seat.label), element("small", "", seatStatus(mode, state, player, observedPlayers)));
     const switcher = button(selected ? "当前" : "切换", () => onSwitch(seat.id), "button button-small seat-switch");
     switcher.setAttribute("aria-label", selected ? `${seat.label}当前视角` : `切换到 ${seat.label}`);
     switcher.disabled = selected || !sessionActive;
@@ -262,7 +310,7 @@ function renderSeats(view, onSwitch) {
 function renderActions(view, onDecision, onSwitch) {
   const { state, seats, sessionActive, replaying, viewerId, activeActor, visibleActor } = view;
   const seatLabel = (id) => getSeatLabel(seats, id);
-  byId("action-view").textContent = viewerId === null ? "旁观视角" : `${seatLabel(viewerId)}视角`;
+  byId("action-view").textContent = state.observer ? "全知旁观" : viewerId === null ? "旁观视角" : `${seatLabel(viewerId)}视角`;
   const body = byId("player-actions");
   if (!replaying && activeActor !== null && activeActor === viewerId && state.self?.request) {
     body.replaceChildren(renderDecision(state.self.request, seatLabel, onDecision));
@@ -284,11 +332,12 @@ function renderActions(view, onDecision, onSwitch) {
 
 /** 将当前完整视图同步到设置旁的身份卡、圆桌、状态栏和操作区。 */
 export function renderDeductionView(view, { onSwitch, onDecision }) {
-  renderTable(view);
+  const observedPlayers = new Map(view.state.observer?.players.map((player) => [player.playerId, player]));
+  renderTable(view, observedPlayers);
   renderIdentity(view);
   renderStats(view);
   renderTurn(view);
-  renderSeats(view, onSwitch);
+  renderSeats(view, onSwitch, observedPlayers);
   renderActions(view, onDecision, onSwitch);
 }
 
@@ -329,6 +378,8 @@ function werewolfResults(state, label) {
     const deaths = state.eliminations.filter((entry) => entry.round === round);
     const votes = state.dayVotes.filter((entry) => entry.round === round);
     const night = deaths.filter((entry, index) => entry.source === "night" || (entry.source === "hunt" && deaths[index - 1]?.source === "night"));
+    const outcome = state.nightResults.find((entry) => entry.round === round);
+    if (outcome?.deadIds.length === 0) records.push([`第 ${round} 夜 · 平安夜`, describeNightResult(outcome, label)]);
     for (const death of night) records.push([`第 ${round} 轮 · ${ELIMINATION_LABEL[death.source]}`, label(death.playerId)]);
     for (const vote of votes) {
       const result = vote.exiledId ? `${label(vote.exiledId)}被放逐` : vote.leadingIds.length > 1 ? "平票" : "无人获得有效票";
@@ -370,15 +421,15 @@ function describeAvalonAction(action, seatLabel) {
 /** 根据裁判已经过滤的操作记录生成行动历史。 */
 function actionRecords(view, seatLabel) {
   const describe = view.mode === MODE.Werewolf ? describeWerewolfAction : describeAvalonAction;
-  return (view.state.self?.actionHistory ?? []).map((action) => [
-    `第 ${action.round} 轮 · ${seatLabel(action.playerId)} · ${REQUEST_LABEL[action.type]}`,
-    describe(action, seatLabel),
-  ]);
+  const actions = view.state.observer?.actionHistory ?? view.state.self?.actionHistory ?? [];
+  return actions.map((action) => action.type === WEREWOLF_NIGHT_RESULT
+    ? [`第 ${action.round} 夜 · 夜晚结果`, describeNightResult(action, seatLabel)]
+    : [`第 ${action.round} 轮 · ${seatLabel(action.playerId)} · ${REQUEST_LABEL[action.type]}`, describe(action, seatLabel)]);
 }
 
 /** 渲染记录弹窗，发言和行动都来自已选视角。 */
 export function renderDeductionHistory(view, tab) {
-  byId("history-view").textContent = view.viewerId === null ? "旁观视角" : `${getSeatLabel(view.seats, view.viewerId)}视角`;
+  byId("history-view").textContent = view.state.observer ? "全知旁观" : `${getSeatLabel(view.seats, view.viewerId)}视角`;
   for (const name of Object.values(HISTORY_TAB)) byId(`${name}-tab`).setAttribute("aria-pressed", String(name === tab));
   const list = element("ol", "history-list");
   const target = byId("history-content");
@@ -400,4 +451,53 @@ export function renderDeductionHistory(view, tab) {
     }
   }
   target.replaceChildren(list.childElementCount ? list : element("p", "muted", empty[tab]));
+}
+
+/** 公开描述当晚结果，避免泄露出局原因。 */
+function describeNightResult(result, seatLabel) {
+  return result.deadIds.length === 0 ? "平安夜，无事发生。" : `${result.deadIds.map(seatLabel).join("、")}出局。`;
+}
+
+/** 为每个已结算的夜晚生成一次公告。 */
+export function renderNightResult(result, seats) {
+  const title = (id) => getSeatLabel(seats, id);
+  byId("night-title").textContent = `第 ${result.round} 夜结果`;
+  const body = byId("night-content");
+  const summary = element("p", "night-summary", describeNightResult(result, title));
+  const portraits = element("div", "night-portraits");
+  for (const id of result.deadIds) {
+    const portrait = avatar(seats.get(id).index, "mini-avatar");
+    const seat = element("div", "night-seat");
+    seat.append(portrait, element("span", "", title(id)));
+    portraits.append(seat);
+  }
+  body.replaceChildren(summary, portraits);
+}
+
+/** 把规则配置的标题和文本渲染到说明弹窗。 */
+export function renderRuleGuide(mode, guide, message) {
+  const config = MODES[mode];
+  byId("rules-title").textContent = `${config.title}规则说明`;
+  const content = byId("rules-content");
+  if (!guide) {
+    content.replaceChildren(element("p", "muted", message));
+    return;
+  }
+  content.replaceChildren(...[["游戏流程", guide.rules, false], ["身份与能力", guide.roles, true]].map(([heading, entries, showFactions]) => {
+    const section = element("section", "rules-group");
+    const list = element("dl", "guide-list");
+    for (const { role, title: name, text } of entries) {
+      const entry = element("div", "history-item");
+      if (role) {
+        entry.classList.add("faction-card");
+        entry.dataset.faction = config.getFaction(role);
+      }
+      entry.append(element("dt", "", name), element("dd", "", text));
+      list.append(entry);
+    }
+    section.append(element("h3", "", heading));
+    if (showFactions) section.append(createFactionLegend(mode));
+    section.append(list);
+    return section;
+  }));
 }

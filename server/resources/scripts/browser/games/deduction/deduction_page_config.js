@@ -9,7 +9,7 @@ import {
   WerewolfDecisionType, WerewolfElimination, WerewolfFaction, WerewolfGame, WerewolfGameInput, WerewolfGameOutput,
   WerewolfPhase, WerewolfRole, WerewolfSpeechTopic,
 } from "../../../common/games/deduction/werewolf/index.js";
-import { createWerewolfDeck } from "../../../common/games/deduction/werewolf/werewolf_rules.js";
+import { createWerewolfDeck, getWerewolfFaction } from "../../../common/games/deduction/werewolf/werewolf_rules.js";
 
 /** 页面可选择的玩法。 */
 export const MODE = Object.freeze({ Werewolf: "werewolf", Avalon: "avalon" });
@@ -19,8 +19,7 @@ export const MODES = Object.freeze({
   [MODE.Werewolf]: {
     title: "狼人杀", mark: "☾", Game: WerewolfGame, Input: WerewolfGameInput, Output: WerewolfGameOutput,
     min: WEREWOLF_MIN_PLAYERS, max: WEREWOLF_MAX_PLAYERS, defaultCount: WEREWOLF_DEFAULT_PLAYERS,
-    buildDeck: createWerewolfDeck,
-    note: "白天平票加投一次。狼人存活数达到好人存活数时，狼队获胜。",
+    buildDeck: createWerewolfDeck, getFaction: getWerewolfFaction, factions: [WerewolfFaction.Village, WerewolfFaction.Wolves],
     phases: {
       [WerewolfPhase.Ready]: "等待开局", [WerewolfPhase.Night]: "夜晚行动", [WerewolfPhase.DayDiscussion]: "白天讨论",
       [WerewolfPhase.DayVote]: "放逐投票", [WerewolfPhase.Hunter]: "猎人抉择", [WerewolfPhase.Finished]: "对局结束",
@@ -29,8 +28,7 @@ export const MODES = Object.freeze({
   [MODE.Avalon]: {
     title: "阿瓦隆", mark: "♜", Game: AvalonGame, Input: AvalonGameInput, Output: AvalonGameOutput,
     min: AVALON_MIN_PLAYERS, max: AVALON_MAX_PLAYERS, defaultCount: AVALON_DEFAULT_PLAYERS,
-    buildDeck: createAvalonDeck,
-    note: "连续五次组队失败时邪恶获胜。七人起，第四轮任务须两张失败票才判失败。",
+    buildDeck: createAvalonDeck, getFaction: getAvalonFaction, factions: [AvalonFaction.Good, AvalonFaction.Evil],
     phases: {
       [AvalonPhase.Ready]: "等待开局", [AvalonPhase.TeamDiscussion]: "组队讨论", [AvalonPhase.TeamProposal]: "队长组队",
       [AvalonPhase.TeamVote]: "组队表决", [AvalonPhase.Quest]: "任务结算", [AvalonPhase.Assassination]: "刺杀梅林",
@@ -92,7 +90,6 @@ export const HISTORY_TAB = Object.freeze({ Speech: "speech", Actions: "actions",
  * @returns {string} 可以向任何视角显示的行动说明。
  */
 export function describePublicAction(request) {
-  if (request.type === DEDUCTION_SPEAK && request.topic === WerewolfSpeechTopic.Wolves) return "狼人发言";
   if (request.type === DEDUCTION_SPEAK && request.topic === AvalonSpeechTopic.Assassination) return "邪恶阵营讨论刺杀";
   if (request.type === AvalonDecisionType.Assassinate) return "刺客选择刺杀目标";
   return `${NIGHT_ACTOR_LABEL[request.type] ?? ""}${REQUEST_LABEL[request.type]}`;

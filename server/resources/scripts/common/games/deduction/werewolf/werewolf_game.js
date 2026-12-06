@@ -4,7 +4,7 @@ import {
   requireDeductionChoice, requireDeductionDeal, shuffleDeductionRoles,
 } from "../deduction_rules.js";
 import {
-  WEREWOLF_DEFAULT_PLAYERS, WEREWOLF_MAX_PLAYERS, WEREWOLF_MIN_PLAYERS,
+  WEREWOLF_DEFAULT_PLAYERS, WEREWOLF_MAX_PLAYERS, WEREWOLF_MIN_PLAYERS, WEREWOLF_NIGHT_RESULT,
   WerewolfDecisionType, WerewolfElimination, WerewolfFaction, WerewolfPhase, WerewolfPotion, WerewolfRole,
   WerewolfSpeechTopic, createWerewolfDeck, getHighestVotedIds, getWerewolfFaction,
 } from "./werewolf_rules.js";
@@ -33,6 +33,14 @@ const GAME_ID = "werewolf";
  */
 
 /**
+ * @typedef {object} WerewolfNightResult
+ * @property {typeof WEREWOLF_NIGHT_RESULT} type 夜晚结果事件。
+ * @property {null} playerId 裁判发布的全场公开事件。
+ * @property {number} round 已结束的夜晚编号。
+ * @property {string[]} deadIds 当晚出局的座位，空数组表示平安夜。
+ */
+
+/**
  * @typedef {DeductionSpeechRequest
  *   | { id: string, type: typeof WerewolfDecisionType.WolfVote|typeof WerewolfDecisionType.Guard|typeof WerewolfDecisionType.Inspect|typeof WerewolfDecisionType.DayVote|typeof WerewolfDecisionType.Hunt, targetIds: string[], canPass: boolean }
  *   | { id: string, type: typeof WerewolfDecisionType.Witch, wolfVictimId: string|null, saveTargetId: string|null, poisonTargetIds: string[] }} WerewolfRequest 发言或玩法决策请求。
@@ -45,7 +53,7 @@ const GAME_ID = "werewolf";
  * @property {WerewolfFactionValue|null} faction 自己的阵营。
  * @property {string[]} wolfTeammateIds 狼人认识的队友。
  * @property {{ round: number, targetId: string, faction: WerewolfFactionValue }[]} inspections 先知的验人历史。
- * @property {WerewolfActionRecord[]} actionHistory 当前座位可见的行动记录。
+ * @property {(WerewolfActionRecord|WerewolfNightResult)[]} actionHistory 当前座位可见的行动记录。
  * @property {{ antidote: boolean, poison: boolean }|null} potions 女巫剩余药品。
  * @property {string|null} lastGuardTargetId 守卫上一夜的目标。
  * @property {WerewolfRequest|null} request 当前的合法决策请求。
@@ -69,6 +77,7 @@ const GAME_ID = "werewolf";
  * @property {WerewolfDayVoteResult[]} dayVotes 已揭晓的白天投票。
  * @property {string[]} runoffCandidateIds 当前加投候选。
  * @property {{ round: number, playerId: string, source: WerewolfEliminationSource }[]} eliminations 公开出局记录。
+ * @property {WerewolfNightResult[]} nightResults 每个已结算夜晚的公开结果。
  * @property {string|null} hunterId 正在决定是否开枪的猎人。
  * @property {WerewolfFactionValue|null} winner 终局胜方。
  */
@@ -121,7 +130,7 @@ class WerewolfRules {
   #round = 0;
   /** @type {WerewolfNight|null} 夜间行动和结算数据。 */
   #night = null;
-  /** @type {DeductionActionHistory<WerewolfActionRecord>} 个人技能、选票及狼队共享的袭击选择。 */
+  /** @type {DeductionActionHistory<WerewolfActionRecord|WerewolfNightResult>} 技能、选票及公开夜晚结果。 */
   #actionHistory = new DeductionActionHistory();
   /** 女巫剩余的一次性药品。 */
   #potions = { antidote: true, poison: true };
@@ -179,7 +188,13 @@ class WerewolfRules {
       self: playerId === null ? null : this.#getPrivateState(playerId),
       dayVotes: this.#dayVotes, runoffCandidateIds: this.#runoffCandidates,
       eliminations: this.#eliminations, hunterId: this.#hunter?.playerId ?? null,
+      nightResults: this.#actionHistory.getVisible(null).filter((action) => action.type === WEREWOLF_NIGHT_RESULT),
     };
+  }
+
+  /** @returns {(WerewolfActionRecord|WerewolfNightResult)[]} 全知旁观可见的已发生行动。 */
+  getActionHistory() {
+    return this.#actionHistory.getAll();
   }
 
   /**
@@ -221,23 +236,22 @@ class WerewolfRules {
     const request = this.getRequest(playerId);
     const round = this.#round;
     if (request?.type === WerewolfDecisionType.Witch) {
-      const choice = this.#applyPotion(value, request);
-      const targetId = choice?.potion === WerewolfPotion.Save ? request.saveTargetId : choice?.targetId ?? null;
-      this.#actionHistory.record({ round, playerId, type: request.type, targetId, potion: choice?.potion ?? null });
-      return { type, value: choice };
+      return { type, value: this.#applyPotion(playerId, value, request) };
     }
     if (request === null || !("targetIds" in request)) {
       throw new Error("当前没有有效的狼人杀决策请求。");
     }
     const targetId = value === null && request.canPass ? null : requireDeductionChoice(value, request.targetIds);
-    const wolfAudience = request.type === WerewolfDecisionType.WolfVote ? this.#livingIds.filter((id) => this.#isWolf(id)) : undefined;
     if (request.type === WerewolfDecisionType.DayVote) {
       const ballot = /** @type {DeductionBallot} */ (this.#dayBallot);
-      if (ballot.cast(playerId, targetId)) {
+      const completed = ballot.cast(playerId, targetId);
+      this.#actionHistory.record({ round, playerId, type: request.type, targetId });
+      if (completed) {
         this.#resolveDayVote(ballot);
       }
     } else if (request.type === WerewolfDecisionType.Hunt) {
       const hunter = /** @type {PendingHunter} */ (this.#hunter);
+      this.#actionHistory.record({ round, playerId, type: request.type, targetId });
       if (targetId !== null) {
         this.#eliminate([targetId], WerewolfElimination.Hunt);
       }
@@ -247,19 +261,19 @@ class WerewolfRules {
       const night = /** @type {WerewolfNight} */ (this.#night);
       if (request.type === WerewolfDecisionType.WolfVote) {
         night.wolves.cast(playerId, targetId);
+        const audience = this.#livingIds.filter((id) => this.#isWolf(id));
+        this.#actionHistory.record({ round, playerId, type: request.type, targetId }, audience);
       } else if (request.type === WerewolfDecisionType.Guard) {
         night.guardTargetId = targetId;
         night.guardPending = false;
         this.#lastGuardTargetId = targetId;
+        this.#actionHistory.record({ round, playerId, type: request.type, targetId });
       } else if (request.type === WerewolfDecisionType.Inspect && targetId !== null) {
         const faction = this.#isWolf(targetId) ? WerewolfFaction.Wolves : WerewolfFaction.Village;
         this.#actionHistory.record({ round, playerId, type: request.type, targetId, faction });
         night.seerPending = false;
       }
       this.#advanceNight(night);
-    }
-    if (request.type !== WerewolfDecisionType.Inspect) {
-      this.#actionHistory.record({ round, playerId, type: request.type, targetId }, wolfAudience);
     }
     return { type, value: targetId };
   }
@@ -374,30 +388,35 @@ class WerewolfRules {
   }
 
   /**
+   * @param {string} playerId 女巫座位。
    * @param {unknown} value 女巫提交的药品选择，null 表示跳过。
    * @param {Extract<WerewolfRequest, { type: typeof WerewolfDecisionType.Witch }>} request 可用药品和目标。
    * @returns {WerewolfWitchChoice|null} 实际用药记录。
    */
-  #applyPotion(value, request) {
+  #applyPotion(playerId, value, request) {
     const night = /** @type {WerewolfNight} */ (this.#night);
-    if (value === null) {
-      this.#resolveNight(night, false, null);
-      return null;
-    }
-    if (typeof value === "object" && "potion" in value) {
-      if (value.potion === WerewolfPotion.Save && request.saveTargetId !== null) {
-        this.#potions.antidote = false;
-        this.#resolveNight(night, true, null);
-        return { potion: WerewolfPotion.Save };
-      }
-      if (value.potion === WerewolfPotion.Poison && "targetId" in value) {
+    /** @type {WerewolfWitchChoice|null} */
+    let choice = null;
+    if (value !== null) {
+      if (typeof value === "object" && "potion" in value && value.potion === WerewolfPotion.Save && request.saveTargetId !== null) {
+        choice = { potion: WerewolfPotion.Save };
+      } else if (typeof value === "object" && "potion" in value && value.potion === WerewolfPotion.Poison && "targetId" in value) {
         const targetId = requireDeductionChoice(value.targetId, request.poisonTargetIds);
-        this.#potions.poison = false;
-        this.#resolveNight(night, false, targetId);
-        return { potion: WerewolfPotion.Poison, targetId };
+        choice = { potion: WerewolfPotion.Poison, targetId };
+      } else {
+        throw new RangeError("女巫当前无法执行该用药操作。");
       }
     }
-    throw new RangeError("女巫当前无法执行该用药操作。");
+    const saved = choice?.potion === WerewolfPotion.Save;
+    const poisonTargetId = choice?.potion === WerewolfPotion.Poison ? choice.targetId : null;
+    if (saved) this.#potions.antidote = false;
+    if (poisonTargetId !== null) this.#potions.poison = false;
+    this.#actionHistory.record({
+      round: this.#round, playerId, type: request.type, targetId: saved ? request.saveTargetId : poisonTargetId,
+      potion: choice?.potion ?? null,
+    });
+    this.#resolveNight(night, saved, poisonTargetId);
+    return choice;
   }
 
   /**
@@ -470,6 +489,10 @@ class WerewolfRules {
 
   /** @param {WerewolfEliminationSource} source 触发这一批出局的来源。 */
   #afterEliminations(source) {
+    if (source === WerewolfElimination.Night) {
+      const deadIds = this.#eliminations.filter(({ round }) => round === this.#round).map(({ playerId }) => playerId);
+      this.#actionHistory.record({ type: WEREWOLF_NIGHT_RESULT, playerId: null, round: this.#round, deadIds });
+    }
     const wolves = this.#livingIds.filter((id) => this.#isWolf(id)).length;
     if (wolves === 0 || wolves >= this.#alive.size - wolves) {
       this.#winner = wolves === 0 ? WerewolfFaction.Village : WerewolfFaction.Wolves;

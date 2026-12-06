@@ -9,26 +9,32 @@ export const DEDUCTION_SPEAK = "speak";
 
 /**
  * 按操作发生时的座位权限保存行动记录，供实时对局和回放共用。
- * @template {{ playerId: string }} Action
+ * @template {{ playerId: string|null }} Action
  */
 export class DeductionActionHistory {
-  /** @type {{ action: Action, audience: readonly string[] }[]} 已确认的行动及其听众。 */
+  /** @type {{ action: Action, audience: readonly string[]|null }[]} 已确认的行动及其听众。 */
   #entries = [];
 
   /**
    * @param {Action} action 已由裁判验证的行动。
-   * @param {readonly string[]} [audience] 有权查看行动的座位，默认仅行动者。
+   * @param {readonly string[]|null} [audience] 有权查看行动的座位，无行动者的裁判事件对全场公开。
    */
-  record(action, audience = [action.playerId]) {
-    this.#entries.push({ action, audience: [...audience] });
+  record(action, audience = action.playerId === null ? null : [action.playerId]) {
+    this.#entries.push({ action, audience: audience === null ? null : [...audience] });
   }
 
   /**
-   * @param {string} playerId 查看记录的座位。
+   * @param {string|null} playerId 查看记录的座位，null 表示只读取公开行动。
    * @returns {Action[]} 该座位按实际提交顺序可见的行动。
    */
   getVisible(playerId) {
-    return this.#entries.filter(({ audience }) => audience.includes(playerId)).map(({ action }) => action);
+    return this.#entries.filter(({ audience }) => audience === null || (playerId !== null && audience.includes(playerId)))
+      .map(({ action }) => action);
+  }
+
+  /** @returns {Action[]} 全知旁观可以读取的所有已发生行动。 */
+  getAll() {
+    return this.#entries.map(({ action }) => action);
   }
 }
 
@@ -138,6 +144,11 @@ export class DeductionDiscussion {
     return this.#history
       .filter(({ audience }) => audience === null || (playerId !== null && audience.includes(playerId)))
       .map(({ speech }) => ({ ...speech }));
+  }
+
+  /** @returns {DeductionSpeech[]} 全知旁观可以读取的所有已提交发言。 */
+  getAll() {
+    return this.#history.map(({ speech }) => ({ ...speech }));
   }
 }
 

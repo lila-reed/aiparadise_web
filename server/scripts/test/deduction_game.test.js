@@ -135,6 +135,8 @@ test("狼人夜谈、密封投票、查验和用药按角色可见，守卫与�
   output.speak("狼人商量目标", input.getSpeechRequest().id);
   assert.deepEqual(game.getState(), initialPublic);
   assert.deepEqual(game.getState(seer).speechHistory, []);
+  assert.equal(game.getObserverState().speechHistory[0].text, "狼人商量目标");
+  assert.equal(game.getObserverState().observer.players.find(({ playerId }) => playerId === seer).role, WerewolfRole.Seer);
   assert.equal(game.getState(otherWolf).speechHistory[0].text, "狼人商量目标");
   output.getSpeechHistory()[0].text = "篡改";
   assert.equal(output.getSpeechHistory()[0].text, "狼人商量目标");
@@ -150,11 +152,16 @@ test("狼人夜谈、密封投票、查验和用药按角色可见，守卫与�
     round: 1, playerId: seer, type: WerewolfDecisionType.Inspect, targetId: wolf, faction: WerewolfFaction.Wolves,
   }]);
   assert.deepEqual(game.getState(witch).self.actionHistory, []);
+  assert.ok(game.getObserverState().observer.actionHistory.some(({ type, playerId }) => type === WerewolfDecisionType.Inspect && playerId === seer));
   submit(game, guard, WerewolfDecisionType.Guard, hunter);
   assert.equal(game.getState(witch).self.request.saveTargetId, hunter);
   submit(game, witch, WerewolfDecisionType.Witch, null);
   assert.equal(game.getState().phase, WerewolfPhase.DayDiscussion);
   assert.deepEqual(game.getState().eliminations, []);
+  const [quietNight] = game.getState().nightResults;
+  assert.deepEqual(quietNight, { type: "night_result", playerId: null, round: 1, deadIds: [] });
+  for (const id of ids) assert.deepEqual(game.getState(id).self.actionHistory.at(-1), quietNight);
+  assert.deepEqual(game.getObserverState().observer.actionHistory.at(-1), quietNight);
   finishSpeech(game, ids, "白天发言");
 
   const oldVote = game.getState(wolf).self.request;
@@ -196,8 +203,10 @@ test("猎人先于终局开枪，中毒时无法触发技能", () => {
   submit(shot.game, witch, WerewolfDecisionType.Witch, { potion: WerewolfPotion.Poison, targetId: firstWolf });
   assert.equal(shot.game.getState().phase, WerewolfPhase.Hunter);
   assert.equal(shot.game.getState().winner, null);
+  assert.deepEqual(shot.game.getState().nightResults, []);
   submit(shot.game, hunter, WerewolfDecisionType.Hunt, secondWolf);
   assert.equal(shot.game.getState().winner, WerewolfFaction.Village);
+  assert.deepEqual(shot.game.getState().nightResults[0].deadIds, [firstWolf, hunter, secondWolf]);
   verifyReplay(WerewolfGame, shot.game, shot.ids);
 
   const poisoned = start(WerewolfGame, 7);
@@ -288,6 +297,7 @@ test("阿瓦隆第四轮任务在七人板要求两张失败票，好人只能�
     assert.deepEqual(game.getState().quests, []);
     assert.equal(game.getState(team[0]).self.actionHistory.at(-1).value, false);
     assert.ok(game.getState(team[1]).self.actionHistory.every(({ type }) => type !== AvalonDecisionType.QuestVote));
+    assert.equal(game.getObserverState().observer.actionHistory.at(-1).value, false);
     submit(game, team[1], AvalonDecisionType.QuestVote, true);
     assert.ok(game.getState(team[1]).self.actionHistory.every(({ playerId }) => playerId === team[1]));
     assert.equal(game.getState().quests[0].success, false);

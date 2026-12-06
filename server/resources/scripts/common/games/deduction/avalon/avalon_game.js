@@ -182,6 +182,11 @@ class AvalonRules {
     };
   }
 
+  /** @returns {AvalonActionRecord[]} 全知旁观可见的已提交行动。 */
+  getActionHistory() {
+    return this.#actionHistory.getAll();
+  }
+
   /**
    * @param {string} playerId 目标座位。
    * @returns {AvalonRequest|null} 该座位待处理的决策请求。

@@ -1,0 +1,665 @@
+import { HEARTS_PASS_COUNT, HeartsPhase } from "../../../common/games/poker/hearts/index.js";
+import {
+  beatsLandloadCombination, classifyLandloadCards, LANDLOAD_MAX_BID, LandloadPhase,
+} from "../../../common/games/poker/landload/index.js";
+import {
+  HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
+} from "../../../common/games/poker/huolong/index.js";
+import { verifyLogin } from "../../auth/session.js";
+import { renderUserBar } from "../../auth/user-bar.js";
+import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
+import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
+import { declarationWindow, describeHuolongTurn, huolongSelection } from "./poker_huolong.js";
+import { getCombinationLabel, renderPokerView } from "./poker_view.js";
+
+const REPLAY_DELAY_MS = 425;
+const HUOLONG_DRAW_DELAY_MS = 30;
+const RANDOM_BIDDER = "random";
+const JSON_MEDIA_TYPE = "application/json";
+
+/** 在当前页面查找指定元素。 */
+const byId = (id) => document.getElementById(id);
+const settings = byId("poker-settings");
+const matchSettings = byId("match-settings");
+const seatSettings = byId("seat-settings");
+const scoreLimit = byId("score-limit");
+const firstBidder = byId("first-bidder");
+const huolongRules = byId("huolong-rules");
+const huolongDecks = byId("huolong-decks");
+const huolongTrump = byId("huolong-trump");
+const huolongConstantTwo = byId("huolong-constant-two");
+const huolongPlanting = byId("huolong-planting");
+const huolongDowngrade = byId("huolong-downgrade");
+const botDelay = byId("bot-delay");
+const autoplayButton = byId("toggle-autoplay");
+const replayFile = byId("replay-file");
+const replayViewer = byId("replay-viewer");
+const selectedCards = new Set();
+let localUser = null;
+let southType = PLAYER_TYPE.Human;
+let session = null;
+let timer = null;
+let importRequest = 0;
+let lastInteraction = "";
+
+/** 读取攉龙设置，供实时对局构造和预览使用。 */
+function readHuolongRules() {
+  return {
+    deckCount: Number(huolongDecks.value),
+    trumpMode: huolongTrump.value,
+    constantTrumpTwo: huolongConstantTwo.checked,
+    allowJokerPlanting: huolongPlanting.checked,
+    allowDowngrade: huolongDowngrade.checked,
+  };
+}
+
+/** 返回设置栏当前选择的玩法。 */
+function selectedMode() {
+  return settings.elements.namedItem("poker-mode").value;
+}
+
+/** 读取开始或重新开始时生效的设置。 */
+function readSettings() {
+  const mode = selectedMode();
+  return {
+    mode,
+    types: MODES[mode].positions.map((position) =>
+      position === LOCAL_POSITION && localUser ? southType : PLAYER_TYPE.Bot
+    ),
+    rule: mode === MODE.Huolong ? readHuolongRules()
+      : mode === MODE.Hearts ? scoreLimit.valueAsNumber : firstBidder.value,
+  };
+}
+
+/** 刷新当前玩法的规则输入和玩家身份选项。 */
+function renderSettings() {
+  const mode = selectedMode();
+  byId("hearts-rule").hidden = mode !== MODE.Hearts;
+  scoreLimit.disabled = mode !== MODE.Hearts;
+  byId("landload-rule").hidden = mode !== MODE.Landload;
+  huolongRules.hidden = huolongRules.disabled = mode !== MODE.Huolong;
+  byId("rule-note").textContent = MODES[mode].note;
+  seatSettings.replaceChildren(...MODES[mode].positions.map((position) => {
+    const canChooseType = position === LOCAL_POSITION && localUser !== null;
+    const label = document.createElement(canChooseType ? "label" : "div");
+    label.className = "setting-row";
+    const text = document.createElement("span");
+    text.textContent = SEAT_NAMES[position];
+    label.append(text);
+    if (canChooseType) {
+      const select = document.createElement("select");
+      select.id = "south-player-type";
+      select.append(new Option("本地玩家", PLAYER_TYPE.Human), new Option("初学者 Bot", PLAYER_TYPE.Bot));
+      select.value = southType;
+      label.append(select);
+    } else {
+      const type = document.createElement("span");
+      type.className = "fixed-player-type";
+      type.textContent = "初学者 Bot";
+      label.append(type);
+    }
+    return label;
+  }));
+  byId("seat-login-note").hidden = localUser !== null;
+}
+
+/** 从共享登录会话同步公共顶栏和南位的本地玩家选项。 */
+async function initializeAccount() {
+  renderUserBar();
+  try {
+    const account = await verifyLogin();
+    if (!account.valid) return;
+    localUser = account;
+    renderUserBar(account);
+    if (!session) renderSettings();
+    refresh();
+  } catch {
+    // 会话暂时不可用时维持访客的机器人座位。
+  }
+}
+
+/** 清除动作错误或用可读文字显示错误。 */
+function showError(error = null) {
+  const message = byId("poker-error");
+  message.hidden = error === null;
+  message.textContent = error === null ? "" : error instanceof Error ? error.message : String(error);
+}
+
+/** 停止已经排定的机器人或回放步骤。 */
+function cancelTimer() {
+  clearTimeout(timer);
+  timer = null;
+}
+
+/** 安装新对局并清理旧对局的页面交互。 */
+function showSession(next) {
+  cancelTimer();
+  session?.local?.registration?.cancel();
+  for (const bot of session?.bots.values() ?? []) bot.unregister();
+  session = next;
+  selectedCards.clear();
+  lastInteraction = "";
+  if (next?.replay) {
+    replayViewer.replaceChildren(new Option("旁观", ""), ...next.seats.map((seat) => new Option(seat.name, seat.id)));
+  }
+  if (!next) renderSettings();
+  showError();
+  refresh();
+  scheduleNextAction();
+}
+
+/** 按设置创建实时对局，并将本地和机器人控制器绑到各座位。 */
+function startGame() {
+  if (!settings.reportValidity()) return;
+  const configuration = session?.configuration ?? readSettings();
+  const { mode, types, rule } = configuration;
+  const { Game, Output, Container, Bot, positions } = MODES[mode];
+  const rules = mode === MODE.Huolong ? rule : mode === MODE.Hearts ? { scoreLimit: rule }
+    : rule === RANDOM_BIDDER ? {} : { firstBidder: rule };
+  const game = new Game({ playerIds: positions, ...rules });
+  const seats = createSeats(mode, types, positions, localUser);
+  let local = null;
+  const bots = new Map();
+  for (const seat of seats) {
+    if (seat.type === PLAYER_TYPE.Human) {
+      const output = new Output();
+      local = { id: seat.id, output, registration: game.registerOutput(output, seat.id) };
+    } else {
+      const bot = new Container(new Bot());
+      bot.registerToGame(game, seat.id);
+      bots.set(seat.id, bot);
+    }
+  }
+  game.start();
+  importRequest += 1;
+  showSession({
+    mode, game, seats, local, bots, configuration, replay: null, selectedBottomDeal: null, skippedDeclaration: null,
+  });
+}
+
+/** 将本地座位的决策端口在玩家和初学者 Bot 之间切换。 */
+function toggleAutoplay() {
+  const match = session;
+  const local = match?.local;
+  if (!local) return;
+  if (local.registration) {
+    const { Container, Bot } = MODES[match.mode];
+    const bot = new Container(new Bot());
+    bot.registerToGame(match.game, local.id);
+    local.registration.cancel();
+    local.registration = null;
+    match.bots.set(local.id, bot);
+  } else {
+    local.registration = match.game.registerOutput(local.output, local.id);
+    match.bots.get(local.id).unregister();
+    match.bots.delete(local.id);
+  }
+  match.skippedDeclaration = null;
+  selectedCards.clear();
+  showError();
+  refresh();
+  scheduleNextAction();
+}
+
+/**
+ * 找到当前等待操作的人类或机器人座位。红心大战待换牌时按座位顺序检查。
+ * @param {object} match 要查询的对局。
+ * @param {object} state 公开快照。
+ * @param {(playerId: string) => boolean} accepts 可接受操作的座位。
+ * @returns {string|null} 玩家标识。
+ */
+function findTurn(match, state, accepts) {
+  if (match.mode === MODE.Hearts && state.phase === HeartsPhase.Passing) {
+    return state.players.find((player) => !player.hasPassed && accepts(player.playerId))?.playerId ?? null;
+  }
+  const id = state.currentPlayerId;
+  return id !== null && accepts(id) ? id : null;
+}
+
+/** 查询是否轮到未托管的本地座位操作。 */
+function findHumanTurn(match, state) {
+  const local = match?.local;
+  return local?.registration ? findTurn(match, state, (id) => id === local.id) : null;
+}
+
+/** 返回当前对局可以继续或重发时用到的按钮描述。 */
+function getRoundAction(mode, phase) {
+  if (mode === MODE.Hearts && phase === HeartsPhase.RoundEnded) {
+    return { command: COMMAND.NextRound, label: "下一轮", note: "已结算本轮" };
+  }
+  if (mode === MODE.Huolong && phase === HuolongPhase.RoundEnded) {
+    return { command: COMMAND.NextRound, label: "继续游戏", note: "本局得分与等级已结算" };
+  }
+  if (mode === MODE.Landload && phase === LandloadPhase.GameOver) {
+    return { command: COMMAND.NextRound, label: "继续游戏", note: "已结算本局" };
+  }
+  if ((mode === MODE.Landload && phase === LandloadPhase.Redeal) || (mode === MODE.Huolong && phase === HuolongPhase.Redeal)) {
+    return { command: COMMAND.Redeal, label: "重新发牌", note: mode === MODE.Huolong ? "本次发牌未定主" : "等待重新发牌" };
+  }
+  return null;
+}
+
+/** 查询是否需要在摸牌中暂停，等待本地座位决定是否定主。 */
+function waitingForDeclaration(match) {
+  const local = match.local;
+  if (!local?.registration) return false;
+  const state = match.game.getState(local.id);
+  return state.self.canDeclareTrump && match.skippedDeclaration !== declarationWindow(state);
+}
+
+/** 根据公开快照生成牌桌阶段和行动提示。 */
+function describeTurn(mode, state, seats, replay, rules) {
+  const status = replay ? "对局回放" : `${seats.length} 人 · 本地对局`;
+  if (!state || state.phase === HeartsPhase.Ready) {
+    return { status, title: "等待开局", note: "发牌后显示当前行动", scoreLimit: rules > 0 ? rules : "—" };
+  }
+  if (mode === MODE.Huolong) {
+    const nameFor = (id) => seats.find((seat) => seat.id === id)?.name ?? id;
+    return { status, ...describeHuolongTurn(state, nameFor, !replay && waitingForDeclaration(session)) };
+  }
+  if (mode === MODE.Landload && state.phase === LandloadPhase.GameOver) {
+    return { status, title: "本局结束", note: "本局得分已计入总分" };
+  }
+  if (state.phase === HeartsPhase.GameOver) return { status, title: "对局结束", note: "最终积分已结算" };
+  if (mode === MODE.Hearts && state.phase === HeartsPhase.Passing) {
+    const pending = state.players.filter((player) => !player.hasPassed).length;
+    return { status, title: "换牌阶段", note: `等待 ${pending} 位玩家提交` };
+  }
+  if (mode === MODE.Hearts && state.phase === HeartsPhase.RoundEnded) {
+    return { status, title: "本轮结束", note: "本轮罚分已计入总分" };
+  }
+  if (mode === MODE.Landload && state.phase === LandloadPhase.Redeal) {
+    return { status, title: "等待重发", note: "三位玩家均未叫分" };
+  }
+  const seat = seats.find((entry) => entry.id === state.currentPlayerId);
+  const note = mode === MODE.Landload && state.phase === LandloadPhase.Bidding ? "正在叫分"
+    : mode === MODE.Landload && state.currentPlay ? "待跟牌或过牌" : "待出牌";
+  return { status, title: seat?.name ?? "等待操作", note };
+}
+
+/** 返回当前手牌视角和这一阶段可用的操作。 */
+function getHand(mode, state, humanPlayer) {
+  const hand = { title: "手牌", note: "发牌后显示", cards: [], selectable: new Set() };
+  const actions = [];
+  if (!session) return { hand, actions };
+  const replay = session.replay;
+  const viewer = replay ? replayViewer.value : session.local?.id;
+  const privateState = viewer ? session.game.getState(viewer) : null;
+  const self = privateState?.self;
+  const canAct = humanPlayer !== null && viewer === humanPlayer && !replay;
+  const roundAction = getRoundAction(mode, state.phase);
+  if (self) {
+    hand.title = `${session.seats.find((seat) => seat.id === viewer).name}的手牌`;
+    hand.cards = self.hand;
+  }
+  if (replay) {
+    hand.note = viewer ? "回放视角" : "可在下方切换手牌视角";
+  } else if (state.phase === HeartsPhase.GameOver && !roundAction) {
+    hand.note = "对局已结束";
+  } else if (session.local && !session.local.registration) {
+    hand.note = "托管中 · 初学者 Bot 操作";
+  } else if (mode === MODE.Huolong && state.phase === HuolongPhase.Drawing) {
+    const waiting = waitingForDeclaration(session);
+    hand.note = waiting ? "可以亮王，或继续摸牌" : "自动摸牌中";
+    if (waiting) actions.push(
+      { command: COMMAND.DeclareTrump, label: "亮王定主", primary: true },
+      { command: COMMAND.SkipDeclaration, label: "继续摸牌" },
+    );
+  } else if (roundAction) {
+    hand.note = roundAction.note;
+    actions.push({ ...roundAction, primary: true });
+  } else if (!canAct) {
+    hand.note = viewer ? "等待其他玩家" : "观看机器人对局";
+  } else if (mode === MODE.Huolong) {
+    const selection = huolongSelection(privateState, selectedCards,
+      (cards) => session.game.canPlantJokers(viewer, cards));
+    hand.title = selection.title || hand.title;
+    hand.cards = selection.cards;
+    hand.selectable = selection.selectable;
+    hand.note = selection.note;
+    actions.push(...selection.actions);
+  } else if (mode === MODE.Hearts) {
+    const canPass = self.canPass;
+    hand.selectable = new Set(canPass ? self.hand : self.legalCards);
+    hand.note = canPass ? `已选 ${selectedCards.size}/${HEARTS_PASS_COUNT} 张` : "选择一张牌";
+    actions.push({
+      command: COMMAND.Confirm,
+      label: canPass ? "确认换牌" : "出牌",
+      primary: true,
+      enabled: selectedCards.size === (canPass ? HEARTS_PASS_COUNT : 1),
+    });
+  } else if (state.phase === LandloadPhase.Bidding) {
+    hand.note = "请选择叫分";
+    for (let score = 0; score <= LANDLOAD_MAX_BID; score += 1) {
+      actions.push({ command: `bid-${score}`, label: score ? `${score} 分` : "不叫", enabled: self.legalBids.includes(score) });
+    }
+  } else {
+    hand.selectable = new Set(self.hand);
+    const combination = classifyLandloadCards([...selectedCards]);
+    const incumbent = privateState.currentPlay?.combination;
+    const canPlay = combination !== null && (!incumbent || beatsLandloadCombination(combination, incumbent));
+    hand.note = "选择要打出的牌";
+    if (selectedCards.size > 0) {
+      const detail = combination === null ? "未组成牌型" : canPlay ? getCombinationLabel(combination.type) : "无法压过前手";
+      hand.note = `已选 ${selectedCards.size} 张 · ${detail}`;
+    }
+    actions.push(
+      { command: COMMAND.Confirm, label: "出牌", primary: true, enabled: canPlay },
+      { command: COMMAND.Pass, label: "过牌", enabled: self.canPass },
+      { command: COMMAND.Hint, label: "提示", enabled: self.legalPlays.length > 0 },
+      { command: COMMAND.Clear, label: "清除选择", enabled: selectedCards.size > 0 },
+    );
+  }
+  return { hand, actions, privateState };
+}
+
+/** 从游戏快照刷新全页，包括控制按钮和当前手牌视角。 */
+function refresh() {
+  const configuration = readSettings();
+  const mode = session?.mode ?? configuration.mode;
+  const state = session?.game.getState() ?? null;
+  const seats = session?.seats ?? createSeats(mode, configuration.types, MODES[mode].positions, localUser);
+  const replay = session?.replay;
+  const humanPlayer = findHumanTurn(session, state);
+  const interaction = `${state?.phase}:${humanPlayer}`;
+  if (interaction !== lastInteraction) {
+    selectedCards.clear();
+    lastInteraction = interaction;
+  }
+  if (session && mode === MODE.Landload && state.phase === LandloadPhase.Playing
+    && session.local?.id === state.landlordId && session.selectedBottomDeal !== state.dealNumber) {
+    if (humanPlayer === state.landlordId) {
+      for (const cardId of state.bottomCards) selectedCards.add(cardId);
+    }
+    session.selectedBottomDeal = state.dealNumber;
+  }
+  const { hand, actions, privateState } = getHand(mode, state, humanPlayer);
+  const turn = describeTurn(mode, state, seats, replay, configuration.rule);
+  renderPokerView({
+    mode, state, privateState, seats, turn, hand, selected: selectedCards, actions, isActionAvailable: hand.selectable.size > 0,
+  });
+  const local = session?.local;
+  const autoplay = Boolean(local && !local.registration);
+  autoplayButton.hidden = !local;
+  autoplayButton.disabled = Boolean(local && !autoplay && state.phase === HeartsPhase.GameOver && mode !== MODE.Landload);
+  autoplayButton.classList.toggle("button-primary", autoplay);
+  autoplayButton.textContent = autoplay ? "取消托管" : "托管";
+  matchSettings.disabled = session !== null;
+  byId("start-game").disabled = session !== null;
+  byId("restart-game").disabled = session === null;
+  byId("setup-game").hidden = session === null;
+  byId("export-game").disabled = state === null || state.phase === HeartsPhase.Ready;
+  byId("replay-controls").hidden = !replay;
+  if (replay) {
+    byId("replay-progress").textContent = `${replay.position} / ${replay.dataset.actions.length}`;
+    byId("toggle-replay").textContent = replay.playing ? "暂停" : "播放";
+    byId("toggle-replay").disabled = session.game.isReplayFinished;
+    byId("step-replay").disabled = replay.playing || session.game.isReplayFinished;
+  }
+  updatePokerHistory(mode, session, state);
+}
+
+/**
+ * @param {object} match 当前攉龙对局。
+ * @param {string} drawingSeat 正在摸牌的座位。
+ * @param {() => boolean} isCurrent 当前定时任务是否仍有效。
+ */
+async function takeHuolongDrawStep(match, drawingSeat, isCurrent) {
+  for (const [id, bot] of match.bots) {
+    if (id !== drawingSeat && bot.getState().self.canDeclareTrump && await bot.takeTurn()) return;
+    if (!isCurrent()) return;
+  }
+  const currentBot = match.bots.get(drawingSeat);
+  if (currentBot) await currentBot.takeTurn();
+  else match.local.output.drawCard();
+}
+
+/** 执行一项由对局主持方发起的局间操作。 */
+function performRoundAction(game, command) {
+  if (command === COMMAND.NextRound) game.startNextRound();
+  else game.redeal();
+}
+
+/** 安排下一次机器人操作或回放步骤，每次只安排一项。 */
+function scheduleNextAction() {
+  cancelTimer();
+  const current = session;
+  if (!current || isPokerHistoryOpen()) return;
+  if (current.replay) {
+    if (current.replay.playing && !current.game.isReplayFinished) {
+      timer = setTimeout(() => stepReplay(current), REPLAY_DELAY_MS);
+    }
+    return;
+  }
+  const state = current.game.getState();
+  const drawing = current.mode === MODE.Huolong && state.phase === HuolongPhase.Drawing;
+  if (drawing && waitingForDeclaration(current)) return;
+  const roundAction = current.local && !current.local.registration ? getRoundAction(current.mode, state.phase) : null;
+  const botId = findTurn(current, state, (id) => current.bots.has(id));
+  if (roundAction || drawing || botId !== null) {
+    const scheduled = setTimeout(async () => {
+      const isCurrent = () => session === current && timer === scheduled;
+      if (!isCurrent()) return;
+      try {
+        if (roundAction) performRoundAction(current.game, roundAction.command);
+        else if (drawing) await takeHuolongDrawStep(current, state.currentPlayerId, isCurrent);
+        else await current.bots.get(botId).takeTurn();
+        if (!isCurrent()) return;
+        refresh();
+        scheduleNextAction();
+      } catch (error) {
+        if (isCurrent()) showError(error);
+      }
+    }, drawing ? Math.min(HUOLONG_DRAW_DELAY_MS, Number(botDelay.value)) : Number(botDelay.value));
+    timer = scheduled;
+  }
+}
+
+/** 推进回放一条记录，并在到达记录终点时停止播放。 */
+function stepReplay(current) {
+  if (current !== session || !current?.replay) return;
+  try {
+    if (current.game.advanceReplay()) current.replay.position += 1;
+    if (current.game.isReplayFinished) current.replay.playing = false;
+    refresh();
+    scheduleNextAction();
+  } catch (error) {
+    current.replay.playing = false;
+    refresh();
+    showError(error);
+  }
+}
+
+/** 校验并载入页面导出的回放或原始玩法回放数据。 */
+async function importReplay(file) {
+  const request = ++importRequest;
+  try {
+    const document = JSON.parse(await file.text());
+    if (request !== importRequest) return;
+    const dataset = document?.dataset ?? document;
+    const inferredMode = Number.isSafeInteger(dataset?.scoreLimit) ? MODE.Hearts
+      : Number.isInteger(dataset?.firstBidderIndex) ? MODE.Landload
+        : Number.isInteger(dataset?.rules?.deckCount) ? MODE.Huolong : null;
+    const mode = document?.game ?? inferredMode;
+    if (!Object.hasOwn(MODES, mode)) throw new Error("无法识别此回放的扑克玩法。");
+    const { Game, positions } = MODES[mode];
+    const validation = Game.createReplay(dataset);
+    while (validation.advanceReplay()) {
+      // 先检查完整记录，再替换牌桌上的对局。
+    }
+    const types = positions.map((_, index) => {
+      const type = document?.playerTypes?.[index];
+      return type === PLAYER_TYPE.Human || type === PLAYER_TYPE.Bot ? type : null;
+    });
+    const game = Game.createReplay(dataset);
+    const seats = createSeats(mode, types, dataset.playerIds);
+    settings.elements.namedItem("poker-mode").value = mode;
+    if (mode === MODE.Hearts) scoreLimit.value = dataset.scoreLimit;
+    else if (mode === MODE.Landload) firstBidder.value = positions[dataset.firstBidderIndex];
+    else {
+      const rules = dataset.rules;
+      huolongDecks.value = rules.deckCount;
+      huolongTrump.value = rules.trumpMode;
+      huolongConstantTwo.checked = rules.constantTrumpTwo;
+      huolongPlanting.checked = rules.allowJokerPlanting;
+      huolongDowngrade.checked = rules.allowDowngrade;
+    }
+    renderSettings();
+    showSession({ mode, game, seats, bots: new Map(), local: null, configuration: null, replay: { dataset, position: 0, playing: false } });
+  } catch (error) {
+    if (request === importRequest) showError(new Error(`无法载入回放。 ${error.message}`));
+  }
+}
+
+/** 将当前实时对局或导入的完整回放下载为 JSON。 */
+function exportGame() {
+  const record = {
+    game: session.mode,
+    playerTypes: session.seats.map((seat) => seat.type),
+    dataset: session.replay?.dataset ?? session.game.exportReplayDataset(),
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: JSON_MEDIA_TYPE }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `poker-${session.mode}-${Date.now()}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 提交玩家操作或更新牌面选择。 */
+function handleCommand(command) {
+  if (!session || session.replay) return;
+  const { mode, game, local } = session;
+  const state = game.getState();
+  const isRoundAction = command === COMMAND.NextRound || command === COMMAND.Redeal;
+  const isDeclaration = command === COMMAND.DeclareTrump || command === COMMAND.SkipDeclaration;
+  const human = findHumanTurn(session, state);
+  if (isRoundAction) {
+    if ((local && !local.registration) || getRoundAction(mode, state.phase)?.command !== command) return;
+  } else if (isDeclaration) {
+    if (mode !== MODE.Huolong || !waitingForDeclaration(session)) return;
+  } else if (human === null) return;
+
+  const output = local?.output;
+  showError();
+  if (isRoundAction) performRoundAction(game, command);
+  else if (isDeclaration) {
+    if (command === COMMAND.DeclareTrump) output.declareTrump();
+    else session.skippedDeclaration = declarationWindow(game.getState(local.id));
+  } else if (command === COMMAND.SkipPlanting) {
+    output.plantJokers([]);
+    selectedCards.clear();
+  } else if (command === COMMAND.Confirm) {
+    if (mode === MODE.Huolong && state.phase === HuolongPhase.ReturningBottom) output.returnBottomCards([...selectedCards]);
+    else if (mode === MODE.Huolong && state.phase === HuolongPhase.PlantingJokers) output.plantJokers([...selectedCards]);
+    else if (mode === MODE.Huolong && state.phase === HuolongPhase.TakingBottom) output.takeBottomCards([...selectedCards]);
+    else if (mode !== MODE.Hearts) output.playCards([...selectedCards]);
+    else if (state.phase === HeartsPhase.Passing) output.submitPass([...selectedCards]);
+    else output.playCard([...selectedCards][0]);
+    selectedCards.clear();
+  } else if (command === COMMAND.Pass) {
+    output.playCards([]);
+    selectedCards.clear();
+  } else if (command === COMMAND.Clear) selectedCards.clear();
+  else if (command === COMMAND.Hint) {
+    const privateState = game.getState(human);
+    const cards = mode === MODE.Huolong ? new MODES[mode].Bot().choosePlay(privateState) : privateState.self.legalPlays[0].cardIds;
+    selectedCards.clear();
+    for (const cardId of cards) selectedCards.add(cardId);
+  } else if (command.startsWith("bid-")) {
+    output.submitBid(Number(command.slice("bid-".length)));
+  }
+  refresh();
+  if (command !== COMMAND.Clear && command !== COMMAND.Hint) scheduleNextAction();
+}
+
+/** 在开始前更新玩法和南位控制方式。 */
+settings.addEventListener("change", (event) => {
+  if (session) return;
+  const { target } = event;
+  if (target.name === "poker-mode") renderSettings();
+  if (target.id === "south-player-type") southType = target.value;
+  refresh();
+});
+settings.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!session) run(startGame);
+});
+
+/** 在点击或键盘操作失败时，把错误显示在控制栏。 */
+function run(action) {
+  try {
+    action();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+byId("restart-game").addEventListener("click", () => run(startGame));
+autoplayButton.addEventListener("click", () => run(toggleAutoplay));
+byId("open-play-history").addEventListener("click", () => {
+  cancelTimer();
+  openPlayHistory();
+});
+byId("open-match-history").addEventListener("click", () => {
+  cancelTimer();
+  openMatchHistory();
+});
+for (const id of ["play-history-dialog", "match-history-dialog"]) {
+  byId(id).addEventListener("close", scheduleNextAction);
+}
+byId("setup-game").addEventListener("click", () => {
+  importRequest += 1;
+  showSession(null);
+});
+botDelay.addEventListener("change", () => {
+  if (!session?.replay) scheduleNextAction();
+});
+byId("export-game").addEventListener("click", () => run(exportGame));
+byId("import-replay").addEventListener("click", () => replayFile.click());
+replayFile.addEventListener("change", () => {
+  const file = replayFile.files[0];
+  replayFile.value = "";
+  if (file) importReplay(file);
+});
+byId("toggle-replay").addEventListener("click", () => {
+  session.replay.playing = !session.replay.playing;
+  refresh();
+  scheduleNextAction();
+});
+byId("step-replay").addEventListener("click", () => stepReplay(session));
+byId("rewind-replay").addEventListener("click", () => run(() => {
+  session.game = MODES[session.mode].Game.createReplay(session.replay.dataset);
+  session.replay.position = 0;
+  session.replay.playing = !session.game.isReplayFinished;
+  refresh();
+  scheduleNextAction();
+}));
+replayViewer.addEventListener("change", refresh);
+byId("player-actions").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]:enabled");
+  if (button) run(() => handleCommand(button.dataset.action));
+});
+byId("hand-cards").addEventListener("click", (event) => {
+  if (!session?.local?.registration) return;
+  const button = event.target.closest("button[data-card]:enabled");
+  if (!button) return;
+  const card = button.dataset.card;
+  if (selectedCards.has(card)) selectedCards.delete(card);
+  else {
+    const phase = session.game.getState().phase;
+    if (session.mode === MODE.Hearts && phase === HeartsPhase.Playing) selectedCards.clear();
+    if (session.mode === MODE.Hearts && phase === HeartsPhase.Passing && selectedCards.size === HEARTS_PASS_COUNT) return;
+    selectedCards.add(card);
+  }
+  refresh();
+});
+
+firstBidder.append(new Option("随机", RANDOM_BIDDER), ...MODES[MODE.Landload].positions.map((position) => new Option(SEAT_NAMES[position], position)));
+for (let count = HUOLONG_MIN_DECK_COUNT; count <= HUOLONG_MAX_DECK_COUNT; count += 1) {
+  huolongDecks.add(new Option(`${count} 副`, String(count)));
+}
+huolongDecks.value = String(HUOLONG_DEFAULT_DECK_COUNT);
+renderSettings();
+refresh();
+void initializeAccount();

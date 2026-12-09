@@ -14,10 +14,17 @@
     <main class="poker-page">
       <header class="page-heading">
         <h1>扑克牌室</h1>
-        <p>红心大战、斗地主与攉龙 · 本地对局与回放</p>
+        <p>红心大战、斗地主与攉龙 · 单机、联机与回放</p>
       </header>
       <div class="game-layout">
         <aside class="panel settings-panel" aria-labelledby="settings-title">
+          <section class="online-lobby" aria-labelledby="lobby-title">
+            <h2 id="lobby-title">联机房间</h2>
+            <p id="poker-lobby-status" class="setting-note" role="status">正在连接大厅…</p>
+            <ul id="poker-room-list" class="poker-room-list" aria-label="房间列表"></ul>
+            <button id="create-poker-room" class="button" type="button" disabled>创建房间</button>
+            <button id="leave-poker-room" class="button" type="button" hidden>离开房间</button>
+          </section>
           <h2 id="settings-title">对局设置</h2>
           <form id="poker-settings">
             <fieldset id="match-settings" class="match-settings" aria-label="新对局设置">

@@ -5,16 +5,17 @@ import {
 import {
   HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
 } from "../../../common/games/poker/huolong/index.js";
+import { POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
 import { verifyLogin } from "../../auth/session.js";
 import { renderUserBar } from "../../auth/user-bar.js";
 import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
 import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
 import { declarationWindow, describeHuolongTurn, huolongSelection } from "./poker_huolong.js";
+import { PokerOnline } from "./poker_online.js";
 import { getCombinationLabel, renderPokerView } from "./poker_view.js";
 
 const REPLAY_DELAY_MS = 425;
 const HUOLONG_DRAW_DELAY_MS = 30;
-const RANDOM_BIDDER = "random";
 const JSON_MEDIA_TYPE = "application/json";
 
 /** 在当前页面查找指定元素。 */
@@ -41,6 +42,24 @@ let session = null;
 let timer = null;
 let importRequest = 0;
 let lastInteraction = "";
+let singlePlayerSettings = null;
+
+const online = new PokerOnline({
+  create: () => run(createRoom),
+  room: receiveRoom,
+  state: receiveNetworkState,
+  left: leaveRoom,
+  error: (error) => {
+    if (online.room && !online.room.matchId) {
+      applySettings(online.room.settings);
+      refresh();
+    }
+    showError(error);
+  },
+  replay: ({ matchId, dataset }) => {
+    if (session?.network?.id === matchId) downloadReplay(dataset);
+  },
+});
 
 /** 读取攉龙设置，供实时对局构造和预览使用。 */
 function readHuolongRules() {
@@ -58,17 +77,23 @@ function selectedMode() {
   return settings.elements.namedItem("poker-mode").value;
 }
 
-/** 读取开始或重新开始时生效的设置。 */
+/** 读取开始或修改房间时生效的设置。 */
 function readSettings() {
   const mode = selectedMode();
   return {
     mode,
-    types: MODES[mode].positions.map((position) =>
-      position === LOCAL_POSITION && localUser ? southType : PLAYER_TYPE.Bot
-    ),
+    types: MODES[mode].positions.map((position) => online.room
+      ? seatSettings.querySelector(`select[data-seat="${position}"]`)?.value ?? roomSeat(position)?.type ?? PLAYER_TYPE.Human
+      : position === LOCAL_POSITION && localUser ? southType : PLAYER_TYPE.Bot),
     rule: mode === MODE.Huolong ? readHuolongRules()
       : mode === MODE.Hearts ? scoreLimit.valueAsNumber : firstBidder.value,
+    botDelay: Number(botDelay.value),
   };
+}
+
+/** 查找房间中这个位置最新的成员及控制方式。 */
+function roomSeat(position) {
+  return online.room?.seats.find((seat) => seat.id === position);
 }
 
 /** 刷新当前玩法的规则输入和玩家身份选项。 */
@@ -80,7 +105,9 @@ function renderSettings() {
   huolongRules.hidden = huolongRules.disabled = mode !== MODE.Huolong;
   byId("rule-note").textContent = MODES[mode].note;
   seatSettings.replaceChildren(...MODES[mode].positions.map((position) => {
-    const canChooseType = position === LOCAL_POSITION && localUser !== null;
+    const seat = roomSeat(position);
+    const canChooseType = online.room ? online.room.host && position !== LOCAL_POSITION && !seat?.occupied
+      : position === LOCAL_POSITION && localUser !== null;
     const label = document.createElement(canChooseType ? "label" : "div");
     label.className = "setting-row";
     const text = document.createElement("span");
@@ -88,19 +115,108 @@ function renderSettings() {
     label.append(text);
     if (canChooseType) {
       const select = document.createElement("select");
-      select.id = "south-player-type";
-      select.append(new Option("本地玩家", PLAYER_TYPE.Human), new Option("初学者 Bot", PLAYER_TYPE.Bot));
-      select.value = southType;
+      if (online.room) select.dataset.seat = position;
+      else select.id = "south-player-type";
+      select.append(new Option(online.room ? "开放给玩家" : "本地玩家", PLAYER_TYPE.Human), new Option("初学者 Bot", PLAYER_TYPE.Bot));
+      select.value = online.room ? seat?.type ?? PLAYER_TYPE.Human : southType;
       label.append(select);
     } else {
       const type = document.createElement("span");
       type.className = "fixed-player-type";
-      type.textContent = "初学者 Bot";
+      type.textContent = !online.room || seat?.type === PLAYER_TYPE.Bot ? "初学者 Bot" : seat?.name || "等待加入";
       label.append(type);
     }
     return label;
   }));
-  byId("seat-login-note").hidden = localUser !== null;
+  byId("seat-login-note").hidden = online.room !== null || localUser !== null;
+}
+
+/** 将服务端房间或之前的单机规则填回设置栏。 */
+function applySettings({ mode, rule, botDelay: delay }) {
+  settings.elements.namedItem("poker-mode").value = mode;
+  if (mode === MODE.Hearts) scoreLimit.value = rule;
+  else if (mode === MODE.Landload) firstBidder.value = rule;
+  else {
+    huolongDecks.value = rule.deckCount;
+    huolongTrump.value = rule.trumpMode;
+    huolongConstantTwo.checked = rule.constantTrumpTwo;
+    huolongPlanting.checked = rule.allowJokerPlanting;
+    huolongDowngrade.checked = rule.allowDowngrade;
+  }
+  botDelay.value = delay;
+  renderSettings();
+}
+
+/** 使用当前玩法创建房间，空位可由真人加入，房主可随后设为 Bot。 */
+function createRoom() {
+  if (!settings.reportValidity()) return;
+  const configuration = readSettings();
+  const types = MODES[configuration.mode].positions.map(() => PLAYER_TYPE.Human);
+  online.send(POKER_REQUEST.Create, { settings: { ...configuration, types } });
+}
+
+/** 用服务器确认的规则、成员和开局状态更新房间设置。 */
+function receiveRoom(room) {
+  if (!singlePlayerSettings) {
+    singlePlayerSettings = readSettings();
+    importRequest += 1;
+    showSession(null);
+  }
+  applySettings(room.settings);
+  showError();
+  refresh();
+}
+
+/** 创建只播放服务器快照的引擎，并将真人决策端口接到 WebSocket。 */
+function receiveNetworkState(message) {
+  const { matchId, state, autoplay, declarationReady, canExport } = message;
+  if (session?.network?.id === matchId) {
+    session.game.applyNetworkState(state);
+    if (session.network.autoplay !== autoplay) selectedCards.clear();
+    Object.assign(session.network, { autoplay, declarationReady, canExport });
+    refresh();
+    return;
+  }
+  const room = online.room;
+  const { mode } = room.settings;
+  const { Game, Output, positions } = MODES[mode];
+  const game = new Game({ playerIds: positions });
+  game.applyNetworkState(state);
+  const output = new Output();
+  const registration = output._attach(Object.fromEntries([
+    POKER_MOVE.SubmitPass, POKER_MOVE.PlayCard, POKER_MOVE.SubmitBid, POKER_MOVE.PlayCards,
+    POKER_MOVE.DeclareTrump, POKER_MOVE.ReturnBottom, POKER_MOVE.PlantJokers, POKER_MOVE.TakeBottom,
+  ].map((command) => [command, (value) => sendNetworkMove(command, value)])));
+  showSession({
+    mode, game, seats: roomSeats(room), local: { id: room.seat, output, registration }, bots: new Map(),
+    configuration: room.settings, replay: null, selectedBottomDeal: null,
+    network: { id: matchId, autoplay, declarationReady, canExport },
+  });
+}
+
+/** 将房间中的显示名和头像映射到牌桌座位。 */
+function roomSeats(room) {
+  return room.seats.map((seat) => ({ ...seat, name: seat.name || SEAT_NAMES[seat.id] }));
+}
+
+/** 上报当前快照上的玩家操作，由服务端绑定真实座位并校验。 */
+function sendNetworkMove(command, value) {
+  const { actionCount, roundNumber } = session.game.getState();
+  online.send(POKER_REQUEST.Move, {
+    matchId: session.network.id, command, value, revision: actionCount, round: roundNumber,
+  });
+}
+
+/** 离房后恢复单机设置，已中止的牌局保留最后状态及可用回放。 */
+function leaveRoom({ message, dataset }) {
+  if (singlePlayerSettings) applySettings(singlePlayerSettings);
+  singlePlayerSettings = null;
+  if (session?.network) {
+    Object.assign(session.network, { ended: true, dataset, canExport: Boolean(dataset) });
+    selectedCards.clear();
+    refresh();
+  } else showSession(null);
+  showError(message ?? null);
 }
 
 /** 从共享登录会话同步公共顶栏和南位的本地玩家选项。 */
@@ -182,6 +298,10 @@ function toggleAutoplay() {
   const match = session;
   const local = match?.local;
   if (!local) return;
+  if (match.network) {
+    if (!match.network.ended) online.send(POKER_REQUEST.Autoplay, { matchId: match.network.id, enabled: !match.network.autoplay });
+    return;
+  }
   if (local.registration) {
     const { Container, Bot } = MODES[match.mode];
     const bot = new Container(new Bot());
@@ -218,8 +338,17 @@ function findTurn(match, state, accepts) {
 
 /** 查询是否轮到未托管的本地座位操作。 */
 function findHumanTurn(match, state) {
-  const local = match?.local;
-  return local?.registration ? findTurn(match, state, (id) => id === local.id) : null;
+  return hasManualControl(match) ? findTurn(match, state, (id) => id === match.local.id) : null;
+}
+
+/** 真人座位可以手动操作的条件。 */
+function hasManualControl(match) {
+  return Boolean(match?.local?.registration && !match.network?.ended && !match.network?.autoplay);
+}
+
+/** 联机时由房主控制局间操作。 */
+function canContinueRound(match) {
+  return match.network ? online.room?.host && hasManualControl(match) : !match.local || hasManualControl(match);
 }
 
 /** 返回当前对局可以继续或重发时用到的按钮描述。 */
@@ -241,17 +370,21 @@ function getRoundAction(mode, phase) {
 
 /** 查询是否需要在摸牌中暂停，等待本地座位决定是否定主。 */
 function waitingForDeclaration(match) {
+  if (!hasManualControl(match)) return false;
+  if (match.network) return match.network.declarationReady;
   const local = match.local;
-  if (!local?.registration) return false;
   const state = match.game.getState(local.id);
   return state.self.canDeclareTrump && match.skippedDeclaration !== declarationWindow(state);
 }
 
 /** 根据公开快照生成牌桌阶段和行动提示。 */
 function describeTurn(mode, state, seats, replay, rules) {
-  const status = replay ? "对局回放" : `${seats.length} 人 · 本地对局`;
+  const status = replay ? "对局回放" : `${seats.length} 人 · ${online.room || session?.network ? "联机对局" : "本地对局"}`;
+  if (session?.network?.ended) {
+    return { status, title: "联机对局已结束", note: "显示结束时的牌桌", scoreLimit: rules };
+  }
   if (!state || state.phase === HeartsPhase.Ready) {
-    return { status, title: "等待开局", note: "发牌后显示当前行动", scoreLimit: rules > 0 ? rules : "—" };
+    return { status, title: "等待开局", note: online.room ? "由房主开始游戏" : "发牌后显示当前行动", scoreLimit: rules > 0 ? rules : "—" };
   }
   if (mode === MODE.Huolong) {
     const nameFor = (id) => seats.find((seat) => seat.id === id)?.name ?? id;
@@ -294,9 +427,9 @@ function getHand(mode, state, humanPlayer) {
   }
   if (replay) {
     hand.note = viewer ? "回放视角" : "可在下方切换手牌视角";
-  } else if (state.phase === HeartsPhase.GameOver && !roundAction) {
+  } else if (session.network?.ended || (state.phase === HeartsPhase.GameOver && !roundAction)) {
     hand.note = "对局已结束";
-  } else if (session.local && !session.local.registration) {
+  } else if (session.local && !hasManualControl(session)) {
     hand.note = "托管中 · 初学者 Bot 操作";
   } else if (mode === MODE.Huolong && state.phase === HuolongPhase.Drawing) {
     const waiting = waitingForDeclaration(session);
@@ -306,8 +439,9 @@ function getHand(mode, state, humanPlayer) {
       { command: COMMAND.SkipDeclaration, label: "继续摸牌" },
     );
   } else if (roundAction) {
-    hand.note = roundAction.note;
-    actions.push({ ...roundAction, primary: true });
+    const canContinue = canContinueRound(session);
+    hand.note = canContinue ? roundAction.note : `${roundAction.note} · 等待房主`;
+    if (canContinue) actions.push({ ...roundAction, primary: true });
   } else if (!canAct) {
     hand.note = viewer ? "等待其他玩家" : "观看机器人对局";
   } else if (mode === MODE.Huolong) {
@@ -355,10 +489,11 @@ function getHand(mode, state, humanPlayer) {
 
 /** 从游戏快照刷新全页，包括控制按钮和当前手牌视角。 */
 function refresh() {
-  const configuration = readSettings();
+  const room = online.room;
+  const configuration = session?.configuration ?? room?.settings ?? readSettings();
   const mode = session?.mode ?? configuration.mode;
   const state = session?.game.getState() ?? null;
-  const seats = session?.seats ?? createSeats(mode, configuration.types, MODES[mode].positions, localUser);
+  const seats = session?.seats ?? (room ? roomSeats(room) : createSeats(mode, configuration.types, MODES[mode].positions, localUser));
   const replay = session?.replay;
   const humanPlayer = findHumanTurn(session, state);
   const interaction = `${state?.phase}:${humanPlayer}`;
@@ -379,16 +514,21 @@ function refresh() {
     mode, state, privateState, seats, turn, hand, selected: selectedCards, actions, isActionAvailable: hand.selectable.size > 0,
   });
   const local = session?.local;
-  const autoplay = Boolean(local && !local.registration);
-  autoplayButton.hidden = !local;
+  const autoplay = Boolean(local && !hasManualControl(session));
+  autoplayButton.hidden = !local || session.network?.ended === true;
   autoplayButton.disabled = Boolean(local && !autoplay && state.phase === HeartsPhase.GameOver && mode !== MODE.Landload);
   autoplayButton.classList.toggle("button-primary", autoplay);
   autoplayButton.textContent = autoplay ? "取消托管" : "托管";
-  matchSettings.disabled = session !== null;
-  byId("start-game").disabled = session !== null;
-  byId("restart-game").disabled = session === null;
-  byId("setup-game").hidden = session === null;
-  byId("export-game").disabled = state === null || state.phase === HeartsPhase.Ready;
+  matchSettings.disabled = session !== null || Boolean(room && (!room.host || room.matchId));
+  const start = byId("start-game");
+  start.textContent = room ? "▶ 开始联机游戏" : "▶ 开始单机游戏";
+  start.disabled = session !== null || Boolean(room && (!room.host || room.matchId
+    || room.seats.some((seat) => seat.type === PLAYER_TYPE.Human && !seat.occupied)));
+  botDelay.disabled = Boolean(room && (!room.host || room.matchId));
+  byId("restart-game").disabled = session === null || Boolean(room || session.network);
+  byId("setup-game").hidden = session === null || Boolean(room);
+  byId("import-replay").disabled = Boolean(room);
+  byId("export-game").disabled = session?.network ? !session.network.canExport : state === null || state.phase === HeartsPhase.Ready;
   byId("replay-controls").hidden = !replay;
   if (replay) {
     byId("replay-progress").textContent = `${replay.position} / ${replay.dataset.actions.length}`;
@@ -424,7 +564,7 @@ function performRoundAction(game, command) {
 function scheduleNextAction() {
   cancelTimer();
   const current = session;
-  if (!current || isPokerHistoryOpen()) return;
+  if (!current || current.network || isPokerHistoryOpen()) return;
   if (current.replay) {
     if (current.replay.playing && !current.game.isReplayFinished) {
       timer = setTimeout(() => stepReplay(current), REPLAY_DELAY_MS);
@@ -472,6 +612,7 @@ function stepReplay(current) {
 
 /** 校验并载入页面导出的回放或原始玩法回放数据。 */
 async function importReplay(file) {
+  if (online.room) return;
   const request = ++importRequest;
   try {
     const document = JSON.parse(await file.text());
@@ -492,7 +633,10 @@ async function importReplay(file) {
       return type === PLAYER_TYPE.Human || type === PLAYER_TYPE.Bot ? type : null;
     });
     const game = Game.createReplay(dataset);
-    const seats = createSeats(mode, types, dataset.playerIds);
+    const seats = createSeats(mode, types, dataset.playerIds).map((seat, index) => {
+      const name = document?.playerNames?.[index];
+      return typeof name === "string" && name.trim() ? { ...seat, name } : seat;
+    });
     settings.elements.namedItem("poker-mode").value = mode;
     if (mode === MODE.Hearts) scoreLimit.value = dataset.scoreLimit;
     else if (mode === MODE.Landload) firstBidder.value = positions[dataset.firstBidderIndex];
@@ -511,12 +655,22 @@ async function importReplay(file) {
   }
 }
 
-/** 将当前实时对局或导入的完整回放下载为 JSON。 */
+/** 联机结算后向房主引擎请求回放，其余从本地牌桌读取。 */
 function exportGame() {
+  if (session.network && !session.network.dataset) {
+    online.send(POKER_REQUEST.Export, { matchId: session.network.id });
+    return;
+  }
+  downloadReplay(session.network?.dataset ?? session.replay?.dataset ?? session.game.exportReplayDataset());
+}
+
+/** 按现有格式下载单机或联机回放。 */
+function downloadReplay(dataset) {
   const record = {
     game: session.mode,
     playerTypes: session.seats.map((seat) => seat.type),
-    dataset: session.replay?.dataset ?? session.game.exportReplayDataset(),
+    playerNames: session.seats.map((seat) => seat.name),
+    dataset,
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: JSON_MEDIA_TYPE }));
   const link = document.createElement("a");
@@ -535,16 +689,20 @@ function handleCommand(command) {
   const isDeclaration = command === COMMAND.DeclareTrump || command === COMMAND.SkipDeclaration;
   const human = findHumanTurn(session, state);
   if (isRoundAction) {
-    if ((local && !local.registration) || getRoundAction(mode, state.phase)?.command !== command) return;
+    if (!canContinueRound(session) || getRoundAction(mode, state.phase)?.command !== command) return;
   } else if (isDeclaration) {
     if (mode !== MODE.Huolong || !waitingForDeclaration(session)) return;
   } else if (human === null) return;
 
   const output = local?.output;
   showError();
-  if (isRoundAction) performRoundAction(game, command);
+  if (isRoundAction) {
+    if (session.network) sendNetworkMove(command);
+    else performRoundAction(game, command);
+  }
   else if (isDeclaration) {
     if (command === COMMAND.DeclareTrump) output.declareTrump();
+    else if (session.network) sendNetworkMove(POKER_MOVE.SkipDeclaration);
     else session.skippedDeclaration = declarationWindow(game.getState(local.id));
   } else if (command === COMMAND.SkipPlanting) {
     output.plantJokers([]);
@@ -579,12 +737,24 @@ settings.addEventListener("change", (event) => {
   const { target } = event;
   if (target.name === "poker-mode") renderSettings();
   if (target.id === "south-player-type") southType = target.value;
+  if (online.room) run(configureRoom);
   refresh();
 });
 settings.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!session) run(startGame);
+  if (!session) run(() => {
+    if (online.room) online.send(POKER_REQUEST.Start);
+    else startGame();
+  });
 });
+
+/** 等待开局时提交房主更新后的设置。 */
+function configureRoom() {
+  if (online.room?.host && !online.room.matchId && settings.reportValidity()) {
+    showError();
+    online.send(POKER_REQUEST.Configure, { settings: readSettings() });
+  }
+}
 
 /** 在点击或键盘操作失败时，把错误显示在控制栏。 */
 function run(action) {
@@ -613,7 +783,8 @@ byId("setup-game").addEventListener("click", () => {
   showSession(null);
 });
 botDelay.addEventListener("change", () => {
-  if (!session?.replay) scheduleNextAction();
+  if (online.room) run(configureRoom);
+  else if (!session?.replay) scheduleNextAction();
 });
 byId("export-game").addEventListener("click", () => run(exportGame));
 byId("import-replay").addEventListener("click", () => replayFile.click());
@@ -641,7 +812,7 @@ byId("player-actions").addEventListener("click", (event) => {
   if (button) run(() => handleCommand(button.dataset.action));
 });
 byId("hand-cards").addEventListener("click", (event) => {
-  if (!session?.local?.registration) return;
+  if (!hasManualControl(session)) return;
   const button = event.target.closest("button[data-card]:enabled");
   if (!button) return;
   const card = button.dataset.card;
@@ -663,3 +834,4 @@ huolongDecks.value = String(HUOLONG_DEFAULT_DECK_COUNT);
 renderSettings();
 refresh();
 void initializeAccount();
+online.connect();

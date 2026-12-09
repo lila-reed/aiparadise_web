@@ -26,6 +26,8 @@ export class PokerGameRuntime {
   #actions = [];
   /** @type {Action[]|null} 回放操作序列。 */
   #replayActions = null;
+  /** @type {{self: {playerId: string}|null}|null} 服务器发送的最新座位快照。 */
+  #networkState = null;
   /** 洗牌期间阻止随机回调尝试重复发牌。 */
   #isDealing = false;
 
@@ -93,9 +95,29 @@ export class PokerGameRuntime {
 
   /** 确认可以接受实时操作。 */
   requireLive() {
+    if (this.#networkState !== null) {
+      throw new Error("联机牌桌只播放服务器状态。");
+    }
     if (this.isReplay) {
       throw new Error("回放对局只接受回放记录。");
     }
+  }
+
+  /** @param {{self: {playerId: string}|null}} state 服务器发送的座位快照。 */
+  applyNetworkState(state) {
+    if (this.isReplay) throw new Error("文件回放不能播放联机状态。");
+    this.#networkState = state;
+  }
+
+  /**
+   * @param {string|number|null} targetPlayer 请求的座位视角。
+   * @returns {object|null} 当前可播放的视角，单机与文件回放返回 null。
+   */
+  getNetworkState(targetPlayer) {
+    if (this.#networkState === null) return null;
+    const index = this.resolveViewIndex(targetPlayer);
+    if (index !== null && this.#playerIds[index] === this.#networkState.self?.playerId) return this.#networkState;
+    return { ...this.#networkState, self: null };
   }
 
   /**

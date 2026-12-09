@@ -65,6 +65,7 @@ import { HuolongPhase, HuolongTrumpMode } from "./huolong_rules.js";
  * @property {string[]} bottomCards 可见的底牌，包含庄家或抠底者所知的暗底。
  * @property {HuolongPlayConstraint|null} playConstraint 当前出牌的选牌约束。
  * @property {HuolongBottomExchange|null} bottomExchange 同点副牌的取回选择。
+ * @property {number[][]} [plantingOptions] 联机时由服务器计算的合法大小王数量组合。
  */
 
 /**

@@ -72,6 +72,7 @@ const ACTION = Object.freeze({ Deal: "deal", Pass: "pass", Play: "play" });
  * @property {boolean} isReplay 是否处于回放模式。
  * @property {boolean} isReplayFinished 是否已读完回放记录。
  * @property {number} scoreLimit 终局分数。
+ * @property {number} actionCount 已应用的操作数。
  * @property {number} roundNumber 当前轮次，开局前为 0。
  * @property {HeartsPassDirectionValue|null} passDirection 当前轮次对应的换牌方向。
  * @property {string|null} currentPlayerId 当前轮到出牌的玩家。
@@ -209,7 +210,7 @@ export class HeartsGame {
       throw new TypeError("必须提供 HeartsGameInput。");
     }
     const playerIndex = this.#runtime.resolveViewIndex(targetPlayer);
-    return input._attach(() => this.#createState(playerIndex));
+    return input._attach(() => this.getState(playerIndex));
   }
 
   /**
@@ -236,7 +237,14 @@ export class HeartsGame {
    * @returns {HeartsState} 与游戏运行状态隔离的快照。
    */
   getState(targetPlayer = null) {
-    return this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+    const networkState = this.#runtime.getNetworkState(targetPlayer);
+    return networkState ? /** @type {HeartsState} */ (networkState)
+      : this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+  }
+
+  /** @param {HeartsState} state 服务器发送的座位快照。 */
+  applyNetworkState(state) {
+    this.#runtime.applyNetworkState(state);
   }
 
   /** 开始实时对局并发第一轮牌。 */
@@ -497,6 +505,7 @@ export class HeartsGame {
       isReplay: this.isReplay,
       isReplayFinished: this.isReplayFinished,
       scoreLimit: this.#scoreLimit,
+      actionCount: this.#runtime.actionCount,
       roundNumber: round?.number ?? 0,
       passDirection: round?.passDirection ?? null,
       currentPlayerId: currentPlayerIndex === null ? null : this.#playerIds[currentPlayerIndex],

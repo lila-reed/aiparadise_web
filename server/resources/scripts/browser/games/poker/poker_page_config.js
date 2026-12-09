@@ -7,20 +7,16 @@ import {
 import {
   HuolongGame, HuolongGameBotContainer, HuolongGameBotExample, HuolongGameOutput,
 } from "../../../common/games/poker/huolong/index.js";
+import { MODE, POKER_POSITIONS, SEAT_TYPE } from "../../../common/games/poker/poker_online_protocol.js";
 
-/** 页面和回放文件使用的玩法标识。 */
-export const MODE = Object.freeze({ Hearts: "hearts", Landload: "landload", Huolong: "huolong" });
+export { MODE, SEAT_TYPE as PLAYER_TYPE };
 /** 牌桌操作按钮使用的命令。 */
 export const COMMAND = Object.freeze({
   Confirm: "confirm", Pass: "pass", Hint: "hint", Clear: "clear", NextRound: "next-round", Redeal: "redeal",
   DeclareTrump: "declare-trump", SkipDeclaration: "skip-declaration", SkipPlanting: "skip-planting",
 });
-/** 本地座位可使用的控制方式。 */
-export const PLAYER_TYPE = Object.freeze({ Human: "human", Bot: "bot" });
 /** 允许当前登录用户控制的座位。 */
 export const LOCAL_POSITION = "south";
-/** 牌桌上固定的四个座位位置。 */
-export const POSITIONS = Object.freeze(["south", "west", "north", "east"]);
 /** 面向玩家显示的座位名称。 */
 export const SEAT_NAMES = Object.freeze({ south: "南位", west: "西位", north: "北位", east: "东位" });
 
@@ -29,7 +25,7 @@ export const MODES = Object.freeze({
   [MODE.Hearts]: {
     title: "红心大战",
     suit: "♥",
-    positions: POSITIONS,
+    positions: POKER_POSITIONS[MODE.Hearts],
     note: "左传 → 右传 → 对传 → 不传。总分最低者获胜。",
     Game: HeartsGame,
     Output: HeartsGameOutput,
@@ -39,7 +35,7 @@ export const MODES = Object.freeze({
   [MODE.Landload]: {
     title: "斗地主",
     suit: "♠",
-    positions: ["south", "east", "west"],
+    positions: POKER_POSITIONS[MODE.Landload],
     note: "叫 1–3 分争当地主。三家不叫则重发。",
     Game: LandloadGame,
     Output: LandloadGameOutput,
@@ -49,7 +45,7 @@ export const MODES = Object.freeze({
   [MODE.Huolong]: {
     title: "攉龙",
     suit: "♦",
-    positions: ["south", "east", "north", "west"],
+    positions: POKER_POSITIONS[MODE.Huolong],
     note: "对家组队，逆时针行动。先争分，再争抠底升级，率先打到 2 获胜。",
     Game: HuolongGame,
     Output: HuolongGameOutput,
@@ -79,7 +75,7 @@ export function createSeats(mode, types, playerIds = MODES[mode].positions, loca
   return playerIds.map((id, index) => {
     const position = MODES[mode].positions[index];
     const type = types[index] ?? null;
-    const account = position === LOCAL_POSITION && type === PLAYER_TYPE.Human ? localUser : null;
+    const account = position === LOCAL_POSITION && type === SEAT_TYPE.Human ? localUser : null;
     const name = account?.nickname || account?.username || (id === position ? SEAT_NAMES[position] : id);
     return { id, name, position, type, avatarPath: account?.avatarPath || null };
   });

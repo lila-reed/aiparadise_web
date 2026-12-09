@@ -21,8 +21,6 @@ const MAX_PORT = 65535;
 const HTTP_METHOD_GET = 'GET';
 const HTTP_METHOD_HEAD = 'HEAD';
 const HTTP_METHOD_PATCH = 'PATCH';
-const HTTP_HEADER_UPGRADE = 'upgrade';
-const WEBSOCKET_PROTOCOL = 'websocket';
 
 const HTTP_HEADER_ALLOW = 'Allow';
 const HTTP_HEADER_CACHE_CONTROL = 'Cache-Control';
@@ -88,9 +86,6 @@ function logHttpRequest(request, response, requestId, requestPath, mainConfig) {
       durationMs: Math.round(performance.now() - startedAt),
     });
   });
-  if (request.headers[HTTP_HEADER_UPGRADE]?.toLowerCase() === WEBSOCKET_PROTOCOL) {
-    logManager.warn(LOG_SOURCE_FILE, '收到 WebSocket 升级请求', { ...details, upgradeAccepted: false });
-  }
 }
 
 /** 发送静态资源或上传文件，并记录读取失败。 */
@@ -383,6 +378,7 @@ async function startServer(startup) {
       sendLoginResponse(response, shutdownResponse);
       if (shutdownResponse.statusCode === authConfig.successStatusCode) {
         logManager.info(LOG_SOURCE_FILE, 'HTTP 服务器开始停机');
+        pokerRooms.close();
         server.close(bindLogRequestId((closeError) => {
           if (closeError) logManager.error(LOG_SOURCE_FILE, '关闭 HTTP 服务器失败', { error: closeError });
           getShutdownLifecycleManager().notifyShutdown().then(() => {
@@ -525,6 +521,9 @@ async function startServer(startup) {
       }
     });
   });
+
+  const { PokerRooms } = require('./game/poker/poker_rooms.ts');
+  const pokerRooms = new PokerRooms(server);
 
   await once(server.listen(port, HTTP_LISTEN_HOST), 'listening');
   const address = server.address();

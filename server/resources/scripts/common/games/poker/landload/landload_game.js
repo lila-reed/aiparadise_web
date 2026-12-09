@@ -211,7 +211,7 @@ export class LandloadGame {
       throw new TypeError("必须提供 LandloadGameInput。");
     }
     const playerIndex = this.#runtime.resolveViewIndex(targetPlayer);
-    return input._attach(() => this.#createState(playerIndex));
+    return input._attach(() => this.getState(playerIndex));
   }
 
   /**
@@ -236,7 +236,14 @@ export class LandloadGame {
    * @returns {LandloadState} 独立的状态快照。
    */
   getState(targetPlayer = null) {
-    return this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+    const networkState = this.#runtime.getNetworkState(targetPlayer);
+    return networkState ? /** @type {LandloadState} */ (networkState)
+      : this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+  }
+
+  /** @param {LandloadState} state 服务器发送的座位快照。 */
+  applyNetworkState(state) {
+    this.#runtime.applyNetworkState(state);
   }
 
   /** 洗牌并开始第一次叫分。 */

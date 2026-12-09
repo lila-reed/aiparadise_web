@@ -39,6 +39,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .panel { min-width: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); box-shadow: 0 12px 24px #0b0f0c40; }
 .settings-panel, .info-panel { padding: 17px 15px; }
 .settings-panel h2, .info-panel h2 { margin: 0 0 16px; font-size: 17px; }
+.online-lobby { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--edge); }
+.online-lobby h2 { margin-bottom: 7px; }
+.online-lobby > .button { margin-top: 8px; width: 100%; }
+.poker-room-list { display: grid; gap: 6px; max-height: 230px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+.poker-room-list:empty { display: none; }
+.poker-room-list li { display: grid; gap: 4px; padding: 7px; border: 1px solid var(--edge); border-radius: 8px; background: var(--well); }
+.poker-room-list li > strong { font-size: 12px; overflow-wrap: anywhere; }
+.poker-room-list li > span { color: var(--muted); font-size: 11px; }
+.poker-room-list li > div { display: flex; gap: 6px; }
+.poker-room-list select { flex: 1; }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .04em; }
 .game-modes { display: grid; gap: 7px; }
@@ -68,7 +78,7 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
 .settings-group { margin-top: 19px; padding-top: 0; }
 .settings-group legend { width: 100%; padding-top: 14px; border-top: 1px solid var(--edge); }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; font-size: 12px; }
-.setting-row span { flex-shrink: 0; }
+.setting-row > span:first-child { flex-shrink: 0; }
 .setting-row input, select {
   min-width: 0;
   min-height: 32px;
@@ -83,7 +93,7 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
 .setting-row.setting-check input { width: 16px; min-height: 16px; margin: 0 4px; accent-color: var(--gold); }
 .setting-row select { max-width: 102px; }
 .setting-row :disabled { color: var(--muted); cursor: default; }
-.fixed-player-type { padding-inline: 5px; color: var(--muted); }
+.fixed-player-type { padding-inline: 5px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
 .setting-note { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.65; }
 
 .board-panel { overflow: hidden; }

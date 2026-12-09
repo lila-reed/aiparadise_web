@@ -166,7 +166,7 @@ export class HuolongGame {
   registerInput(input, targetPlayer = null) {
     if (!(input instanceof HuolongGameInput)) throw new TypeError("必须提供 HuolongGameInput。");
     const index = this.#runtime.resolveViewIndex(targetPlayer);
-    return input._attach(() => this.#createState(index));
+    return input._attach(() => this.getState(index));
   }
 
   /**
@@ -193,7 +193,14 @@ export class HuolongGame {
    * @returns {HuolongState} 与游戏内部状态隔离的快照。
    */
   getState(targetPlayer = null) {
-    return this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+    const networkState = this.#runtime.getNetworkState(targetPlayer);
+    return networkState ? /** @type {HuolongState} */ (networkState)
+      : this.#createState(this.#runtime.resolveViewIndex(targetPlayer));
+  }
+
+  /** @param {HuolongState} state 服务器发送的座位快照。 */
+  applyNetworkState(state) {
+    this.#runtime.applyNetworkState(state);
   }
 
   /** 洗牌开始第一局，摸牌仍由座位逐张执行。 */
@@ -253,6 +260,14 @@ export class HuolongGame {
    * @returns {boolean} 能否栽入所选的王。查询不公开暗底或改变对局。
    */
   canPlantJokers(targetPlayer, cardIds) {
+    const networkState = /** @type {HuolongState|null} */ (this.#runtime.getNetworkState(targetPlayer));
+    if (networkState) {
+      const self = networkState.self;
+      if (!self || new Set(cardIds).size !== cardIds.length
+        || !cardIds.every((id) => self.hand.includes(id) && isHuolongJoker(id))) return false;
+      const red = cardIds.filter((id) => getHuolongCard(id)?.faceId === PokerJoker.Red).length;
+      return self.plantingOptions?.some(([r, b]) => r === red && b === cardIds.length - red) ?? false;
+    }
     const index = this.#runtime.resolvePlayerIndex(targetPlayer);
     const round = this.#round;
     if (this.isReplay || this.#phase !== HuolongPhase.PlantingJokers || !round || round.currentIndex !== index
@@ -264,6 +279,21 @@ export class HuolongGame {
       if (error instanceof RangeError) return false;
       throw error;
     }
+  }
+
+  /** @param {string} playerId 当前座位。@returns {number[][]} 可栽入底牌的大小王数量组合。 */
+  getPlantingOptions(playerId) {
+    if (this.#phase !== HuolongPhase.PlantingJokers || this.#playerId(this.#round?.currentIndex) !== playerId) return [];
+    const hand = this.getState(playerId).self?.hand ?? [];
+    const red = hand.filter((id) => getHuolongCard(id)?.faceId === PokerJoker.Red);
+    const black = hand.filter((id) => getHuolongCard(id)?.faceId === PokerJoker.Black);
+    const options = [];
+    for (let r = 0; r <= red.length; r += 1) {
+      for (let b = 0; b <= black.length; b += 1) {
+        if (this.canPlantJokers(playerId, [...red.slice(0, r), ...black.slice(0, b)])) options.push([r, b]);
+      }
+    }
+    return options;
   }
 
   /**

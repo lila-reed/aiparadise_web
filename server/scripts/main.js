@@ -379,6 +379,7 @@ async function startServer(startup) {
       if (shutdownResponse.statusCode === authConfig.successStatusCode) {
         logManager.info(LOG_SOURCE_FILE, 'HTTP 服务器开始停机');
         pokerRooms.close();
+        interactionRooms.close();
         server.close(bindLogRequestId((closeError) => {
           if (closeError) logManager.error(LOG_SOURCE_FILE, '关闭 HTTP 服务器失败', { error: closeError });
           getShutdownLifecycleManager().notifyShutdown().then(() => {
@@ -523,7 +524,15 @@ async function startServer(startup) {
   });
 
   const { PokerRooms } = require('./game/poker/poker_rooms.ts');
-  const pokerRooms = new PokerRooms(server);
+  const { InteractionRooms } = require('./game/interaction/interaction_rooms.ts');
+  const pokerRooms = new PokerRooms(server, { attachUpgrade: false });
+  const interactionRooms = new InteractionRooms(server, { attachUpgrade: false });
+  server.on('upgrade', (request, socket, head) => {
+    if (pokerRooms.handleUpgrade(request, socket, head) || interactionRooms.handleUpgrade(request, socket, head)) {
+      return;
+    }
+    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+  });
 
   await once(server.listen(port, HTTP_LISTEN_HOST), 'listening');
   const address = server.address();

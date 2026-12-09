@@ -65,8 +65,10 @@ export class PokerRooms {
   /** 停机与 HTTP close 回调可能先后到达。 */
   private closed = false;
 
-  constructor(server: Server) {
-    server.on('upgrade', this.upgrade);
+  constructor(server: Server, options: { attachUpgrade?: boolean } = {}) {
+    if (options.attachUpgrade !== false) {
+      server.on('upgrade', this.upgrade);
+    }
     this.heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT_MS);
     this.heartbeat.unref();
     server.once('close', () => {
@@ -86,23 +88,31 @@ export class PokerRooms {
   }
 
   /** 拒绝跨站请求，防止其他网站借用浏览器的登录 Cookie。 */
-  private upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+  public handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
+    const requestPath = request.url?.split('?', 1)[0];
+    if (requestPath !== POKER_SOCKET_PATH) {
+      return false;
+    }
     if (this.closed) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
-      return;
-    }
-    if (request.url !== POKER_SOCKET_PATH) {
-      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-      return;
+      return true;
     }
     try {
       const origin = new URL(request.headers.origin ?? '');
       if (!ORIGIN_SCHEMES.has(origin.protocol) || origin.host !== request.headers.host?.toLowerCase()) throw new Error();
     } catch {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      return;
+      return true;
     }
     this.sockets.handleUpgrade(request, socket, head, websocket => this.connect(request, websocket));
+    return true;
+  };
+
+  /** 独立挂载时对未知路径返回 404。 */
+  private upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    if (!this.handleUpgrade(request, socket, head)) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    }
   };
 
   /** 初始化客户端角色与消息监听，并立即发送大厅列表。 */

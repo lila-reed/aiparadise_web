@@ -146,7 +146,7 @@ function renderTable(view, observedPlayers) {
   emblem.textContent = period?.mark ?? config.mark;
   if (period) emblem.dataset.period = period.id;
   else delete emblem.dataset.period;
-  byId("table-status").textContent = `${seats.size} 人${view.replaying ? " · 回放" : " · 本地对局"}`;
+  byId("table-status").textContent = `${seats.size} 人 · ${view.replaying ? "回放" : "联机"}`;
   let title = phase;
   if (won) title = `${FACTION_LABEL[state.winner]}获胜`;
   else if (visibleSpeaker !== null) title = `正在等待 ${seats.get(visibleSpeaker).index + 1} 号位玩家发言`;
@@ -282,13 +282,13 @@ function renderTurn({ mode, state, seats, viewerId, activeActor, visibleActor, a
   byId("turn-player").textContent = label;
   byId("turn-note").textContent = note;
   const handoff = byId("switch-turn");
-  handoff.hidden = activeActor === null || activeActor === viewerId;
+  handoff.hidden = !replaying || activeActor === null || activeActor === viewerId;
 }
 
 /** 构建可切换的玩家列表和旁观入口。 */
 function renderSeats(view, onSwitch, observedPlayers) {
-  const { mode, state, seats, viewerId, visibleActor, sessionActive } = view;
-  byId("spectate").hidden = !sessionActive || viewerId === null;
+  const { mode, state, seats, viewerId, visibleActor, replaying, onlineRoom, sessionActive } = view;
+  byId("spectate").hidden = !replaying || viewerId === null;
   const items = state.players.map((player) => {
     const seat = seats.get(player.playerId);
     const selected = seat.id === viewerId;
@@ -296,19 +296,25 @@ function renderSeats(view, onSwitch, observedPlayers) {
     item.classList.toggle("is-selected", selected);
     item.classList.toggle("is-acting", seat.id === visibleActor);
     const details = element("div", "seat-details");
-    details.append(element("strong", "", seat.label), element("small", "", seatStatus(mode, state, player, observedPlayers)));
-    const switcher = button(selected ? "当前" : "切换", () => onSwitch(seat.id), "button button-small seat-switch");
-    switcher.setAttribute("aria-label", selected ? `${seat.label}当前视角` : `切换到 ${seat.label}`);
-    switcher.disabled = selected || !sessionActive;
-    item.append(avatar(seat.index, "mini-avatar"), details, switcher);
+    const member = onlineRoom?.seats[seat.index];
+    const name = member?.name ? `${seat.label} · ${member.name}${selected ? "（你）" : ""}` : seat.label;
+    const status = onlineRoom && !sessionActive ? (member?.name ? "已入座" : "空座") : seatStatus(mode, state, player, observedPlayers);
+    details.append(element("strong", "", name), element("small", "", status));
+    item.append(avatar(seat.index, "mini-avatar"), details);
+    if (replaying) {
+      const switcher = button(selected ? "当前" : "切换", () => onSwitch(seat.id), "button button-small seat-switch");
+      switcher.setAttribute("aria-label", selected ? `${seat.label}当前视角` : `切换到 ${seat.label}`);
+      switcher.disabled = selected;
+      item.append(switcher);
+    }
     return item;
   });
   byId("seat-list").replaceChildren(...items);
 }
 
 /** 根据操作权和模式显示交互控件或对应的等待说明。 */
-function renderActions(view, onDecision, onSwitch) {
-  const { state, seats, sessionActive, replaying, viewerId, activeActor, visibleActor } = view;
+function renderActions(view, onDecision) {
+  const { state, seats, sessionActive, replaying, viewerId, activeActor, visibleActor, onlineRoom } = view;
   const seatLabel = (id) => getSeatLabel(seats, id);
   byId("action-view").textContent = state.observer ? "全知旁观" : viewerId === null ? "旁观视角" : `${seatLabel(viewerId)}视角`;
   const body = byId("player-actions");
@@ -318,15 +324,12 @@ function renderActions(view, onDecision, onSwitch) {
   }
   let message;
   if (replaying) message = "使用下方「下一步」播放一条发言或操作。";
-  else if (!sessionActive) message = "开局后，每位玩家会收到自己的身份和行动提示。";
+  else if (!sessionActive) message = onlineRoom ? "等待房主开局。" : "创建或加入房间后开始对局。";
   else if (state.winner !== null) message = "可在对局记录中回顾发言和投票结果。";
-  else if (visibleActor !== null) message = `请切换到 ${seatLabel(visibleActor)}进行操作。`;
-  else message = "请切换到行动座位继续。";
+  else if (visibleActor !== null) message = `等待 ${seatLabel(visibleActor)}操作。`;
+  else message = "请等待当前行动结束。";
   const wait = element("div", "action-empty");
   wait.append(element("p", "", message));
-  if (!replaying && activeActor !== null) {
-    wait.append(button("切换到行动座位", () => onSwitch(activeActor), "button action-handoff"));
-  }
   body.replaceChildren(wait);
 }
 
@@ -338,7 +341,7 @@ export function renderDeductionView(view, { onSwitch, onDecision }) {
   renderStats(view);
   renderTurn(view);
   renderSeats(view, onSwitch, observedPlayers);
-  renderActions(view, onDecision, onSwitch);
+  renderActions(view, onDecision);
 }
 
 /** 将当前可见的发言按实际顺序显示在记录弹窗。 */

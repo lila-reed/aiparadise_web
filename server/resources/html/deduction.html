@@ -15,13 +15,22 @@
       <header class="page-heading">
         <div>
           <h1>推理圆桌</h1>
-          <p>狼人杀与阿瓦隆 · 本地多视角对局</p>
+          <p>狼人杀与阿瓦隆 · 联机对局</p>
         </div>
         <a class="hall-link" href="../index.html">返回游戏大厅 <span aria-hidden="true">↗</span></a>
       </header>
 
       <div class="game-layout">
         <aside class="panel settings-panel" aria-labelledby="settings-title">
+          <section class="deduction-lobby" aria-labelledby="deduction-lobby-title">
+            <h2 id="deduction-lobby-title">联机房间</h2>
+            <p id="deduction-lobby-status" class="muted" aria-live="polite">正在连接大厅…</p>
+            <div class="control-buttons">
+              <button id="create-deduction-room" class="button" type="button" disabled>创建房间</button>
+              <button id="leave-deduction-room" class="button" type="button" hidden>离开房间</button>
+            </div>
+            <ul id="deduction-room-list" aria-label="房间列表"></ul>
+          </section>
           <h2 id="settings-title">对局设置</h2>
           <form id="deduction-settings">
             <fieldset id="match-settings" aria-label="新对局设置">
@@ -53,11 +62,11 @@
                 <p id="rule-note" class="muted"></p>
               </fieldset>
             </fieldset>
+            <button id="save-room-settings" class="button" type="button" hidden>保存房间设置</button>
           </form>
           <section class="identity-panel" aria-labelledby="identity-title">
             <h3 id="identity-title">玩家身份</h3>
             <div id="player-identity" class="identity-card"></div>
-            <p class="muted">本地玩家控制全部座位。使用右侧「切换」查看该座位可见的信息。</p>
           </section>
         </aside>
 
@@ -106,8 +115,7 @@
         <section class="panel game-controls" aria-label="对局控制">
           <div class="control-row">
             <div class="control-buttons">
-              <button id="start-game" class="button button-primary" type="submit" form="deduction-settings"><span aria-hidden="true">▶</span> 开始游戏</button>
-              <button id="restart-game" class="button" type="button" disabled><span aria-hidden="true">↻</span> 重新开始</button>
+              <button id="start-game" class="button button-primary" type="submit" form="deduction-settings" disabled><span aria-hidden="true">▶</span> 开始游戏</button>
               <button id="export-game" class="button" type="button" disabled><span aria-hidden="true">↓</span> 导出对局数据</button>
               <button id="import-replay" class="button" type="button"><span aria-hidden="true">↑</span> 回放对局</button>
               <input id="replay-file" type="file" accept=".json,application/json" hidden>

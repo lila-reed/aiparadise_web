@@ -1,5 +1,5 @@
 import { DeductionGameInput, DeductionGameOutput } from "./deduction_game_ports.js";
-import { DEDUCTION_SPEAK } from "./deduction_rules.js";
+import { DEDUCTION_SPEAK, DeductionSpeechChannel } from "./deduction_rules.js";
 
 /** 当前回放格式版本。 */
 const REPLAY_VERSION = 1;
@@ -69,6 +69,8 @@ export class DeductionGame {
   #actions = [];
   /** @type {DeductionAction[]|null} 待播放的回放操作，实时对局为 null。 */
   #replay = null;
+  /** @type {{ playerId: string, state: State & DeductionStateMetadata }|null} 服务端发送的固定视角快照。 */
+  #network = null;
   /** 防止随机源回调在发牌期间重入。 */
   #starting = false;
 
@@ -130,6 +132,15 @@ export class DeductionGame {
    */
   getState(targetPlayer = null) {
     const playerId = targetPlayer === null ? null : this.#resolvePlayer(targetPlayer);
+    if (this.#network !== null) {
+      const { state } = this.#network;
+      if (playerId === this.#network.playerId) return copyData(state);
+      return copyData({
+        ...state,
+        self: null,
+        speechHistory: state.speechHistory.filter(({ channel }) => channel === DeductionSpeechChannel.Public),
+      });
+    }
     return copyData({
       ...this.#rules.getState(playerId),
       isReplay: this.isReplay,
@@ -143,6 +154,7 @@ export class DeductionGame {
    * @returns {State & DeductionStateMetadata & { observer: { players: State["self"][], actionHistory: unknown[] } }} 当前帧的全知快照。
    */
   getObserverState() {
+    if (this.#network !== null) throw new Error("联机快照只提供已绑定座位的视角。");
     return copyData({
       ...this.#rules.getState(null),
       isReplay: this.isReplay,
@@ -153,6 +165,21 @@ export class DeductionGame {
         actionHistory: this.#rules.getActionHistory(),
       },
     });
+  }
+
+  /**
+   * 在客户端播放服务端已过滤的状态帧。首次应用后固定座位，所有裁判操作由服务端执行。
+   * @param {string} playerId 服务端绑定给客户端的座位。
+   * @param {State & DeductionStateMetadata} state 该座位可见的状态帧。
+   */
+  applyNetworkState(playerId, state) {
+    this.#resolvePlayer(playerId);
+    if (this.isReplay || this.#actions.length > 0 || (this.#network !== null && this.#network.playerId !== playerId)
+      || state?.isReplay !== false || !Array.isArray(state.speechHistory) || Object.hasOwn(state, "observer")
+      || !state.self || !("playerId" in state.self) || state.self.playerId !== playerId) {
+      throw new TypeError("无效的联机对局状态。");
+    }
+    this.#network = { playerId, state: copyData(state) };
   }
 
   /**
@@ -198,6 +225,7 @@ export class DeductionGame {
 
   /** @returns {DeductionReplayDataset} 可 JSON 序列化的裁判回放。由对局管理方保管。 */
   exportReplayDataset() {
+    if (this.#network !== null) throw new Error("请在联机对局结束后从服务端导出回放。");
     return copyData({
       version: REPLAY_VERSION,
       gameId: this.#gameId,
@@ -249,6 +277,7 @@ export class DeductionGame {
 
   /** 阻止通过实时接口修改回放。 */
   #requireLive() {
+    if (this.#network !== null) throw new Error("联机实例只播放服务端状态。");
     if (this.isReplay) {
       throw new Error("回放对局只接受回放记录。");
     }

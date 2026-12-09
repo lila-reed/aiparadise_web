@@ -6,7 +6,7 @@ $npmPath = Join-Path $nodeHome '/npm.ps1'
 $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
 $packages = @(
-    @('tsc',''),
+    @('typescript@6',''), # run 的 TypeScript 对等依赖要求低于 7。
     @('tsx',''),
     @('esbuild',''),
     @('process',''),

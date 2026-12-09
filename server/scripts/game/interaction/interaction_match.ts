@@ -280,8 +280,9 @@ export class InteractionMatch {
 
   /** 对局是否已正常进入终局。 */
   get finished(): boolean {
-    const { phase } = this.game.getState();
-    return phase === UndercoverPhase.Finished || phase === HedbanzPhase.Finished;
+    return this.game instanceof UndercoverGame
+      ? this.game.getState().phase === UndercoverPhase.Finished
+      : this.game.getState().phase === HedbanzPhase.Finished;
   }
 
   /** 终局后或异常停止后允许导出回放，局内保密词条和身份。 */
@@ -384,10 +385,14 @@ export class InteractionMatch {
 
   /** 注册一个内部 Bot 容器到对应座位。 */
   private addBot(seatId: string, categoryWords: Map<string, string[]>): void {
-    const bot: Bot = this.game instanceof UndercoverGame
-      ? createUndercoverBotContainer()
-      : createHedbanzBotContainer(categoryWords);
-    bot.registerToGame(this.game, seatId);
+    let bot: Bot;
+    if (this.game instanceof UndercoverGame) {
+      bot = createUndercoverBotContainer();
+      bot.registerToGame(this.game, seatId);
+    } else {
+      bot = createHedbanzBotContainer(categoryWords);
+      bot.registerToGame(this.game, seatId);
+    }
     this.bots.set(seatId, bot);
   }
 }

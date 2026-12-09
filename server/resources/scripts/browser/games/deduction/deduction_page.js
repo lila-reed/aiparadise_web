@@ -1,13 +1,13 @@
 import { DEDUCTION_SPEAK } from "../../../common/games/deduction/index.js";
-import { AvalonFaction } from "../../../common/games/deduction/avalon/index.js";
-import { WerewolfDecisionType, WerewolfPhase } from "../../../common/games/deduction/werewolf/index.js";
+import { DEDUCTION_REQUEST } from "../../../common/games/deduction/deduction_online_protocol.js";
+import { describeDeductionTurn, findDeductionTurn, isPrivateDeductionPhase } from "../../../common/games/deduction/deduction_turn.js";
 import { initializeUserBar } from "../../auth/user-bar.js";
 import { byId, element } from "./deduction_dom.js";
 import {
-  createPlayerIds, describePublicAction, getOptionalEvilLimit, HISTORY_TAB, isOptionalEvil, isPrivatePhase,
-  MODE, MODES, NIGHT_REQUEST_ORDER, ROLE_LABEL,
+  createPlayerIds, describePublicAction, getOptionalEvilLimit, HISTORY_TAB, isOptionalEvil, MODE, MODES, ROLE_LABEL,
 } from "./deduction_page_config.js";
 import { createFactionLegend, createSeats, renderDeductionHistory, renderDeductionView, renderNightResult, renderRuleGuide } from "./deduction_view.js";
+import { DeductionOnline } from "./deduction_online.js";
 
 /** 下载的回放格式及释放临时 URL 的等待时间。 */
 const JSON_MEDIA_TYPE = "application/json";
@@ -44,6 +44,10 @@ const nightDialog = byId("night-dialog");
 
 /** @type {PageSession|null} 当前页面对局，设置阶段为 null。 */
 let session = null;
+/** 当前联机对局的播放器、最新视角帧和夜晚公告进度。 */
+let onlineMatch = null;
+/** 断线结束后仍可导出的裁判记录。 */
+let endedReplay = null;
 /** 文件读取异步完成时，与该标识比对以避免覆盖较新的选择。 */
 let importRevision = 0;
 /** 对局记录弹窗当前显示的页面。 */
@@ -61,7 +65,13 @@ function showError(id, error = null) {
 }
 
 /** 更新人数选项，并保持阿瓦隆附加恶方角色在人数允许的范围内。 */
-function renderSettings() {
+function renderSettings(current = null) {
+  if (current) {
+    modePicker.value = current.mode;
+    if (current.mode === MODE.Avalon) {
+      for (const input of rolePickers) input.checked = current.optionalRoles.includes(input.value);
+    }
+  }
   const mode = modePicker.value;
   const config = MODES[mode];
   if (countPicker.dataset.mode !== mode) {
@@ -73,9 +83,9 @@ function renderSettings() {
     countPicker.replaceChildren(...choices);
     countPicker.value = String(config.defaultCount);
   }
-  if (session) countPicker.value = String(session.configuration.playerIds.length);
+  if (current) countPicker.value = String(current.playerCount);
 
-  byId("match-settings").disabled = session !== null;
+  byId("match-settings").disabled = !online.room?.host || Boolean(online.room.matchId);
   optionalRolesField.hidden = optionalRolesField.disabled = mode !== MODE.Avalon;
   if (mode === MODE.Avalon) {
     const limit = getOptionalEvilLimit(Number(countPicker.value));
@@ -150,95 +160,80 @@ function readSettings() {
   };
 }
 
-/** 只绑定正在查看的 Input，实时对局中可另外绑定该座位的 Output。 */
+/** 将当前表单转换成房主可提交的设置。 */
+function roomSettings() {
+  const { mode, playerIds, optionalRoles } = readSettings();
+  return { mode, playerCount: playerIds.length, optionalRoles };
+}
+
+/** 判断表单配置与服务端确认的配置是否一致。 */
+function sameSettings(left, right) {
+  return left?.mode === right.mode && left.playerCount === right.playerCount
+    && left.optionalRoles.length === right.optionalRoles.length && left.optionalRoles.every((role) => right.optionalRoles.includes(role));
+}
+
+/** 在回放中绑定被查看座位的 Input。 */
 function bindView(match, viewerId) {
   match.binding?.inputHandle.cancel();
-  match.binding?.outputHandle?.cancel();
   match.viewerId = viewerId;
   match.binding = null;
   if (viewerId === null) return;
-  const { game, replay, configuration: { mode } } = match;
-  const { Input, Output } = MODES[mode];
+  const { game, configuration: { mode } } = match;
+  const { Input } = MODES[mode];
   const input = new Input();
   const inputHandle = game.registerInput(input, viewerId);
-  const output = replay === null ? new Output() : null;
-  const outputHandle = output ? game.registerOutput(output, viewerId) : null;
-  match.binding = { input, inputHandle, output, outputHandle };
+  match.binding = { input, inputHandle };
 }
 
-/** 用新对局替换页面会话，回放从旁观开始，实时对局从首座开始。 */
+/** 安装本地回放，初次导入时从旁观视角开始。 */
 function installSession(game, configuration, replay, viewerId) {
   session?.binding?.inputHandle.cancel();
-  session?.binding?.outputHandle?.cancel();
   session = { game, configuration, seats: createSeats(configuration.playerIds), replay, binding: null, viewerId, lastSpeech: null, announcedNight: 0 };
   bindView(session, viewerId);
-  modePicker.value = configuration.mode;
-  if (configuration.mode === MODE.Avalon) {
-    for (const input of rolePickers) input.checked = configuration.optionalRoles.includes(input.value);
-  }
-  renderSettings();
+  renderSettings({ ...configuration, playerCount: configuration.playerIds.length });
   showError("action-error");
   showError("control-error");
   refresh();
 }
 
-/** 夜间先按职位提示行动，职位内再按座次处理同时开放的请求。 */
-function findPendingAction(game, playerIds, mode, state) {
-  if (state.speakingPlayerId !== null) {
-    const playerId = state.speakingPlayerId;
-    return { playerId, request: game.getState(playerId).self.request };
-  }
-  const wolfNight = mode === MODE.Werewolf && state.phase === WerewolfPhase.Night;
-  let pending = null;
-  let rank = NIGHT_REQUEST_ORDER.length;
-  for (const playerId of playerIds) {
-    const request = game.getState(playerId).self.request;
-    if (request === null) continue;
-    if (!wolfNight) return { playerId, request };
-    const priority = NIGHT_REQUEST_ORDER.indexOf(request.type);
-    if (priority < rank) {
-      rank = priority;
-      pending = { playerId, request };
-    }
-    if (priority === 0) break;
-  }
-  return pending;
+/** 把已按权限过滤的行动提示转换成桌面信息。 */
+function turnView(turn) {
+  const visibleActor = turn?.playerId ?? null;
+  const visibleSpeaker = turn?.type === DEDUCTION_SPEAK ? visibleActor : null;
+  const actionPrompt = visibleSpeaker !== null ? "发言" : turn ? describePublicAction(turn) : "";
+  return { visibleActor, visibleSpeaker, actionPrompt };
 }
 
-/** 发言座位和私有技能按各自的公开范围显示。 */
-function getVisibleActor(mode, state, pending, privateAction) {
-  if (pending === null) return null;
-  const { playerId, request } = pending;
-  const self = state.self;
-  if (!privateAction || state.observer || self?.playerId === playerId) return playerId;
-  if (mode === MODE.Werewolf) {
-    if (request.type === DEDUCTION_SPEAK) return playerId;
-    const alive = state.players.some((player) => player.playerId === self?.playerId && player.alive);
-    return request.type === WerewolfDecisionType.WolfVote && alive && self.wolfTeammateIds.includes(playerId) ? playerId : null;
-  }
-  return request.type === DEDUCTION_SPEAK && self?.faction === AvalonFaction.Evil && self.knownEvilIds.includes(playerId) ? playerId : null;
-}
-
-/** 构造当前视角，并从其他座位隐藏夜间及刺杀的行动者。 */
+/** 联机读取已绑定快照，只有导入回放可在本地推导各个视角。 */
 function readView() {
-  if (!session) {
-    const { mode, playerIds, optionalRoles } = readSettings();
-    const game = new MODES[mode].Game({ playerIds, optionalRoles });
+  const room = online.room;
+  if (room && onlineMatch) {
+    const { game, frame } = onlineMatch;
     return {
-      mode, seats: createSeats(playerIds), viewerId: null, state: game.getState(),
-      activeActor: null, visibleActor: null, visibleSpeaker: null, actionPrompt: "", privateAction: false,
-      lastSpeech: null, replaying: false, sessionActive: false,
+      mode: room.settings.mode, state: game.getState(room.seat), seats: createSeats(room.seats.map(({ id }) => id)), viewerId: room.seat,
+      activeActor: frame.state.self?.request ? room.seat : frame.turn?.playerId ?? null,
+      ...turnView(frame.turn), privateAction: frame.privateAction, lastSpeech: frame.lastSpeech,
+      replaying: false, sessionActive: true, onlineRoom: room,
     };
   }
-  const { configuration: { mode, playerIds }, game, seats, viewerId, replay, binding, lastSpeech } = session;
+  if (!session) {
+    const { mode, playerIds, optionalRoles } = room
+      ? { ...room.settings, playerIds: room.seats.map(({ id }) => id) } : readSettings();
+    const game = new MODES[mode].Game({ playerIds, optionalRoles });
+    return {
+      mode, seats: createSeats(playerIds), viewerId: room?.seat ?? null, state: game.getState(room?.seat ?? null),
+      activeActor: null, visibleActor: null, visibleSpeaker: null, actionPrompt: "", privateAction: false,
+      lastSpeech: null, replaying: false, sessionActive: false, onlineRoom: room,
+    };
+  }
+  const { configuration: { mode, playerIds }, game, seats, viewerId, binding, lastSpeech } = session;
   const state = viewerId === null ? game.getObserverState() : binding.input.getState();
-  const pending = findPendingAction(game, playerIds, mode, state);
-  const privateAction = isPrivatePhase(mode, state);
-  const activeActor = pending?.playerId ?? null;
-  const visibleActor = getVisibleActor(mode, state, pending, privateAction);
-  const visibleSpeaker = pending?.request.type === DEDUCTION_SPEAK ? visibleActor : null;
-  const actionPrompt = visibleSpeaker !== null ? "发言" : pending === null ? "" : describePublicAction(pending.request);
-  return { mode, state, seats, viewerId, activeActor, visibleActor, visibleSpeaker, actionPrompt, privateAction, lastSpeech, replaying: replay !== null, sessionActive: true };
+  const pending = findDeductionTurn(mode, state.phase, playerIds, (id) => game.getState(id).self?.request ?? null);
+  return {
+    mode, state, seats, viewerId, activeActor: pending?.playerId ?? null,
+    ...turnView(pending && describeDeductionTurn(mode, state, pending)), privateAction: isPrivateDeductionPhase(mode, state.phase),
+    lastSpeech, replaying: true, sessionActive: true, onlineRoom: null,
+  };
 }
 
 /** 同步页面及手动回放控制。 */
@@ -246,14 +241,19 @@ function refresh() {
   const view = readView();
   renderDeductionView(view, {
     onSwitch: switchView,
-    onDecision: (decision, requestId) => submitDecision(view.viewerId, decision, requestId),
+    onDecision: (decision, requestId) => submitDecision(decision, requestId),
   });
   if (history.open) renderDeductionHistory(view, historyTab);
-  byId("start-game").disabled = session !== null;
-  byId("restart-game").disabled = session === null || session.replay !== null;
-  byId("export-game").disabled = session === null || session.replay !== null;
+  const room = online.room;
+  const editable = Boolean(room?.host && !room.matchId);
+  const saved = !room || sameSettings(roomSettings(), room.settings);
+  byId("save-room-settings").hidden = !editable;
+  byId("save-room-settings").disabled = saved;
+  byId("start-game").disabled = !editable || !saved || room.seats.some(({ name }) => name === null);
+  byId("export-game").disabled = !(onlineMatch?.frame.canExport || endedReplay);
+  byId("import-replay").disabled = room !== null;
   byId("return-settings").hidden = session === null;
-  byId("open-history").disabled = session === null;
+  byId("open-history").disabled = !view.sessionActive;
   const replay = session?.replay;
   byId("replay-controls").hidden = replay == null;
   if (replay) {
@@ -262,24 +262,11 @@ function refresh() {
     byId("rewind-replay").disabled = replay.step === 0;
   }
   const latestNight = view.state.nightResults?.at(-1);
-  if (session && latestNight && latestNight.round > session.announcedNight) {
-    session.announcedNight = latestNight.round;
+  const match = onlineMatch ?? session;
+  if (match && latestNight && latestNight.round > match.announcedNight) {
+    match.announcedNight = latestNight.round;
     renderNightResult(latestNight, view.seats);
-    nightDialog.showModal();
-  }
-}
-
-/** 创建实时对局，重新开始时保持当前设置。 */
-function startGame() {
-  try {
-    const configuration = session?.configuration ?? readSettings();
-    const { mode, playerIds, optionalRoles } = configuration;
-    const game = new MODES[mode].Game({ playerIds, optionalRoles });
-    game.start();
-    importRevision += 1;
-    installSession(game, configuration, null, playerIds[0]);
-  } catch (error) {
-    showError("control-error", error);
+    if (!nightDialog.open) nightDialog.showModal();
   }
 }
 
@@ -296,33 +283,26 @@ function rememberSpeech(game, playerId, decision) {
   return decision?.type === DEDUCTION_SPEAK ? game.getState(playerId).speechHistory.at(-1) ?? null : null;
 }
 
-/** 使用已绑定的玩家端口提交由当前控制器发出的决策。 */
-function submitDecision(viewerId, decision, requestId) {
-  if (!session || session.viewerId !== viewerId || !session.binding?.output || nightDialog.open) return;
-  try {
-    session.binding.output.submitDecision(decision, requestId);
-    session.lastSpeech = rememberSpeech(session.game, viewerId, decision);
-    showError("action-error");
-    refresh();
-  } catch (error) {
-    showError("action-error", error);
-  }
+/** 将本座位的输入交给服务端裁判，等待下一帧。 */
+function submitDecision(decision, requestId) {
+  if (!onlineMatch || nightDialog.open) return;
+  online.send(DEDUCTION_REQUEST.Move, { matchId: online.room.matchId, decision, requestId });
 }
 
 /** 下载可重新载入的裁判回放数据。 */
-function exportGame() {
-  const { game, configuration } = session;
-  const blob = new Blob([JSON.stringify(game.exportReplayDataset(), null, 2)], { type: JSON_MEDIA_TYPE });
+function downloadReplay(dataset) {
+  const blob = new Blob([JSON.stringify(dataset, null, 2)], { type: JSON_MEDIA_TYPE });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${configuration.mode}-replay.json`;
+  link.download = `${dataset.gameId}-replay.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
 
 /** 读取文件后验证玩法及数据格式，成功时再替换当前对局。 */
 async function importReplay(file) {
+  if (online.room) return;
   const revision = ++importRevision;
   try {
     const dataset = JSON.parse(await file.text());
@@ -370,7 +350,6 @@ function rewindReplay() {
 function returnToSettings() {
   importRevision += 1;
   session.binding?.inputHandle.cancel();
-  session.binding?.outputHandle?.cancel();
   session = null;
   showError("control-error");
   showError("action-error");
@@ -378,17 +357,56 @@ function returnToSettings() {
   refresh();
 }
 
+/** 应用服务端确认的设置与座位，首次入房时退出本地回放。 */
+function receiveRoom(room, previous) {
+  importRevision += 1;
+  session?.binding?.inputHandle.cancel();
+  session = null;
+  if (previous?.id !== room.id) endedReplay = null;
+  if (previous?.matchId !== room.matchId) onlineMatch = null;
+  if (!previous || !sameSettings(previous.settings, room.settings)) renderSettings(room.settings);
+  else renderSettings();
+  showError("control-error");
+  refresh();
+}
+
+/** 用当前座位的服务端帧推进只读播放器。 */
+function receiveState(frame) {
+  const { settings, seats, seat } = online.room;
+  const game = onlineMatch?.game ?? new MODES[settings.mode].Game({ playerIds: seats.map(({ id }) => id), optionalRoles: settings.optionalRoles });
+  game.applyNetworkState(seat, frame.state);
+  onlineMatch = { game, frame, announcedNight: onlineMatch?.announcedNight ?? 0 };
+  showError("control-error");
+  refresh();
+}
+
+/** 房间关闭或断线后清理对局视图，保留可导出的终局记录。 */
+function leaveRoom(event) {
+  if (event.dataset) endedReplay = event.dataset;
+  onlineMatch = null;
+  if (nightDialog.open) nightDialog.close();
+  renderSettings();
+  showError("control-error", event.message ?? null);
+  refresh();
+}
+
+const online = new DeductionOnline({ room: receiveRoom, state: receiveState, left: leaveRoom, replay: downloadReplay,
+  error: (error) => showError("control-error", error) });
+
 settings.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!session) startGame();
+  if (!byId("start-game").disabled) online.send(DEDUCTION_REQUEST.Start);
 });
 settings.addEventListener("change", () => {
   renderSettings();
   refresh();
 });
-byId("restart-game").addEventListener("click", startGame);
+byId("save-room-settings").addEventListener("click", () => online.send(DEDUCTION_REQUEST.Configure, { settings: roomSettings() }));
 byId("return-settings").addEventListener("click", returnToSettings);
-byId("export-game").addEventListener("click", exportGame);
+byId("export-game").addEventListener("click", () => {
+  if (onlineMatch?.frame.canExport) online.send(DEDUCTION_REQUEST.Export, { matchId: online.room.matchId });
+  else if (endedReplay) downloadReplay(endedReplay);
+});
 byId("import-replay").addEventListener("click", () => replayFile.click());
 byId("step-replay").addEventListener("click", advanceReplay);
 byId("rewind-replay").addEventListener("click", rewindReplay);
@@ -419,3 +437,4 @@ void initializeUserBar();
 renderSettings();
 refresh();
 void loadRuleGuides().catch(() => {});
+online.connect();

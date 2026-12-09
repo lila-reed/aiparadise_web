@@ -48,6 +48,16 @@ legend { padding: 0; }
 .game-layout { display: grid; grid-template-columns: 225px minmax(0, 1fr) 242px; gap: 16px; align-items: stretch; }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: 0 10px 30px #09110b36; }
 .settings-panel, .info-panel { padding: 16px; }
+.deduction-lobby { display: grid; gap: 8px; margin-bottom: 15px; padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+.settings-panel .deduction-lobby h2 { margin: 0; }
+#deduction-lobby-status a { color: var(--accent); }
+#deduction-room-list { display: grid; gap: 5px; max-height: 180px; overflow: auto; }
+#deduction-room-list:empty { display: none; }
+.deduction-room-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); }
+.deduction-room-details { min-width: 0; }
+.deduction-room-details strong, .deduction-room-details span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.deduction-room-row .button { flex: none; }
+#save-room-settings { margin-top: 8px; }
 .settings-panel h2, .info-panel h2 { margin: 0 0 16px; font-size: 17px; font-weight: 650; }
 .settings-panel h3, .info-panel h3, .action-panel h3 { margin: 0; font-size: 13px; font-weight: 650; }
 .game-modes { display: grid; gap: 7px; }
@@ -225,7 +235,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 #action-view { color: var(--muted); font-size: 11px; }
 .action-empty { margin: 0; padding: 10px 11px; border-radius: 7px; color: var(--muted); background: var(--field); font-size: 12px; line-height: 1.5; }
 .action-empty p { margin: 0; }
-.button.action-handoff { display: none; }
 .speech-form, .team-form, .decision-content, .potion-controls { display: grid; gap: 8px; }
 .speech-label, .decision-prompt { margin: 0; color: var(--muted); font-size: 12px; }
 .speech-input { width: 100%; min-height: 60px; padding: 8px 10px; border: 1px solid #465748; border-radius: 7px; color: var(--text); background: var(--field); resize: vertical; }
@@ -250,7 +259,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .seat-list-item.is-selected { border-color: #4a7460; border-radius: 7px; background: #233a2d; }
 .seat-list-item.is-acting { border-color: #a58a53; border-radius: 7px; }
 .seat-details { display: grid; min-width: 0; margin-right: auto; }
-.seat-details strong { font-size: 12px; }
+.seat-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .seat-details small { color: var(--muted); font-size: 10px; }
 
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 5px 11px; border: 1px solid #4a5a4e; border-radius: 7px; color: var(--text); background: #253128; font-size: 12px; font-weight: 600; }
@@ -303,6 +312,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .game-layout { grid-template-columns: minmax(0, 1fr) 218px; }
   .settings-panel { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 220px; column-gap: 15px; }
   .settings-panel h2 { grid-column: 1 / -1; }
+  .deduction-lobby { grid-column: 1 / -1; }
   #match-settings { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; }
   .settings-group, .identity-panel { margin-top: 0; border: 0; padding-top: 0; }
   .settings-group > legend { padding-top: 0; border: 0; }
@@ -319,7 +329,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .table-emblem { width: 56px; font-size: 34px; }
   .table-seat { width: 57px; }
   .table-seat-name { padding-inline: 5px; font-size: 10px; }
-  .button.action-handoff { display: inline-flex; margin-top: 7px; }
   .seat-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; max-height: 245px; }
   .guide-list { grid-template-columns: minmax(0, 1fr); }
 }

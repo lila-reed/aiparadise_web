@@ -41,3 +41,4 @@ export const INTERACTION_EVENT = Object.freeze({
   Error: "error",
   Replay: "replay",
 });
+

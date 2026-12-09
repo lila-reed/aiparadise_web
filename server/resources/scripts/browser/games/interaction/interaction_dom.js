@@ -37,3 +37,4 @@ export function avatar(index, avatarPath = null, className = "seat-avatar") {
   portrait.setAttribute("aria-hidden", "true");
   return portrait;
 }
+

@@ -294,3 +294,4 @@ select:disabled, input:disabled { opacity: .65; cursor: default; }
   .table-seat { width: 66px; }
   .guide-list { grid-template-columns: minmax(0, 1fr); }
 }
+

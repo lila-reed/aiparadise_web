@@ -391,3 +391,4 @@ export class InteractionMatch {
     this.bots.set(seatId, bot);
   }
 }
+

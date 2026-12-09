@@ -110,3 +110,4 @@ export const HISTORY_TAB = Object.freeze({
 });
 
 export { HEDBANZ_DEFAULT_MAX_GUESSES };
+

@@ -8,12 +8,12 @@
     <link rel="stylesheet" href="../css/poker.css">
     <link rel="stylesheet" href="../css/site_topbar.css">
     <link rel="stylesheet" href="../css/game_compact.css">
-    <script type="module" src="../scripts/browser/games/game_compact_panels.js"></script>
+    <link rel="stylesheet" href="../css/poker_landscape.css">
     <script type="module" src="../scripts/browser/games/poker/poker_page.js"></script>
   </head>
   <body>
     <header id="user-bar-host" class="site-topbar" data-page-name="扑克牌室"></header>
-    <main class="poker-page">
+    <main class="poker-page" hidden>
       <header class="page-heading">
         <h1>扑克牌室</h1>
         <p>红心大战、斗地主与攉龙 · 单机、联机与回放</p>
@@ -38,7 +38,7 @@
               <fieldset class="game-modes">
                 <legend>游戏玩法</legend>
                 <label class="mode-choice">
-                  <input type="radio" name="poker-mode" value="hearts" checked>
+                  <input type="radio" name="poker-mode" value="hearts">
                   <span class="mode-icon mode-hearts" aria-hidden="true">♥</span>
                   <span><strong>红心大战</strong><small>四人 · 吃墩计分</small></span>
                 </label>
@@ -48,7 +48,7 @@
                   <span><strong>斗地主</strong><small>三人 · 地主对抗</small></span>
                 </label>
                 <label class="mode-choice">
-                  <input type="radio" name="poker-mode" value="huolong">
+                  <input type="radio" name="poker-mode" value="huolong" checked>
                   <span class="mode-icon mode-huolong" aria-hidden="true">♦</span>
                   <span><strong>攉龙</strong><small>四人 · 对家组队</small></span>
                 </label>
@@ -56,15 +56,15 @@
 
               <fieldset class="settings-group">
                 <legend>游戏规则</legend>
-                <label id="hearts-rule" class="setting-row" for="score-limit">
+                <label id="hearts-rule" class="setting-row" for="score-limit" hidden>
                   <span>终局分数</span>
-                  <input id="score-limit" type="number" min="1" max="9007199254740991" step="1" value="100" required>
+                  <input id="score-limit" type="number" min="1" max="9007199254740991" step="1" value="100" required disabled>
                 </label>
                 <label id="landload-rule" class="setting-row" for="first-bidder" hidden>
                   <span>首叫座位</span>
                   <select id="first-bidder"></select>
                 </label>
-                <fieldset id="huolong-rules" aria-label="攉龙规则" hidden disabled>
+                <fieldset id="huolong-rules" aria-label="攉龙规则">
                   <label class="setting-row" for="huolong-decks">
                     <span>牌组副数</span><select id="huolong-decks"></select>
                   </label>
@@ -91,11 +91,12 @@
           </form>
         </aside>
 
-        <section class="panel board-panel" aria-labelledby="table-title">
+        <section id="poker-board" class="panel board-panel" aria-labelledby="table-title">
           <div class="board-meta">
             <header class="board-heading">
-              <div><span class="table-suit" id="table-suit" aria-hidden="true">♥</span><h2 id="table-title">红心大战</h2></div>
+              <div><span class="table-suit" id="table-suit" aria-hidden="true">♦</span><h2 id="table-title">攉龙</h2></div>
               <p id="table-status" class="table-status" role="status"></p>
+              <button id="toggle-landscape" class="button landscape-button" type="button" aria-pressed="false">横屏模式</button>
             </header>
             <p id="poker-error" class="game-error board-error" role="alert" hidden></p>
             <p id="table-turn" class="table-turn compact-only" role="status"></p>
@@ -186,7 +187,7 @@
         </header>
         <div id="match-history-content" class="history-content"></div>
       </dialog>
-      <noscript>请启用 JavaScript 后开始游戏。</noscript>
     </main>
+    <noscript>请启用 JavaScript 后开始游戏。</noscript>
   </body>
 </html>

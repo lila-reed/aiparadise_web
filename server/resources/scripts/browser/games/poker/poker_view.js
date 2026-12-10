@@ -195,12 +195,7 @@ function makeSeatPlay(seat, cards, combination = null, current = false) {
     faces.append(...cards.map((cardId) => makeCard(cardId, true)));
     row.append(faces);
   }
-  const label = create("small", combination ? "table-play-label" : "table-play-label compact-only");
-  const name = create("span", "table-play-name compact-only", seat.name);
-  name.title = seat.name;
-  label.append(name);
-  if (combination) label.append(getCombinationLabel(combination.type));
-  group.append(label);
+  if (combination) group.append(create("small", "table-play-label", getCombinationLabel(combination.type)));
   return group;
 }
 
@@ -440,7 +435,6 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
       return button;
     };
     if (mode === MODE.Huolong) {
-      const handOffset = handCards.scrollLeft;
       const offsets = new Map(Array.from(handCards.querySelectorAll("[data-suit]"), (row) => [row.dataset.suit, row.scrollLeft]));
       handCards.replaceChildren(...groupHuolongHand(hand.cards, trump).map(({ suit, cards }) => {
         const isTrump = suit === HUOLONG_TRUMP_SUIT;
@@ -457,7 +451,6 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
         return group;
       }));
       for (const row of handCards.querySelectorAll("[data-suit]")) row.scrollLeft = offsets.get(row.dataset.suit) ?? 0;
-      handCards.scrollLeft = handOffset;
     } else {
       const ordered = [...hand.cards].sort((left, right) => mode === MODE.Hearts
         ? CARD_ORDER.get(left) - CARD_ORDER.get(right)

@@ -10,6 +10,7 @@ import {
   HedbanzPhase,
   HedbanzPlayerStatus,
 } from "../../../common/games/interaction/hedbanz/index.js";
+import { collapseGameControls } from "../game_compact_panels.js";
 import { avatar, button, byId, element } from "./interaction_dom.js";
 import {
   HEDBANZ_STATUS_LABEL,
@@ -190,6 +191,7 @@ export class InteractionPageOutput {
     const registration = game.registerInput(input, room.seat);
     this.#inputController.bindMatchOutput(mode, matchId);
     this.#matchView = { matchId, mode, game, input, registration, canExport: Boolean(canExport) };
+    collapseGameControls();
   }
 
   /** 清理当前联机镜像和 Input/Output 绑定。 */

@@ -31,7 +31,7 @@ const HTTP_HEADER_LOCATION = 'Location';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
 const NO_STORE_CACHE_CONTROL = 'no-store';
-const NO_STORE_EXTENSIONS = new Set(['.html', '.htm', '.js', '.css']);
+const NO_STORE_EXTENSIONS = new Set(['.js', '.css']);
 
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
 const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';

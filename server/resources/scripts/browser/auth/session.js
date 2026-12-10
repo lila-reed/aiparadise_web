@@ -26,14 +26,16 @@ async function lookupReplayNicknames(usernames) {
 }
 
 /** 向服务器验证浏览器自动附带的 HttpOnly 登录 Cookie。 */
-async function verifyLogin() {
+async function verifyLogin({ notifyExpired = true } = {}) {
   const response = await fetch(VERIFY_ENDPOINT, {
     method: POST_METHOD,
     credentials: 'same-origin',
   });
   if (response.status === TOKEN_EXPIRED_STATUS_CODE) {
-    const result = await response.json();
-    window.alert(result.error);
+    if (notifyExpired) {
+      const result = await response.json();
+      window.alert(result.error);
+    }
     return { valid: false };
   }
   if (!response.ok) {

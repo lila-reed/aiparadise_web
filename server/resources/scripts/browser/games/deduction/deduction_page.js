@@ -1,7 +1,8 @@
 import { DEDUCTION_SPEAK } from "../../../common/games/deduction/index.js";
 import { DEDUCTION_REQUEST } from "../../../common/games/deduction/deduction_online_protocol.js";
 import { describeDeductionTurn, findDeductionTurn, isPrivateDeductionPhase } from "../../../common/games/deduction/deduction_turn.js";
-import { initializeUserBar } from "../../auth/user-bar.js";
+import { requireUserBar } from "../../auth/user-bar.js";
+import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { byId, element } from "./deduction_dom.js";
 import {
   createPlayerIds, describePublicAction, getOptionalEvilLimit, HISTORY_TAB, isOptionalEvil, MODE, MODES, ROLE_LABEL,
@@ -373,9 +374,11 @@ function receiveRoom(room, previous) {
 /** 用当前座位的服务端帧推进只读播放器。 */
 function receiveState(frame) {
   const { settings, seats, seat } = online.room;
+  const starting = onlineMatch === null;
   const game = onlineMatch?.game ?? new MODES[settings.mode].Game({ playerIds: seats.map(({ id }) => id), optionalRoles: settings.optionalRoles });
   game.applyNetworkState(seat, frame.state);
   onlineMatch = { game, frame, announcedNight: onlineMatch?.announcedNight ?? 0 };
+  if (starting) collapseGameControls();
   showError("control-error");
   refresh();
 }
@@ -433,8 +436,10 @@ for (const tab of Object.values(HISTORY_TAB)) {
   });
 }
 
-void initializeUserBar();
-renderSettings();
-refresh();
-void loadRuleGuides().catch(() => {});
-online.connect();
+if (await requireUserBar()) {
+  renderSettings();
+  refresh();
+  initializeGamePanels("game-settings");
+  void loadRuleGuides().catch(() => {});
+  online.connect();
+}

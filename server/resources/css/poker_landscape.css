@@ -1,0 +1,171 @@
+.board-heading .landscape-button { flex: none; }
+.board-heading .table-status { margin-left: auto; }
+
+body:has(#poker-board[data-landscape]) { overflow: hidden; }
+body:has(#poker-board[data-landscape]) > .site-topbar,
+.poker-page:has(#poker-board[data-landscape]) .page-heading,
+.poker-page:has(#poker-board[data-landscape]) .game-layout > :not(#poker-board) { visibility: hidden; }
+
+#poker-board[data-landscape] {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100vw;
+  height: 100vh;
+  width: 100dvw;
+  height: 100dvh;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 0;
+  container-type: size;
+}
+
+/* 设备方向由浏览器管理时，仍可在直屏上将牌桌旋转为横屏。 */
+@media (orientation: portrait) {
+  #poker-board[data-landscape] {
+    inset: 50% auto auto 50%;
+    width: 100vh;
+    height: 100vw;
+    width: 100dvh;
+    height: 100dvw;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+}
+
+#poker-board[data-landscape] :is(.board-meta, .huolong-bottom, .hand-panel) { flex: none; }
+#poker-board[data-landscape] .board-meta {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  background: var(--panel);
+}
+#poker-board[data-landscape] .board-heading {
+  min-height: 0;
+  padding: 3px 10px;
+}
+#poker-board[data-landscape] .board-heading .landscape-button { min-height: 36px; }
+#poker-board[data-landscape] .table-turn { display: block; }
+
+/* 东西座位平齐，南北出牌各占一行，牌组在自己的范围内横向滚动。 */
+#poker-board[data-landscape] .table-stage {
+  --poker-card-width: clamp(25px, 8.3cqh, 52px);
+  --poker-card-height: calc(var(--poker-card-width) * 7 / 5);
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-areas:
+    ". north north north ."
+    ". north-play north-play north-play ."
+    "west west-play caption east-play east"
+    ". south-play south-play south-play ."
+    ". south south south .";
+  grid-template-columns:
+    minmax(78px, 0.65fr) minmax(0, 1.35fr) minmax(76px, 1fr)
+    minmax(0, 1.35fr) minmax(78px, 0.65fr);
+  align-content: center;
+  align-items: center;
+  gap: 3px 8px;
+  min-height: min(430px, 52cqh);
+  padding: 5px 10px;
+}
+#poker-board[data-landscape] .table-felt { inset: 8px 20px; border-width: 6px; }
+#poker-board[data-landscape] :is(.table-seats, .table-cards) { display: contents; }
+#poker-board[data-landscape] :is(.seat, .table-center, .table-play, .bottom-cards) {
+  position: static;
+  min-width: 0;
+  max-width: 100%;
+  transform: none;
+}
+#poker-board[data-landscape] .seat {
+  grid-template-columns: 27px minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  justify-self: center;
+  gap: 1px 3px;
+  width: min(100%, 86px);
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: #122019;
+}
+#poker-board[data-landscape] .seat-active { border-color: var(--gold); background: #322a1c; }
+#poker-board[data-landscape] .seat > :is(.avatar, .seat-portrait) {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  justify-self: center;
+}
+#poker-board[data-landscape] .seat :is(.seat-label, .seat-state, .seat-detail) {
+  grid-column: 2;
+  max-width: 100%;
+  line-height: 1.2;
+}
+#poker-board[data-landscape] .seat .avatar { width: 23px; height: 23px; font-size: 12px; }
+#poker-board[data-landscape] .seat-active .avatar { outline: 0; }
+#poker-board[data-landscape] .seat-dealer-badge { width: 16px; height: 16px; font-size: 10px; }
+#poker-board[data-landscape] .seat-back { display: none; }
+#poker-board[data-landscape] .seat-state { display: block; color: var(--gold); font-size: 10px; }
+#poker-board[data-landscape] .seat-north { grid-area: north; }
+#poker-board[data-landscape] .seat-west { grid-area: west; justify-self: end; }
+#poker-board[data-landscape] .seat-east { grid-area: east; justify-self: start; }
+#poker-board[data-landscape] .seat-south { grid-area: south; }
+
+#poker-board[data-landscape] :is(.table-center, .table-play, .bottom-cards) { width: auto; }
+#poker-board[data-landscape] .table-center { grid-area: caption; }
+#poker-board[data-landscape] .table-center:has(.idle-cards) { grid-column: west-play-start / east-play-end; }
+#poker-board[data-landscape] .table-caption { text-wrap: balance; }
+#poker-board[data-landscape] .idle-cards .card-face { width: var(--poker-card-width); }
+#poker-board[data-landscape] .table-play { align-items: center; gap: 1px; padding-bottom: 0; }
+#poker-board[data-landscape] .table-play-north { grid-area: north-play; }
+#poker-board[data-landscape] .table-play-west { grid-area: west-play; align-items: flex-start; }
+#poker-board[data-landscape] .table-play-east { grid-area: east-play; align-items: flex-end; }
+#poker-board[data-landscape] .table-play-south { grid-area: south-play; }
+#poker-board[data-landscape] .table-play-faces .card-face + .card-face {
+  margin-left: calc(clamp(19px, 3cqw, 31px) - var(--poker-card-width));
+}
+#poker-board[data-landscape] .bottom-cards { grid-area: north; justify-content: center; }
+
+#poker-board[data-landscape] .huolong-bottom {
+  --poker-card-width: 28px;
+  --poker-card-height: calc(var(--poker-card-width) * 7 / 5);
+  padding: 3px 10px;
+}
+#poker-board[data-landscape] .huolong-bottom-row:has(.huolong-bottom-back) { display: none; }
+#poker-board[data-landscape] .hand-panel {
+  --poker-card-width: clamp(33px, 9.5cqh, 62px);
+  display: grid;
+  grid-template: "heading heading" "cards actions" / minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 0;
+  padding: 4px 10px;
+  border-inline-start: 0;
+  border-top: 1px solid var(--edge);
+}
+#poker-board[data-landscape] .hand-heading { grid-area: heading; }
+#poker-board[data-landscape] .hand-heading .autoplay-button { min-height: 36px; }
+#poker-board[data-landscape] .hand-cards {
+  grid-area: cards;
+  min-height: 0;
+  margin: 0;
+}
+#poker-board[data-landscape] :is(.hand-cards, .player-actions):empty { display: none; }
+#poker-board[data-landscape] .hand-card + .hand-card { margin-left: calc(24px - var(--poker-card-width)); }
+#poker-board[data-landscape] .player-actions { grid-area: actions; max-width: min(190px, 29cqw); }
+#poker-board[data-landscape] .player-actions .button { min-height: 38px; }
+
+/* 可用高度较小时，南北出牌靠近头像，给手牌和操作留出空间。 */
+@container (max-height: 420px) {
+  #poker-board[data-landscape] .table-stage {
+    grid-template-areas:
+      ". . north north-play north-play"
+      "west west-play caption east-play east"
+      "south-play south-play south . .";
+    min-height: 45cqh;
+  }
+  #poker-board[data-landscape] .table-play-north { align-items: flex-start; }
+  #poker-board[data-landscape] .table-play-south { align-items: flex-end; }
+}

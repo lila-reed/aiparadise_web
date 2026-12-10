@@ -526,17 +526,26 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
   .game-controls { grid-row: 3; }
 }
 
-/* 窄屏将玩家状态排在牌面上方，手牌保留独立横向滑动。 */
+/* 窄屏仍按方位排座，为东西两家的出牌各留一行。 */
 .poker-page[data-compact-game] .table-stage {
-  --poker-card-width: clamp(34px, 9vw, 46px);
+  --poker-card-width: clamp(30px, 8.4vw, 46px);
   --poker-card-height: calc(var(--poker-card-width) * 7 / 5);
   display: grid;
-  align-content: center;
+  grid-template-areas:
+    "bottom bottom bottom"
+    "caption caption caption"
+    ". north north-play"
+    "west west-play west-play"
+    "east-play east-play east"
+    "south-play south .";
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px 6px;
   min-height: 0;
   padding: 7px 8px;
 }
-.poker-page[data-compact-game] .table-felt { inset: 44px 14px 8px; border-width: 6px; }
-.poker-page[data-compact-game] .table-turn {
+.poker-page[data-compact-game] .table-felt { inset: 18px 14px; border-width: 6px; }
+.poker-page .table-turn {
   margin: 0;
   padding: 4px 8px;
   color: var(--gold);
@@ -546,18 +555,13 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
   text-align: center;
   overflow-wrap: anywhere;
 }
-.poker-page[data-compact-game] .table-seats {
-  position: static;
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-}
+.poker-page[data-compact-game] :is(.table-seats, .table-cards) { display: contents; }
 .poker-page[data-compact-game] .seat {
   position: static;
-  flex: 1 1 0;
+  justify-self: center;
   align-content: start;
   gap: 2px;
-  width: auto;
+  width: min(100%, 78px);
   min-width: 0;
   padding: 4px 2px;
   border: 1px solid var(--edge);
@@ -565,6 +569,10 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
   background: #122019;
   transform: none;
 }
+.poker-page[data-compact-game] .seat-north { grid-area: north; }
+.poker-page[data-compact-game] .seat-west { grid-area: west; }
+.poker-page[data-compact-game] .seat-east { grid-area: east; }
+.poker-page[data-compact-game] .seat-south { grid-area: south; }
 .poker-page[data-compact-game] .seat-active { border-color: var(--gold); background: #322a1c; }
 .poker-page[data-compact-game] .seat .avatar { width: 27px; height: 27px; border-radius: 7px; font-size: 13px; }
 .poker-page[data-compact-game] .seat-active .avatar { outline: none; }
@@ -575,27 +583,29 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
 .poker-page[data-compact-game] .seat-detail { line-height: 1.2; overflow-wrap: anywhere; }
 .poker-page[data-compact-game] .seat-state { color: var(--gold); font-size: 10px; line-height: 1.2; }
 
-.poker-page[data-compact-game] .table-cards {
-  position: static;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: center;
-  gap: 5px 10px;
-  min-height: clamp(114px, 18svh, 180px);
-  padding: 7px 10px 3px;
-}
 .poker-page[data-compact-game] :is(.table-center, .table-play, .bottom-cards) {
   position: static;
   width: auto;
   max-width: 100%;
   transform: none;
 }
-.poker-page[data-compact-game] :is(.table-center, .bottom-cards, .table-play:only-child) { grid-column: 1 / -1; }
-.poker-page[data-compact-game] .table-play { gap: 1px; align-items: center; padding-bottom: 0; }
-.poker-page[data-compact-game] .table-play-label { display: flex; align-items: baseline; gap: 5px; max-width: 100%; }
-.poker-page[data-compact-game] .table-play-name { overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.poker-page[data-compact-game] .table-center { grid-area: caption; }
+.poker-page[data-compact-game] .table-center:has(.idle-cards) { grid-area: west-play-start / north-start / east-play-end / north-end; }
+.poker-page[data-compact-game] .table-play {
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  padding-bottom: 0;
+}
+.poker-page[data-compact-game] .table-play-north { grid-area: north-play; }
+.poker-page[data-compact-game] .table-play-west { grid-area: west-play; }
+.poker-page[data-compact-game] .table-play-east { grid-area: east-play; align-items: flex-end; }
+.poker-page[data-compact-game] .table-play-south { grid-area: south-play; align-items: flex-end; }
+.poker-page[data-compact-game] .table-play-faces .card-face + .card-face {
+  margin-left: calc(20px - var(--poker-card-width));
+}
 .poker-page[data-compact-game] .table-play-east .table-play-row { direction: ltr; }
-.poker-page[data-compact-game] .bottom-cards { grid-row: 1; justify-content: center; }
+.poker-page[data-compact-game] .bottom-cards { grid-area: bottom; justify-content: center; }
 .poker-page[data-compact-game] .idle-cards { padding-block: 3px 5px; }
 .poker-page[data-compact-game] .idle-cards .card-face { width: var(--poker-card-width); }
 .poker-page[data-compact-game] .huolong-bottom {
@@ -622,16 +632,19 @@ legend { margin-bottom: 9px; padding: 0; color: var(--muted); font-size: 12px; f
   margin-left: calc(31px - var(--poker-card-width));
 }
 .poker-page[data-compact-game] .card-index { font-size: 11px; }
-.poker-page[data-compact-game] [data-mode="huolong"] .hand-cards {
-  flex-wrap: nowrap;
-  padding: 4px 2px;
-  overflow: auto hidden;
-}
-.poker-page[data-compact-game] .huolong-hand-group { flex: none; max-width: none; }
-.poker-page[data-compact-game] .huolong-hand-row { overflow: visible; }
-
 @media (max-height: 640px) {
-  .poker-page[data-compact-game] .table-cards { min-height: 78px; }
+  .poker-page[data-compact-game] .seat {
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+  }
+  .poker-page[data-compact-game] .seat > :is(.avatar, .seat-portrait) {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    justify-self: center;
+  }
+  .poker-page[data-compact-game] .seat :is(.seat-label, .seat-detail, .seat-state) { grid-column: 2; }
+  .poker-page[data-compact-game] .seat .avatar { width: 23px; height: 23px; }
   .poker-page[data-compact-game] .huolong-bottom { --poker-card-width: 28px; }
   .poker-page[data-compact-game] .huolong-bottom-row:has(.huolong-bottom-back) { display: none; }
 }

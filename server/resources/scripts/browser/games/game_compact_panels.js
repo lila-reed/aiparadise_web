@@ -1,9 +1,28 @@
 /** 窄屏或中等宽度的触屏设备使用收纳面板。 */
 const COMPACT_VIEW = "(max-width: 760px), (max-width: 960px) and (pointer: coarse)";
 
-/** 用原生弹出层切换面板，保留原来的表单、事件和桌面布局。 */
-function initializeCompactPanels() {
+/**
+ * 登录后显示游戏，并在窄屏展开指定的初始面板。
+ * @param {string} initialPanelId 首次展开的面板 ID，默认打开对局控制。
+ */
+export function initializeGamePanels(initialPanelId = "game-controls") {
   const layout = document.querySelector(".game-layout");
+  const controls = document.getElementById("game-controls");
+  const reopen = document.createElement("button");
+  reopen.className = "button game-controls-reopen";
+  reopen.type = "button";
+  reopen.textContent = "展开对局控制";
+  reopen.setAttribute("aria-controls", controls.id);
+  reopen.addEventListener("click", () => {
+    layout.removeAttribute("data-controls-collapsed");
+    controls.focus({ preventScroll: true });
+  });
+  controls.tabIndex = -1;
+  controls.after(reopen);
+  layout.parentElement.hidden = false;
+
+  if (typeof HTMLElement.prototype.showPopover !== "function") return;
+
   const viewport = matchMedia(COMPACT_VIEW);
   const panels = [...layout.querySelectorAll(".game-panel-nav button")].map((trigger) => {
     const panel = document.getElementById(trigger.getAttribute("popovertarget"));
@@ -36,6 +55,15 @@ function initializeCompactPanels() {
   }, true);
   viewport.addEventListener("change", updateLayout);
   updateLayout();
+  if (viewport.matches) layout.querySelector(`.game-panel-nav [popovertarget="${initialPanelId}"]`).click();
 }
 
-if (typeof HTMLElement.prototype.showPopover === "function") initializeCompactPanels();
+/** 开局成功后收起对局控制，保留用于回放等操作的重新展开入口。 */
+export function collapseGameControls() {
+  const controls = document.getElementById("game-controls");
+  const compact = controls.hasAttribute("popover");
+  const focused = controls.contains(document.activeElement);
+  if (compact && controls.matches(":popover-open")) controls.hidePopover();
+  controls.parentElement.setAttribute("data-controls-collapsed", "");
+  if (!compact && focused) controls.nextElementSibling.focus({ preventScroll: true });
+}

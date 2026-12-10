@@ -56,4 +56,33 @@ async function initializeUserBar() {
   }
 }
 
-export { initializeUserBar, renderUserBar };
+/** 加载必需的登录会话，验证失败时进入登录页。 */
+async function loadRequiredUser() {
+  let user;
+  try {
+    user = await verifyLogin({ notifyExpired: false });
+  } catch {
+    // 当前会话无法验证，交由登录页处理。
+  }
+  if (!user?.valid) {
+    window.location.replace(LOGIN_PAGE_PATH);
+    return null;
+  }
+  renderUserBar(user);
+  return user;
+}
+
+/** 从浏览器历史恢复页面时重新校验，账号变更则重新初始化游戏。 */
+async function requireUserBar() {
+  const user = await loadRequiredUser();
+  if (user) {
+    window.addEventListener("pageshow", async (event) => {
+      if (!event.persisted) return;
+      const restored = await loadRequiredUser();
+      if (restored && restored.userId !== user.userId) window.location.reload();
+    });
+  }
+  return user;
+}
+
+export { initializeUserBar, renderUserBar, requireUserBar };

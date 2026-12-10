@@ -1,4 +1,5 @@
-import { initializeUserBar } from "../../auth/user-bar.js";
+import { requireUserBar } from "../../auth/user-bar.js";
+import { initializeGamePanels } from "../game_compact_panels.js";
 import { InteractionPageInput } from "./interaction_input.js";
 import { InteractionOnline } from "./interaction_online.js";
 import { InteractionPageOutput } from "./interaction_output.js";
@@ -16,7 +17,9 @@ const input = new InteractionPageInput({
 
 output = new InteractionPageOutput(online, input);
 
-input.bindControls();
-output.initialize();
-void initializeUserBar();
-online.connect();
+if (await requireUserBar()) {
+  input.bindControls();
+  output.initialize();
+  initializeGamePanels("game-settings");
+  online.connect();
+}

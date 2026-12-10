@@ -1,4 +1,10 @@
-.game-panel-nav, .game-panel-close, .compact-only { display: none; }
+.game-panel-nav, .game-panel-close, .game-controls-reopen, .compact-only { display: none; }
+.game-layout[data-controls-collapsed] .game-controls:not([popover]) { display: none; }
+main:not([data-compact-game]) .game-layout[data-controls-collapsed] .game-controls-reopen {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  justify-self: center;
+}
 .board-error {
   margin: 0;
   padding: 6px 12px;

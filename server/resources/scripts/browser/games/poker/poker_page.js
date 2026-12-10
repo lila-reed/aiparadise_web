@@ -6,11 +6,12 @@ import {
   HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
 } from "../../../common/games/poker/huolong/index.js";
 import { POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
-import { verifyLogin } from "../../auth/session.js";
-import { renderUserBar } from "../../auth/user-bar.js";
+import { requireUserBar } from "../../auth/user-bar.js";
+import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
 import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
 import { declarationWindow, describeHuolongTurn, huolongSelection } from "./poker_huolong.js";
+import { initializePokerLandscape } from "./poker_landscape.js";
 import { PokerOnline } from "./poker_online.js";
 import { getCombinationLabel, renderPokerView } from "./poker_view.js";
 
@@ -219,21 +220,6 @@ function leaveRoom({ message, dataset }) {
   showError(message ?? null);
 }
 
-/** 从共享登录会话同步公共顶栏和南位的本地玩家选项。 */
-async function initializeAccount() {
-  renderUserBar();
-  try {
-    const account = await verifyLogin();
-    if (!account.valid) return;
-    localUser = account;
-    renderUserBar(account);
-    if (!session) renderSettings();
-    refresh();
-  } catch {
-    // 会话暂时不可用时维持访客的机器人座位。
-  }
-}
-
 /** 清除动作错误或用可读文字显示错误。 */
 function showError(error = null) {
   const message = byId("poker-error");
@@ -257,6 +243,8 @@ function showSession(next) {
   lastInteraction = "";
   if (next?.replay) {
     replayViewer.replaceChildren(new Option("旁观", ""), ...next.seats.map((seat) => new Option(seat.name, seat.id)));
+  } else if (next) {
+    collapseGameControls();
   }
   if (!next) renderSettings();
   showError();
@@ -831,7 +819,12 @@ for (let count = HUOLONG_MIN_DECK_COUNT; count <= HUOLONG_MAX_DECK_COUNT; count 
   huolongDecks.add(new Option(`${count} 副`, String(count)));
 }
 huolongDecks.value = String(HUOLONG_DEFAULT_DECK_COUNT);
-renderSettings();
-refresh();
-void initializeAccount();
-online.connect();
+localUser = await requireUserBar();
+if (localUser) {
+  settings.elements.namedItem("poker-mode").value = MODE.Huolong;
+  renderSettings();
+  refresh();
+  initializeGamePanels();
+  initializePokerLandscape();
+  online.connect();
+}

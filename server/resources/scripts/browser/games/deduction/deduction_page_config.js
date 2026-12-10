@@ -1,23 +1,24 @@
 import { DEDUCTION_SPEAK } from "../../../common/games/deduction/index.js";
 import {
   AVALON_DEFAULT_PLAYERS, AVALON_MAX_PLAYERS, AVALON_MIN_PLAYERS,
-  AvalonDecisionType, AvalonFaction, AvalonGame, AvalonGameInput, AvalonGameOutput, AvalonPhase, AvalonRole, AvalonSpeechTopic,
+  AvalonDecisionType, AvalonFaction, AvalonGame, AvalonGameInput, AvalonPhase, AvalonRole, AvalonSpeechTopic,
 } from "../../../common/games/deduction/avalon/index.js";
 import { createAvalonDeck, getAvalonFaction } from "../../../common/games/deduction/avalon/avalon_rules.js";
 import {
   WEREWOLF_DEFAULT_PLAYERS, WEREWOLF_MAX_PLAYERS, WEREWOLF_MIN_PLAYERS,
-  WerewolfDecisionType, WerewolfElimination, WerewolfFaction, WerewolfGame, WerewolfGameInput, WerewolfGameOutput,
+  WerewolfDecisionType, WerewolfElimination, WerewolfFaction, WerewolfGame, WerewolfGameInput,
   WerewolfPhase, WerewolfRole, WerewolfSpeechTopic,
 } from "../../../common/games/deduction/werewolf/index.js";
 import { createWerewolfDeck, getWerewolfFaction } from "../../../common/games/deduction/werewolf/werewolf_rules.js";
 
 /** 页面可选择的玩法。 */
-export const MODE = Object.freeze({ Werewolf: "werewolf", Avalon: "avalon" });
+export { DEDUCTION_MODE as MODE } from "../../../common/games/deduction/deduction_online_protocol.js";
+import { DEDUCTION_MODE as MODE } from "../../../common/games/deduction/deduction_online_protocol.js";
 
 /** 玩法模块、人数范围及规则简介。 */
 export const MODES = Object.freeze({
   [MODE.Werewolf]: {
-    title: "狼人杀", mark: "☾", Game: WerewolfGame, Input: WerewolfGameInput, Output: WerewolfGameOutput,
+    title: "狼人杀", mark: "☾", Game: WerewolfGame, Input: WerewolfGameInput,
     min: WEREWOLF_MIN_PLAYERS, max: WEREWOLF_MAX_PLAYERS, defaultCount: WEREWOLF_DEFAULT_PLAYERS,
     buildDeck: createWerewolfDeck, getFaction: getWerewolfFaction, factions: [WerewolfFaction.Village, WerewolfFaction.Wolves],
     phases: {
@@ -26,7 +27,7 @@ export const MODES = Object.freeze({
     },
   },
   [MODE.Avalon]: {
-    title: "阿瓦隆", mark: "♜", Game: AvalonGame, Input: AvalonGameInput, Output: AvalonGameOutput,
+    title: "阿瓦隆", mark: "♜", Game: AvalonGame, Input: AvalonGameInput,
     min: AVALON_MIN_PLAYERS, max: AVALON_MAX_PLAYERS, defaultCount: AVALON_DEFAULT_PLAYERS,
     buildDeck: createAvalonDeck, getFaction: getAvalonFaction, factions: [AvalonFaction.Good, AvalonFaction.Evil],
     phases: {
@@ -71,10 +72,6 @@ export const REQUEST_LABEL = Object.freeze({
   [AvalonDecisionType.TeamVote]: "进行组队表决", [AvalonDecisionType.QuestVote]: "提交任务票", [AvalonDecisionType.Assassinate]: "选择刺杀目标",
 });
 
-/** 夜间同一轮中可并行提交的行动按固定职位顺序提示。 */
-export const NIGHT_REQUEST_ORDER = Object.freeze([
-  DEDUCTION_SPEAK, WerewolfDecisionType.WolfVote, WerewolfDecisionType.Guard, WerewolfDecisionType.Inspect, WerewolfDecisionType.Witch,
-]);
 
 /** 公开可见的夜间职位提示。 */
 const NIGHT_ACTOR_LABEL = Object.freeze({
@@ -111,19 +108,5 @@ export function isOptionalEvil(role) {
   return role !== AvalonRole.Percival;
 }
 
-/**
- * @param {number} count 玩家数。
- * @returns {string[]} 新对局的稳定座位标识。
- */
-export function createPlayerIds(count) {
-  return Array.from({ length: count }, (_, index) => `player-${index + 1}`);
-}
-
-/**
- * @param {string} mode 当前玩法。
- * @param {object} state 当前公开快照。
- * @returns {boolean} 是否须从其他座位隐藏待行动者。
- */
-export function isPrivatePhase(mode, state) {
-  return mode === MODE.Werewolf ? state.phase === WerewolfPhase.Night : state.phase === AvalonPhase.Assassination;
-}
+/** 按房间协议创建玩法预览的座位标识。 */
+export { deductionPlayerIds as createPlayerIds } from "../../../common/games/deduction/deduction_online_protocol.js";

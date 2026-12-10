@@ -3,11 +3,14 @@ const COMPACT_VIEW = "(max-width: 760px), (max-width: 960px) and (pointer: coars
 
 /**
  * 登录后显示游戏，并在窄屏展开指定的初始面板。
- * @param {string} initialPanelId 首次展开的面板 ID，默认打开对局控制。
+ * @param {string|null} initialPanelId 首次展开的面板 ID，传 null 时保持收起。
+ * @param {boolean} [mergeControls] 在移动布局中把对局控制放入房间设置。
+ * @returns {(() => void)|undefined} 全屏布局改变后用于同步侧边栏的函数。
  */
-export function initializeGamePanels(initialPanelId = "game-controls") {
+export function initializeGamePanels(initialPanelId = "game-controls", mergeControls = false) {
   const layout = document.querySelector(".game-layout");
   const controls = document.getElementById("game-controls");
+  const settings = document.getElementById("game-settings");
   const reopen = document.createElement("button");
   reopen.className = "button game-controls-reopen";
   reopen.type = "button";
@@ -23,7 +26,7 @@ export function initializeGamePanels(initialPanelId = "game-controls") {
 
   if (typeof HTMLElement.prototype.showPopover !== "function") return;
 
-  const viewport = matchMedia(COMPACT_VIEW);
+  const viewport = matchMedia(mergeControls ? "(max-width: 760px), (pointer: coarse)" : COMPACT_VIEW);
   const panels = [...layout.querySelectorAll(".game-panel-nav button")].map((trigger) => {
     const panel = document.getElementById(trigger.getAttribute("popovertarget"));
     const close = document.createElement("button");
@@ -41,13 +44,16 @@ export function initializeGamePanels(initialPanelId = "game-controls") {
   /** 窗口或设备方向变化时恢复适合当前宽度的布局。 */
   function updateLayout() {
     layout.parentElement.toggleAttribute("data-compact-game", viewport.matches);
+    const overlay = viewport.matches || layout.parentElement.hasAttribute("data-landscape");
+    const embedded = mergeControls && viewport.matches;
     for (const panel of panels) {
-      if (viewport.matches) panel.setAttribute("popover", "auto");
+      if (overlay && !(embedded && panel === controls)) panel.setAttribute("popover", "auto");
       else panel.removeAttribute("popover");
     }
+    if (embedded && controls.parentElement !== settings) settings.append(controls);
+    else if (!embedded && controls.parentElement === settings) reopen.before(controls);
   }
 
-  const settings = document.getElementById("game-settings");
   settings.addEventListener("invalid", () => {
     if (settings.hasAttribute("popover") && !settings.matches(":popover-open")) {
       settings.showPopover();
@@ -55,15 +61,19 @@ export function initializeGamePanels(initialPanelId = "game-controls") {
   }, true);
   viewport.addEventListener("change", updateLayout);
   updateLayout();
-  if (viewport.matches) layout.querySelector(`.game-panel-nav [popovertarget="${initialPanelId}"]`).click();
+  if (viewport.matches && initialPanelId) {
+    layout.querySelector(`.game-panel-nav [popovertarget="${initialPanelId}"]`).click();
+  }
+  return updateLayout;
 }
 
 /** 开局成功后收起对局控制，保留用于回放等操作的重新展开入口。 */
 export function collapseGameControls() {
   const controls = document.getElementById("game-controls");
-  const compact = controls.hasAttribute("popover");
+  const layout = controls.closest(".game-layout");
+  const panel = controls.closest("[popover]");
   const focused = controls.contains(document.activeElement);
-  if (compact && controls.matches(":popover-open")) controls.hidePopover();
-  controls.parentElement.setAttribute("data-controls-collapsed", "");
-  if (!compact && focused) controls.nextElementSibling.focus({ preventScroll: true });
+  if (panel?.matches(":popover-open")) panel.hidePopover();
+  layout.setAttribute("data-controls-collapsed", "");
+  if (!panel && focused) layout.querySelector(".game-controls-reopen").focus({ preventScroll: true });
 }

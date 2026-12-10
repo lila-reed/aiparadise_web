@@ -151,6 +151,7 @@ test("栽王按座位换回庄家原牌，同点副牌可以选择，扣底和�
   assert.deepEqual(game.getState().bottomCards, []);
   assert.deepEqual(game.getState(0).self.bottomCards, bottom);
   const beforeCheck = game.getState(1);
+  assert.equal(beforeCheck.self.initialTrumpCount, null);
   assert.equal(game.canPlantJokers(2, ["joker_black:2"]), false);
   assert.equal(game.canPlantJokers(1, ["joker_red:2"]), true);
   assert.equal(game.canPlantJokers(1, ["hearts_4:1"]), false);
@@ -178,6 +179,14 @@ test("栽王按座位换回庄家原牌，同点副牌可以选择，扣底和�
   assert.ok(state.players.every(({ handSize }) => handSize === 26));
   const actual = SEATS.flatMap((playerId) => game.getState(playerId).self.hand).concat(state.bottomCards);
   assert.deepEqual(new Set(actual), new Set(deck));
+  const initial = SEATS.map((id) => game.getState(id).self.trumpCount);
+  assert.deepEqual(SEATS.map((id) => game.getState(id).self.initialTrumpCount), initial);
+  game.playCards(0, ["joker_red:1"]);
+  assert.equal(game.getState(0).self.trumpCount, initial[0] - 1);
+  assert.equal(game.getState(0).self.initialTrumpCount, initial[0]);
+  const replay = HuolongGame.createReplay(game.exportReplayDataset());
+  while (replay.advanceReplay()) {}
+  assert.equal(replay.getState(0).self.initialTrumpCount, initial[0]);
 });
 
 test("攉龙跟牌用有效花色，混牌无法取胜，杀牌能赢且同牌先出者优先", () => {
@@ -407,35 +416,58 @@ test("攉龙机器人在副牌花色所剩不多时提防杀牌", () => {
   assert.deepEqual(bot.choosePlay(state), ["hearts_4:1"]);
 });
 
-test("攉龙机器人首引优先稳收副牌，其次按常主规则的平均主牌数选择调主或大副牌", () => {
+test("攉龙机器人主牌比当前均值多至少四张时才按优势主动调主", () => {
   const bot = new HuolongGameBotExample();
   const trumps = [
-    "spades_5:1", "spades_6:1", "spades_6:2", "spades_7:1", "spades_8:1",
-    "spades_9:1", "spades_k:1", "clubs_3:1", "spades_3:1", "joker_red:1",
+    "spades_2:1", "spades_4:1", "spades_5:1", "spades_6:1", "spades_7:1",
+    "spades_8:1", "spades_9:1", "spades_10:1", "spades_j:1", "spades_q:1",
+    "spades_k:1", "joker_red:1", "spades_a:1", "clubs_3:1", "diamonds_3:1", "hearts_3:1",
   ];
-  const side = ["hearts_k:1", "hearts_k:2", "hearts_a:1"];
-  assert.deepEqual(bot.choosePlay(makeBotView([...trumps, ...side])), ["spades_k:1"]);
-  const allTrumpPoints = [
-    "spades_5:1", "spades_5:2", "spades_10:1", "spades_10:2", "spades_k:1", "spades_k:2",
-    "spades_6:1", "spades_6:2", "spades_7:1", "joker_red:1",
-  ];
-  assert.deepEqual(bot.choosePlay(makeBotView([...allTrumpPoints, ...side])), ["spades_6:1"]);
-  assert.deepEqual(bot.choosePlay(makeBotView([...trumps, ...side], [], 0, true)), side.slice(0, 2));
-  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(1), ...side])), side.slice(0, 2));
-  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(1), "hearts_a:1", "clubs_4:1"])), ["hearts_a:1"]);
+  const side = "hearts_a:1";
+  // 两副牌且关闭常主 2 时，开局每家平均九张主牌。
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(0, 12), side])), [side]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(0, 13), side])), ["spades_2:1"]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(0, 14), side])), ["spades_2:1"]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(0, 15), side])), ["joker_red:1"]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps, side])), ["joker_red:1"]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...trumps.slice(0, 13), side], [], 0, true)), [side]);
+});
 
-  const state = makeBotView([...trumps, "hearts_a:1"]);
-  state.completedTricks = [{
-    plays: [
-      { playerId: SEATS[0], cardIds: ["spades_8:2"] },
-      { playerId: SEATS[1], cardIds: ["clubs_4:1"] },
-      { playerId: SEATS[2], cardIds: ["spades_9:2"] },
-      { playerId: SEATS[3], cardIds: ["diamonds_7:1"] },
-    ],
-    winnerId: SEATS[2],
-    points: 0,
-  }];
-  assert.deepEqual(bot.choosePlay(state), ["hearts_a:1"]);
+test("攉龙机器人没有高把握副牌时，在剩余均值减一的门槛上首引最小非分单主", () => {
+  const bot = new HuolongGameBotExample();
+  const trumps = [
+    "spades_5:1", "spades_6:1", "spades_8:1", "spades_10:1",
+    "spades_q:1", "clubs_3:1", "joker_black:1", "joker_red:1",
+  ];
+  const side = "hearts_4:1";
+  const nearAverage = makeBotView([...trumps, side]);
+  const belowAverage = makeBotView([...trumps.slice(0, 7), side]);
+  assert.deepEqual(bot.choosePlay(nearAverage), ["spades_6:1"]);
+  assert.deepEqual(bot.choosePlay(belowAverage), [side]);
+
+  // 公开出过四张主，剩余均值从九降到八。
+  const trump = { suit: PokerSuit.Spades, rank: PokerRank.Three, constantTrumpTwo: false };
+  const highSide = makeBotView([...trumps, "hearts_a:1"]);
+  assert.deepEqual(bot.choosePlay(highSide), ["hearts_a:1"]);
+  highSide.completedTricks = [resolveHuolongTrick(
+    ["hearts_7:1", "diamonds_4:1", "hearts_8:1", "hearts_9:1"].map((id, seat) => ({
+      playerId: SEATS[seat], cardIds: [id],
+    })), trump,
+  )];
+  assert.deepEqual(bot.choosePlay(highSide), ["spades_6:1"]);
+
+  belowAverage.completedTricks = [resolveHuolongTrick(
+    ["spades_4:1", "spades_4:2", "spades_7:1", "spades_7:2"].map((id, seat) => ({
+      playerId: SEATS[seat], cardIds: [id],
+    })), trump,
+  )];
+  assert.deepEqual(bot.choosePlay(belowAverage), ["spades_6:1"]);
+
+  const pointTrumps = ["spades_5:1", "spades_5:2", "spades_10:1", "spades_10:2", "spades_k:1", "spades_k:2"];
+  const noFreeTrump = makeBotView([...pointTrumps, side]);
+  noFreeTrump.completedTricks = belowAverage.completedTricks;
+  noFreeTrump.self.bottomCards = ["spades_j:1", "spades_j:2", "spades_9:1", "spades_9:2"];
+  assert.deepEqual(bot.choosePlay(noFreeTrump), [side]);
 });
 
 test("攉龙机器人无主牌优势时保留副牌首引，拦分也不会改出主牌", () => {
@@ -447,11 +479,11 @@ test("攉龙机器人无主牌优势时保留副牌首引，拦分也不会改�
     "spades_2:1", "spades_2:2", "spades_4:1", "spades_4:2", "spades_5:1",
     "spades_5:2", "spades_6:1", "spades_6:2", "spades_7:1", "spades_7:2",
   ];
-  assert.deepEqual(bot.choosePlay(makeBotView([...lowTrumps, "hearts_k:1", "hearts_k:2"])), ["hearts_k:1", "hearts_k:2"]);
+  assert.deepEqual(bot.choosePlay(makeBotView([...lowTrumps, "hearts_a:1", "hearts_k:1", "hearts_k:2"])), ["hearts_k:1", "hearts_k:2"]);
   assert.deepEqual(bot.choosePlay(makeBotView(["spades_5:1", "spades_4:1"])), ["spades_4:1"]);
 });
 
-test("攉龙机器人在队友连续三墩领主后接力调主，副牌首引结束这段配合", () => {
+test("攉龙机器人只响应队友最近连续三墩领主的信号", () => {
   const bot = new HuolongGameBotExample();
   const trump = { suit: PokerSuit.Spades, rank: PokerRank.Three, constantTrumpTwo: false };
   /** 按座位和首引顺序生成一墩公开记录。 */
@@ -469,17 +501,18 @@ test("攉龙机器人在队友连续三墩领主后接力调主，副牌首引�
   state.completedTricks = [makeTrick(first, 1), second, third];
   assert.deepEqual(bot.choosePlay(state), sidePair);
   state.completedTricks = [makeTrick(first), second, third];
-  assert.deepEqual(bot.choosePlay(state), ["spades_6:2"]);
+  assert.deepEqual(bot.choosePlay(state), ["spades_k:1"]);
+
+  const withPair = makeBotView([...hand, "spades_k:2"], [], 2);
+  withPair.completedTricks = state.completedTricks.slice();
+  assert.deepEqual(bot.choosePlay(withPair), ["spades_k:1", "spades_k:2"]);
 
   const continued = makeTrick(["spades_9:2", "spades_8:1", "spades_j:1", "hearts_4:1"], 2);
   state.completedTricks.push(continued);
-  assert.deepEqual(bot.choosePlay(state), ["spades_6:2"]);
+  assert.deepEqual(bot.choosePlay(state), sidePair);
 
-  const onlyScoringTrumps = makeBotView(hand.filter((id) => id !== "spades_6:2"), [], 2);
-  onlyScoringTrumps.completedTricks = state.completedTricks;
-  assert.deepEqual(bot.choosePlay(onlyScoringTrumps), ["spades_5:1"]);
   const noTrumps = makeBotView(["hearts_a:1", ...sidePair], [], 2);
-  noTrumps.completedTricks = state.completedTricks;
+  noTrumps.completedTricks = state.completedTricks.slice(0, 3);
   assert.deepEqual(bot.choosePlay(noTrumps), sidePair);
 
   state.completedTricks.push(makeTrick(["hearts_2:1", "hearts_5:1", "hearts_q:1", "hearts_7:2"], 2));
@@ -531,7 +564,7 @@ test("攉龙机器人为调主会杀无分墩，分线难追时优先保存大�
   assert.deepEqual(bot.choosePlay(losing), ["clubs_4:1"]);
   const losingLead = makeBotView(manyTrumps, [], 3);
   losingLead.teams[0].score = 110;
-  assert.deepEqual(bot.choosePlay(losingLead), ["clubs_4:1"]);
+  assert.deepEqual(bot.choosePlay(losingLead), ["spades_4:1"]);
 
   const winningOpportunity = makeBotView(["joker_red:1", "clubs_4:1"], [
     { playerId: SEATS[0], cardIds: ["hearts_5:1"] }, ...trick.slice(1),

@@ -17,6 +17,7 @@ $packages = @(
     @('esbuild',''),
     @('process',''),
     @('pm2',''),
+    @('md5',''),
     @('winston',''),
     @('brew',''),
     @('math',''),

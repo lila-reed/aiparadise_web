@@ -95,28 +95,58 @@
           <div class="board-meta">
             <header class="board-heading">
               <div><span class="table-suit" id="table-suit" aria-hidden="true">♦</span><h2 id="table-title">攉龙</h2></div>
+              <nav class="landscape-actions" aria-label="横屏对局操作">
+                <button class="button" type="button" popovertarget="game-settings">房间与设置</button>
+                <button class="button" type="button" popovertarget="game-info">对局状态</button>
+                <button class="button" type="button" popovertarget="game-controls">对局控制</button>
+                <button id="landscape-match-history" class="button" type="button" aria-haspopup="dialog" aria-controls="match-history-dialog">对局历史</button>
+                <button id="landscape-play-history" class="button" type="button" aria-haspopup="dialog" aria-controls="play-history-dialog">出牌历史</button>
+                <button id="landscape-start-game" class="button button-primary" type="submit" form="poker-settings">开始游戏</button>
+                <button id="landscape-leave-room" class="button" type="button" hidden>退出房间</button>
+              </nav>
               <p id="table-status" class="table-status" role="status"></p>
+              <div class="landscape-device-status" role="group" aria-label="设备状态">
+                <span id="poker-battery-status" role="img" aria-label="正在检测电量">
+                  <svg class="landscape-battery-icon" aria-hidden="true" hidden><use></use></svg>
+                  <span id="poker-battery-value">正在检测电量</span>
+                </span>
+                <time id="poker-local-time" title="本地时间"></time>
+                <span id="poker-network-status" role="status"></span>
+              </div>
               <button id="toggle-landscape" class="button landscape-button" type="button" aria-pressed="false">横屏模式</button>
             </header>
             <p id="poker-error" class="game-error board-error" role="alert" hidden></p>
-            <p id="table-turn" class="table-turn compact-only" role="status"></p>
+            <p id="table-turn" class="table-turn compact-only" role="status"><span id="table-turn-state"></span><span id="table-turn-caption"></span></p>
           </div>
-          <div id="table-stage" class="table-stage" aria-label="牌桌">
-            <div class="table-felt" aria-hidden="true"></div>
-            <div id="table-seats" class="table-seats"></div>
-            <div id="table-cards" class="table-cards"></div>
-          </div>
-          <div id="huolong-bottom" class="huolong-bottom" aria-label="攉龙底牌" hidden></div>
-          <section class="hand-panel" aria-labelledby="hand-title">
-            <div class="hand-heading">
-              <h3 id="hand-title">手牌</h3>
-              <span id="hand-count"></span>
-              <p id="hand-note" class="hand-note" role="status"></p>
-              <button id="toggle-autoplay" class="button autoplay-button" type="button" hidden>托管</button>
+          <div class="board-play-area">
+            <div class="board-play-content">
+              <div id="table-stage" class="table-stage" aria-label="牌桌">
+                <div class="table-felt" aria-hidden="true"></div>
+                <div id="table-seats" class="table-seats">
+                  <div id="viewer-seat" class="seat">
+                    <button id="toggle-autoplay" class="button autoplay-button" type="button" hidden>托管</button>
+                  </div>
+                </div>
+                <div id="table-cards" class="table-cards"></div>
+                <div class="table-summary">
+                  <dl id="summary-stats" aria-label="简要对局数据"></dl>
+                  <button id="open-huolong-bottom" class="button" type="button" aria-haspopup="dialog" aria-controls="huolong-bottom-dialog" disabled>底牌查看</button>
+                </div>
+                <div class="table-hand-info">
+                  <span id="hand-count"></span>
+                  <div id="huolong-hand-stats" hidden>
+                    <div id="huolong-trump-count"></div>
+                    <div id="huolong-average-trump-count"></div>
+                  </div>
+                  <p id="hand-note" class="hand-note" role="status"></p>
+                </div>
+              </div>
+              <section class="hand-panel" aria-label="手牌">
+                <div id="player-actions" class="player-actions"></div>
+                <div id="hand-cards" class="hand-cards card-stack" aria-label="当前视角的手牌"></div>
+              </section>
             </div>
-            <div id="hand-cards" class="hand-cards" aria-label="当前视角的手牌"></div>
-            <div id="player-actions" class="player-actions"></div>
-          </section>
+          </div>
         </section>
 
         <aside id="game-info" class="panel info-panel" aria-labelledby="info-title">
@@ -187,6 +217,14 @@
         </header>
         <div id="match-history-content" class="history-content"></div>
       </dialog>
+      <dialog id="huolong-bottom-dialog" class="history-dialog" aria-labelledby="huolong-bottom-title">
+        <header class="history-heading">
+          <h2 id="huolong-bottom-title">本局底牌</h2>
+          <form method="dialog"><button class="button" type="submit" autofocus>关闭</button></form>
+        </header>
+        <div id="huolong-bottom-details" class="history-content"></div>
+      </dialog>
+      <div id="hand-selection-box" aria-hidden="true" hidden></div>
     </main>
     <noscript>请启用 JavaScript 后开始游戏。</noscript>
   </body>

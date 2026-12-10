@@ -1,4 +1,4 @@
-import { createPokerDeck, getPokerCard, PokerJoker, PokerSuit } from "../../../common/games/poker/poker_cards.js";
+import { createPokerDeck, getPokerCard, PokerJoker, PokerRank, PokerSuit } from "../../../common/games/poker/poker_cards.js";
 import { HEARTS_TRICKS_PER_ROUND, HeartsPhase } from "../../../common/games/poker/hearts/index.js";
 import {
   getLandloadRank, LANDLOAD_PLAYER_COUNT, LandloadPhase, LandloadRole, LandloadSpring,
@@ -6,15 +6,23 @@ import {
 import {
   getHuolongCard, getHuolongPower, getHuolongSuit, HUOLONG_TRUMP_SUIT, HuolongPhase,
 } from "../../../common/games/poker/huolong/index.js";
-import { countHuolongPoints } from "../../../common/games/poker/huolong/huolong_rules.js";
-import { MODE, MODES, PLAYER_TYPE } from "./poker_page_config.js";
+import { LOCAL_POSITION, MODE, MODES, PLAYER_TYPE } from "./poker_page_config.js";
 import { formatHuolongRank, huolongTeamName } from "./poker_huolong.js";
 
 const IMAGE_ROOT = new URL("../../../../image/poker/", import.meta.url);
 const BACK_IMAGE = new URL("back.png", IMAGE_ROOT).href;
 const PREVIEW_CARDS = ["hearts_k", "spades_a", "diamonds_10"];
 const CARD_ORDER = new Map(createPokerDeck(true).map((card, index) => [card, index]));
-const DENSE_HAND_SIZE = 12;
+const AVERAGE_INITIAL_TRUMPS_PER_DECK = 5.25;
+const JOKER_RANKS = { [PokerJoker.Black]: PokerRank.Ace + 1, [PokerJoker.Red]: PokerRank.Ace + 2 };
+const HUOLONG_SUIT_ORDERS = {
+  [PokerSuit.Clubs]: [PokerSuit.Diamonds, PokerSuit.Spades, PokerSuit.Hearts],
+  [PokerSuit.Spades]: [PokerSuit.Diamonds, PokerSuit.Clubs, PokerSuit.Hearts],
+  [PokerSuit.Diamonds]: [PokerSuit.Clubs, PokerSuit.Hearts, PokerSuit.Spades],
+  [PokerSuit.Hearts]: [PokerSuit.Clubs, PokerSuit.Diamonds, PokerSuit.Spades],
+  [HUOLONG_TRUMP_SUIT]: [PokerSuit.Clubs, PokerSuit.Diamonds, PokerSuit.Spades, PokerSuit.Hearts],
+};
+const TABLE_COMPASS = ["south", "west", "north", "east"];
 const SUIT_LABELS = { clubs: "梅花", diamonds: "方块", hearts: "红桃", spades: "黑桃" };
 const SUIT_SYMBOLS = { clubs: "♣", diamonds: "♦", hearts: "♥", spades: "♠" };
 const PASS_LABELS = { left: "左传", right: "右传", across: "对传", hold: "不传" };
@@ -37,12 +45,43 @@ export function getCombinationLabel(type) {
 const byId = (id) => document.getElementById(id);
 const board = document.querySelector(".board-panel");
 const tableSeats = byId("table-seats");
+const viewerSeat = byId("viewer-seat");
+const autoplayButton = byId("toggle-autoplay");
 const tableCards = byId("table-cards");
 const handCards = byId("hand-cards");
 const playerActions = byId("player-actions");
-const huolongBottom = byId("huolong-bottom");
+const openHuolongBottom = byId("open-huolong-bottom");
+const huolongBottomDetails = byId("huolong-bottom-details");
 let renderedHand = "";
 let renderedBottom = "";
+
+/** 保持 DOM 中的牌序，将放不满的一行留在最上方。 */
+function foldCardStack(stack) {
+  if (!stack.childElementCount || !stack.clientWidth) return;
+  // 浏览器根据当前牌区宽度解析 auto-fill，返回每个可用列的实际尺寸。
+  const styles = getComputedStyle(stack);
+  const tracks = styles.gridTemplateColumns.split(" ");
+  const columns = tracks.length;
+  if (stack.childElementCount <= columns) {
+    const rowWidth = Number.parseFloat(getComputedStyle(stack.firstElementChild).width)
+      + (stack.childElementCount - 1) * Number.parseFloat(tracks[0]);
+    const offset = (stack.clientWidth - rowWidth) / 2 - Number.parseFloat(styles.paddingInlineStart);
+    stack.style.setProperty("--hand-row-offset", `${offset}px`);
+  } else {
+    stack.style.removeProperty("--hand-row-offset");
+  }
+  const firstRowSize = stack.childElementCount % columns;
+  const nextRow = firstRowSize ? stack.children[firstRowSize] : null;
+  const previous = stack.querySelector(".card-row-start");
+  if (previous === nextRow) return;
+  previous?.classList.remove("card-row-start");
+  nextRow?.classList.add("card-row-start");
+}
+
+const cardStackObserver = new ResizeObserver((entries) => {
+  for (const { target } of entries) foldCardStack(target);
+});
+cardStackObserver.observe(handCards);
 
 /**
  * 创建带有可选类名和文本的 DOM 元素。
@@ -62,13 +101,15 @@ export function getPokerCardLabel(cardId) {
   cardId = getHuolongCard(cardId)?.faceId ?? cardId;
   if (cardId === PokerJoker.Black || cardId === PokerJoker.Red) {
     const name = cardId === PokerJoker.Red ? "大王" : "小王";
-    return { text: name, name, red: cardId === PokerJoker.Red };
+    return { text: name, name, index: name[0], symbol: name[1], red: cardId === PokerJoker.Red };
   }
   const { suit } = getPokerCard(cardId);
   const index = cardId.slice(cardId.lastIndexOf("_") + 1).toUpperCase();
   return {
     text: `${index}${SUIT_SYMBOLS[suit]}`,
     name: `${SUIT_LABELS[suit]}${index}`,
+    index,
+    symbol: SUIT_SYMBOLS[suit],
     red: suit === PokerSuit.Hearts || suit === PokerSuit.Diamonds,
   };
 }
@@ -79,7 +120,7 @@ export function getPokerCardLabel(cardId) {
  * @param {boolean} [showIndex] 是否放大显示左上角的点数和花色。
  */
 function makeCard(cardId, showIndex = false) {
-  const { text, name, red } = getPokerCardLabel(cardId);
+  const { index, symbol, name, red } = getPokerCardLabel(cardId);
   const face = create("span", "card-face");
   face.setAttribute("role", "img");
   face.setAttribute("aria-label", name);
@@ -89,7 +130,9 @@ function makeCard(cardId, showIndex = false) {
   art.src = new URL((getHuolongCard(cardId) ?? getPokerCard(cardId)).imageFile, IMAGE_ROOT).href;
   face.append(art);
   if (showIndex) {
-    face.append(create("span", red ? "card-index card-index-red" : "card-index", text));
+    const label = create("span", red ? "card-index card-index-red" : "card-index");
+    label.append(create("span", "", index), create("span", "", symbol));
+    face.append(label);
   }
   return face;
 }
@@ -142,25 +185,34 @@ function renderSeats(mode, state, seats) {
     const passing = mode === MODE.Hearts && state?.phase === HeartsPhase.Passing;
     const acting = current || (passing && player && !player.hasPassed);
     const status = passing ? (player?.hasPassed ? "已提交" : "待换牌") : current ? "行动中" : "";
-    const node = create("div", `seat seat-${seat.position}${acting ? " seat-active" : ""}`);
+    const node = seat.landscapePosition === LOCAL_POSITION ? viewerSeat : create("div");
+    node.className = `seat seat-${seat.position}${acting ? " seat-active" : ""}`;
+    node.dataset.landscapePosition = seat.landscapePosition;
     const detail = seatDetail(mode, state, player, seat);
     const avatar = makeAvatar(seat);
     const portrait = mode === MODE.Huolong && player && state.roundNumber
       ? makeHuolongPortrait(avatar, player.score, state.dealerId === seat.id) : avatar;
     const name = create("strong", "seat-label", seat.name);
     name.title = seat.name;
-    node.append(portrait, name);
-    if (status) node.append(create("small", "seat-state compact-only", status));
-    if (detail) node.append(create("small", "seat-detail", detail));
+    const content = [portrait, name];
+    const statusLabel = create("small", "seat-state compact-only", status);
+    statusLabel.toggleAttribute("data-idle", !status);
+    content.push(statusLabel);
+    if (detail) content.push(create("small", "seat-detail", detail));
     if (player?.handSize) {
       const back = create("img", "seat-back");
       back.src = BACK_IMAGE;
       back.alt = "";
-      node.append(back);
+      content.push(back);
     }
+    if (node === viewerSeat) {
+      for (const child of [...node.children]) if (child !== autoplayButton) child.remove();
+    }
+    node.prepend(...content);
     return node;
   });
-  tableSeats.replaceChildren(...nodes);
+  for (const child of [...tableSeats.children]) if (child !== viewerSeat) child.remove();
+  tableSeats.append(...nodes.filter((node) => node !== viewerSeat));
 }
 
 /** 按自由首引划分斗地主每轮出牌和过牌。 */
@@ -178,6 +230,7 @@ export function groupLandloadPlays(history) {
 /** 在对应座位旁单排显示一手牌，或显示过牌提示。 */
 function makeSeatPlay(seat, cards, combination = null, current = false) {
   const group = create("div", `table-play table-play-${seat.position}`);
+  group.dataset.landscapePosition = seat.landscapePosition;
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", `${seat.name}${cards.length ? "出牌" : "过牌"}`);
   group.toggleAttribute("data-current", current);
@@ -199,15 +252,15 @@ function makeSeatPlay(seat, cards, combination = null, current = false) {
   return group;
 }
 
-/** 绘制准备牌面、吃墩牌面或斗地主出牌与底牌。 */
-function renderTable(mode, state, seats, nameFor, selected) {
+/** 绘制准备牌面、吃墩牌面和当前阶段放在桌上的底牌。 */
+function renderTable(mode, state, seats, nameFor, selected, bottom) {
   const center = create("div", "table-center");
   if (!state || state.phase === HeartsPhase.Ready) {
     const fan = create("div", "idle-cards");
     fan.append(...PREVIEW_CARDS.map((cardId) => makeCard(cardId)));
     center.append(fan, create("p", "table-caption", "等待开局"));
     tableCards.replaceChildren(center);
-    return;
+    return "等待开局";
   }
 
   const groups = [];
@@ -230,6 +283,13 @@ function renderTable(mode, state, seats, nameFor, selected) {
       else if (state.phase === HuolongPhase.PlantingJokers) caption = "依次询问栽王";
       else if (state.phase === HuolongPhase.TakingBottom) {
         caption = `已亮 ${state.pendingJokers.map((id) => getPokerCardLabel(id).name).join("、")} · 选回底牌`;
+      }
+      if (bottom && [HuolongPhase.ReturningBottom, HuolongPhase.PlantingJokers, HuolongPhase.TakingBottom].includes(state.phase)) {
+        const dealer = seats.find((seat) => seat.id === state.dealerId);
+        const group = create("div", `table-play table-play-${dealer.position} huolong-seat-bottom`);
+        group.dataset.landscapePosition = dealer.landscapePosition;
+        group.append(...bottom.map(makeBottomRow));
+        groups.push(group);
       }
     }
   } else {
@@ -266,44 +326,52 @@ function renderTable(mode, state, seats, nameFor, selected) {
     center.append(create("p", "table-caption", caption));
     tableCards.append(center);
   }
+  return caption;
 }
 
 /**
- * @param {string} mode 当前玩法。
- * @param {object|null} state 牌桌公开状态。
+ * @param {object|null} state 攉龙牌桌公开状态。
  * @param {object|null} privateState 当前视角的私有状态。
  * @param {Set<string>} selected 已选的牌。
  */
-function renderHuolongBottom(mode, state, privateState, selected) {
-  const hidden = mode !== MODE.Huolong || !state || [HuolongPhase.Ready, HuolongPhase.Redeal].includes(state.phase);
-  huolongBottom.hidden = hidden;
-  if (hidden) return;
-  const dealt = state.phase === HuolongPhase.ReturningBottom;
-  const cards = dealt ? state.dealtBottomCards : privateState?.self?.bottomCards ?? state.bottomCards;
-  const label = dealt ? "庄家收取的底牌" : state.phase === HuolongPhase.Drawing ? "预留底牌"
-    : state.bottomVisible ? "公开底牌" : cards.length ? "暗底 · 当前视角可见" : "暗底";
-  const key = JSON.stringify([label, cards, state.bottomSize, cards.filter((id) => selected.has(id))]);
-  if (key === renderedBottom) return;
-  const caption = create("span", "huolong-bottom-label", `${label} · ${state.bottomSize} 张`);
-  if (!dealt && cards.length) {
-    caption.append(" · ", create("strong", "huolong-card-meta", `共 ${countHuolongPoints(cards)} 分`));
-  }
+function getHuolongBottom(state, privateState, selected) {
+  if (!state?.dealtBottomCards.length) return null;
+  const returning = state.phase === HuolongPhase.ReturningBottom;
+  const isDealer = privateState?.self?.playerId === state.dealerId;
+  const returned = returning && isDealer ? [...selected] : privateState?.self?.bottomCards ?? state.bottomCards;
+  return [
+    { label: "庄家收取的底牌", cards: state.dealtBottomCards, size: state.bottomSize },
+    { label: returning ? "庄家待还底牌" : "庄家还回的底牌", cards: returned, size: state.bottomSize },
+  ];
+}
+
+/** 渲染一排底牌，未公开或未选满的位置用牌背补齐。 */
+function makeBottomRow({ label, cards, size }) {
+  const group = create("section", "huolong-bottom-line");
+  const caption = create("h3", "huolong-bottom-label", label);
   const row = create("div", "huolong-bottom-row");
-  if (cards.length) {
-    row.append(...cards.map((id) => {
-      const face = makeCard(id, true);
-      face.classList.toggle("card-selected", selected.has(id));
-      return face;
-    }));
-  } else {
-    for (let index = 0; index < state.bottomSize; index += 1) {
-      const back = create("img", "huolong-bottom-back");
-      back.src = BACK_IMAGE;
-      back.alt = "";
-      row.append(back);
-    }
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", cards.length === size ? `${size} 张` : `${size - cards.length} 张牌背`);
+  row.style.setProperty("--bottom-overlap-count", size - 1);
+  row.append(...cards.map((id) => makeCard(id, true)));
+  for (let index = cards.length; index < size; index++) {
+    const back = create("img", "huolong-bottom-back");
+    back.src = BACK_IMAGE;
+    back.alt = "";
+    row.append(back);
   }
-  huolongBottom.replaceChildren(caption, row);
+  group.append(caption, row);
+  return group;
+}
+
+/** 保持查看窗口与当前局进度和当前视角一致。 */
+function renderHuolongBottom(mode, bottom) {
+  openHuolongBottom.hidden = mode !== MODE.Huolong;
+  openHuolongBottom.disabled = !bottom;
+  const key = JSON.stringify(bottom);
+  if (key === renderedBottom) return;
+  huolongBottomDetails.replaceChildren(...(bottom ?? []).map(makeBottomRow));
+  if (!bottom && byId("huolong-bottom-dialog").open) byId("huolong-bottom-dialog").close();
   renderedBottom = key;
 }
 
@@ -321,15 +389,28 @@ function getHuolongStats(state, nameFor, privateState) {
   const dealer = state?.players.find(({ playerId }) => playerId === state.dealerId);
   const dealerTeam = dealer && state.teams.find(({ teamIndex }) => teamIndex === dealer.teamIndex);
   const attackingTeam = dealer && state.teams.find(({ teamIndex }) => teamIndex !== dealer.teamIndex);
-  return [
-    ["局数", state?.roundNumber || "—"], ["庄家", nameFor(state?.dealerId) || "—"],
+  const summary = [
     ["庄家等级", formatHuolongRank(dealerTeam?.level)], ["闲家等级", formatHuolongRank(attackingTeam?.level)],
     ["闲家得分", attackingTeam ? `${attackingTeam.score} 分` : "—", "match-stat-points"],
+  ];
+  const stats = [
+    ["局数", state?.roundNumber || "—"], ["庄家", nameFor(state?.dealerId) || "—"],
+    ...summary,
     ["闲家胜利线", state?.targetScore ?? "—"], ["庄家得分", dealerTeam ? `${dealerTeam.score} 分` : "—"],
     ["主花色", SUIT_LABELS[state?.trumpSuit] ?? "—"], ["主点数", formatHuolongRank(state?.trumpRank)],
     ["本墩首引", nameFor(state?.leaderId) || "—"],
     ...(privateState?.self && state?.roundNumber ? [["当前手牌主牌", privateState.self.trumpCount]] : []),
   ];
+  return { stats, summary };
+}
+
+/** 将同一组公开数据项绘制到完整或简要面板。 */
+function renderStats(id, stats) {
+  byId(id).replaceChildren(...stats.map(([label, value, className]) => {
+    const row = create("div", className);
+    row.append(create("dt", "", label), create("dd", "", String(value)));
+    return row;
+  }));
 }
 
 /** 显示行动者、规则统计和各座位的公开积分。 */
@@ -337,16 +418,26 @@ function renderInfo(mode, state, seats, turn, nameFor, privateState) {
   byId("turn-player").textContent = turn.title;
   byId("turn-note").textContent = turn.note;
   byId("scores-title").textContent = mode === MODE.Landload ? "累计积分" : "玩家积分";
-  const stats = mode === MODE.Hearts
-    ? [["轮次", state?.roundNumber || "—"], ["已完成墩数", `${state?.completedTricks.length ?? 0}/${HEARTS_TRICKS_PER_ROUND}`], ["终局分数", state?.scoreLimit ?? turn.scoreLimit]]
-    : mode === MODE.Landload
-      ? [["局数", state?.roundNumber || "—"], ["发牌次数", state?.dealNumber || "—"], ["最高叫分", state?.highestBid || "—"], ["当前倍数", `×${state?.multiplier ?? 1}`]]
-      : getHuolongStats(state, nameFor, privateState);
-  byId("match-stats").replaceChildren(...stats.map(([label, value, className]) => {
-    const row = create("div", className);
-    row.append(create("dt", "", label), create("dd", "", String(value)));
-    return row;
-  }));
+  if (mode === MODE.Huolong) {
+    const { stats, summary } = getHuolongStats(state, nameFor, privateState);
+    renderStats("match-stats", stats);
+    renderStats("summary-stats", summary);
+  } else if (mode === MODE.Hearts) {
+    const summary = [
+      ["轮次", state?.roundNumber || "—"],
+      ["已完成墩数", `${state?.completedTricks.length ?? 0}/${HEARTS_TRICKS_PER_ROUND}`],
+      ["终局分数", state?.scoreLimit ?? turn.scoreLimit],
+    ];
+    renderStats("match-stats", summary);
+    renderStats("summary-stats", summary);
+  } else {
+    const summary = [
+      ["局数", state?.roundNumber || "—"], ["最高叫分", state?.highestBid || "—"],
+      ["当前倍数", `×${state?.multiplier ?? 1}`],
+    ];
+    renderStats("match-stats", [summary[0], ["发牌次数", state?.dealNumber || "—"], ...summary.slice(1)]);
+    renderStats("summary-stats", summary);
+  }
 
   byId("score-list").replaceChildren(...seats.map((seat, index) => {
     const player = state?.players[index];
@@ -392,34 +483,32 @@ function renderInfo(mode, state, seats, turn, nameFor, privateState) {
 }
 
 /**
+ * 攉龙按有效花色分组，组内按牌力排列；其余玩法按点数排列。
+ * @param {string} mode 当前玩法。
  * @param {string[]} cards 当前视角的实体牌。
  * @param {object|null} trump 已定主时的主牌配置。
  */
-function groupHuolongHand(cards, trump) {
-  const groups = new Map();
-  for (const id of cards) {
-    const suit = trump ? getHuolongSuit(id, trump) : getHuolongCard(id).suit ?? "jokers";
-    if (!groups.has(suit)) groups.set(suit, []);
-    groups.get(suit).push(id);
-  }
-  return [HUOLONG_TRUMP_SUIT, "jokers", ...Object.values(PokerSuit)].filter((suit) => groups.has(suit)).map((suit) => ({
-    suit,
-    cards: groups.get(suit).sort((left, right) => {
-      const a = getHuolongCard(left);
-      const b = getHuolongCard(right);
-      const power = trump ? getHuolongPower(right, trump) - getHuolongPower(left, trump) : (b.rank ?? 0) - (a.rank ?? 0);
-      return power || CARD_ORDER.get(a.faceId) - CARD_ORDER.get(b.faceId) || a.deckNumber - b.deckNumber;
-    }),
-  }));
+function orderHand(mode, cards, trump) {
+  const suits = HUOLONG_SUIT_ORDERS[trump?.suit ?? HUOLONG_TRUMP_SUIT];
+  return cards.map((id) => {
+    const physicalCard = getHuolongCard(id);
+    const faceId = physicalCard?.faceId ?? id;
+    const rank = trump ? getHuolongPower(id, trump)
+      : mode === MODE.Landload ? getLandloadRank(id) : getPokerCard(faceId).rank ?? JOKER_RANKS[faceId];
+    const suit = trump ? getHuolongSuit(id, trump) : physicalCard?.suit ?? HUOLONG_TRUMP_SUIT;
+    // 主牌不在副牌列表中，索引为 -1，自然排在最前。
+    const suitOrder = mode === MODE.Huolong ? suits.indexOf(suit) : 0;
+    return { id, suitOrder, rank, faceOrder: CARD_ORDER.get(faceId), deckNumber: physicalCard?.deckNumber ?? 0 };
+  }).sort((a, b) => a.suitOrder - b.suitOrder || b.rank - a.rank || a.faceOrder - b.faceOrder || a.deckNumber - b.deckNumber)
+    .map(({ id }) => id);
 }
 
 /** 更新手牌、选中状态和适用于当前回合的操作按钮。 */
 function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
-  byId("hand-title").textContent = hand.title;
-  byId("hand-count").textContent = hand.cards.length ? `${hand.cards.length} 张` : "";
+  byId("hand-count").textContent = hand.cards.length ? `${hand.title} ${hand.cards.length} 张` : "";
   byId("hand-note").textContent = hand.note;
-  const trump = mode === MODE.Huolong && state?.trumpSuit
-    ? { suit: state.trumpSuit, rank: state.trumpRank, constantTrumpTwo: state.rules.constantTrumpTwo } : null;
+  const trump = mode === MODE.Huolong && state?.trumpRank != null
+    ? { suit: state.trumpSuit ?? HUOLONG_TRUMP_SUIT, rank: state.trumpRank, constantTrumpTwo: state.rules.constantTrumpTwo } : null;
   const key = JSON.stringify([mode, trump, hand.cards]);
   if (key !== renderedHand) {
     /** @param {string} cardId 可选择的牌标识。 */
@@ -434,36 +523,15 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
       button.append(face);
       return button;
     };
-    if (mode === MODE.Huolong) {
-      const offsets = new Map(Array.from(handCards.querySelectorAll("[data-suit]"), (row) => [row.dataset.suit, row.scrollLeft]));
-      handCards.replaceChildren(...groupHuolongHand(hand.cards, trump).map(({ suit, cards }) => {
-        const isTrump = suit === HUOLONG_TRUMP_SUIT;
-        const label = SUIT_LABELS[suit] ?? (isTrump ? "主牌" : "王牌");
-        const heading = create("span", "huolong-suit-label", SUIT_SYMBOLS[suit] ? `${SUIT_SYMBOLS[suit]} ${label}` : label);
-        if (isTrump) heading.append(" · ", create("strong", "huolong-card-meta", `${cards.length} 张`));
-        const group = create("div", "huolong-hand-group");
-        group.setAttribute("role", "group");
-        group.setAttribute("aria-label", isTrump ? `${label}，${cards.length} 张` : label);
-        const row = create("div", "huolong-hand-row");
-        row.dataset.suit = suit;
-        row.append(...cards.map(makeHandButton));
-        group.append(heading, row);
-        return group;
-      }));
-      for (const row of handCards.querySelectorAll("[data-suit]")) row.scrollLeft = offsets.get(row.dataset.suit) ?? 0;
-    } else {
-      const ordered = [...hand.cards].sort((left, right) => mode === MODE.Hearts
-        ? CARD_ORDER.get(left) - CARD_ORDER.get(right)
-        : getLandloadRank(right) - getLandloadRank(left) || CARD_ORDER.get(left) - CARD_ORDER.get(right)
-      );
-      handCards.replaceChildren(...ordered.map(makeHandButton));
-    }
+    handCards.replaceChildren(...orderHand(mode, hand.cards, trump).map(makeHandButton));
+    foldCardStack(handCards);
     renderedHand = key;
   }
-  handCards.toggleAttribute("data-dense", hand.cards.length > DENSE_HAND_SIZE);
   handCards.toggleAttribute("data-interactive", isActionAvailable);
   for (const button of handCards.querySelectorAll("button[data-card]")) {
-    button.disabled = !hand.selectable.has(button.dataset.card);
+    const selectable = hand.selectable.has(button.dataset.card);
+    button.setAttribute("aria-disabled", String(!selectable));
+    button.tabIndex = selectable ? 0 : -1;
     button.setAttribute("aria-pressed", String(selected.has(button.dataset.card)));
   }
   const previousFocus = playerActions.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -478,22 +546,45 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
   buttons.find((button) => !button.disabled && button.dataset.action === previousFocus)?.focus({ preventScroll: true });
 }
 
+/** 只旋转横屏牌桌的显示方位，固定当前视角为南位。 */
+function orientSeats(seats, viewer) {
+  const compass = seats.length === TABLE_COMPASS.length ? TABLE_COMPASS : TABLE_COMPASS.filter((position) => position !== "north");
+  const origin = compass.indexOf(seats.find(({ id }) => id === viewer)?.position ?? LOCAL_POSITION);
+  return seats.map((seat) => ({
+    ...seat,
+    landscapePosition: compass[(compass.indexOf(seat.position) - origin + compass.length) % compass.length],
+  }));
+}
+
 /**
  * 把状态快照和当前操作渲染为牌桌。
  * @param {object} view 页面控制器给出的当前视图。
  */
-export function renderPokerView({ mode, state, privateState, seats, turn, hand, selected, actions, isActionAvailable }) {
+export function renderPokerView({ mode, state, privateState, seats, turn, hand, selected, actions, rules, viewer, isActionAvailable }) {
   const nameFor = (id) => seats.find((seat) => seat.id === id)?.name ?? id;
   board.dataset.mode = mode;
   byId("table-title").textContent = MODES[mode].title;
   byId("table-suit").textContent = MODES[mode].suit;
   byId("table-status").textContent = turn.status;
-  const tableTurn = byId("table-turn");
+  const tableTurn = byId("table-turn-state");
   const turnText = [turn.title, turn.note].filter(Boolean).join(" · ");
   if (tableTurn.textContent !== turnText) tableTurn.textContent = turnText;
-  renderSeats(mode, state, seats);
-  renderTable(mode, state, seats, nameFor, selected);
-  renderHuolongBottom(mode, state, privateState, selected);
+  const orientedSeats = orientSeats(seats, viewer);
+  renderSeats(mode, state, orientedSeats);
+  const bottom = mode === MODE.Huolong ? getHuolongBottom(state, privateState, selected) : null;
+  const caption = renderTable(mode, state, orientedSeats, nameFor, selected, bottom);
+  const captionText = caption && caption !== turn.title && caption !== turn.note ? ` · ${caption}` : "";
+  const tableTurnCaption = byId("table-turn-caption");
+  if (tableTurnCaption.textContent !== captionText) tableTurnCaption.textContent = captionText;
+  renderHuolongBottom(mode, bottom);
   renderHand(mode, state, hand, selected, actions, isActionAvailable);
+  byId("huolong-hand-stats").hidden = mode !== MODE.Huolong;
+  if (mode === MODE.Huolong) {
+    const self = privateState?.self;
+    byId("huolong-trump-count").textContent =
+      `主牌 ${self?.trumpCount ?? "—"} 张/${self?.initialTrumpCount ?? "—"} 张`;
+    const deckCount = state?.rules.deckCount ?? rules.deckCount;
+    byId("huolong-average-trump-count").textContent = `平均初始主牌：${deckCount * AVERAGE_INITIAL_TRUMPS_PER_DECK} 张`;
+  }
   renderInfo(mode, state, seats, turn, nameFor, privateState);
 }

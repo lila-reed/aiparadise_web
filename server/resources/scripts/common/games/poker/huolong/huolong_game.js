@@ -46,6 +46,7 @@ const ACTION = Object.freeze({
 /**
  * @typedef {object} HuolongRound
  * @property {string[][]} hands 各座位手牌。
+ * @property {number[]|null} initialTrumpCounts 扣底和栽王完成后各座位的主牌数。
  * @property {string[]} stock 供各座位逐张摸取的牌。
  * @property {number} drawnCount 已摸起的牌数。
  * @property {string[]} reservedBottom 尚未公示的预留底牌。
@@ -409,6 +410,7 @@ export class HuolongGame {
     const bottomSize = this.#rules.deckCount * HUOLONG_BOTTOM_PER_DECK;
     this.#round = {
       hands: this.#runtime.playerIds.map(() => []),
+      initialTrumpCounts: null,
       stock: deck.slice(0, -bottomSize), drawnCount: 0, reservedBottom: deck.slice(-bottomSize),
       dealtBottom: [], bottom: [], originalBottom: [], bottomVisible: false,
       dealerIndex: initialDealer, trumpSuit, trumpRank: this.#levels[teamOf(initialDealer ?? 0)],
@@ -596,6 +598,9 @@ export class HuolongGame {
 
   /** @param {HuolongRound} round 本局状态。 */
   #startPlaying(round) {
+    const trump = this.#trump(round);
+    round.initialTrumpCounts = round.hands.map((hand) =>
+      hand.filter((cardId) => getHuolongSuit(cardId, trump) === HUOLONG_TRUMP_SUIT).length);
     round.currentIndex = round.dealerIndex;
     round.leaderIndex = round.dealerIndex;
     this.#phase = HuolongPhase.Playing;
@@ -695,6 +700,7 @@ export class HuolongGame {
     return {
       playerId: this.#runtime.playerIds[index], hand,
       trumpCount: trump ? hand.filter((cardId) => getHuolongSuit(cardId, trump) === HUOLONG_TRUMP_SUIT).length : 0,
+      initialTrumpCount: round?.initialTrumpCounts?.[index] ?? null,
       canDeclareTrump: round !== null && this.#getDeclarationCount(round, index) > 0,
       bottomCards: bottom,
       playConstraint: round && trump && this.#phase === HuolongPhase.Playing && round.currentIndex === index

@@ -20,15 +20,16 @@ export class PokerOnline {
   #status = document.getElementById("poker-lobby-status");
   #list = document.getElementById("poker-room-list");
   #create = document.getElementById("create-poker-room");
-  #leave = document.getElementById("leave-poker-room");
+  #leave = [document.getElementById("leave-poker-room"), document.getElementById("landscape-leave-room")];
 
   /** @param {object} callbacks 页面接收房间、状态、回放及错误的回调。 */
   constructor(callbacks) {
     this.#callbacks = callbacks;
     this.#create.addEventListener("click", callbacks.create);
-    this.#leave.addEventListener("click", () => {
+    const leaveRoom = () => {
       try { this.send(POKER_REQUEST.Leave); } catch (error) { callbacks.error(error); }
-    });
+    };
+    for (const button of this.#leave) button.addEventListener("click", leaveRoom);
     window.addEventListener("pagehide", () => {
       clearTimeout(this.#retry);
       const socket = this.#socket;
@@ -114,7 +115,7 @@ export class PokerOnline {
     const lobby = this.#lobby;
     this.#create.hidden = Boolean(room);
     this.#create.disabled = !lobby?.authenticated;
-    this.#leave.hidden = !room;
+    for (const button of this.#leave) button.hidden = !room;
     this.#list.hidden = Boolean(room);
     if (room) {
       const role = room.host ? "房主" : SEAT_NAMES[room.seat];

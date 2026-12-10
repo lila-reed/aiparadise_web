@@ -61,6 +61,7 @@ import { HuolongPhase, HuolongTrumpMode } from "./huolong_rules.js";
  * @property {string} playerId 视角玩家。
  * @property {string[]} hand 仅该座位可见的手牌。
  * @property {number} trumpCount 手牌中的主牌数量，定主前仅包含已确定的主牌。
+ * @property {number|null} initialTrumpCount 扣底和栽王完成后的主牌数量，出牌前尚未确定时为 null。
  * @property {boolean} canDeclareTrump 该玩家现在可否亮王定主。
  * @property {string[]} bottomCards 可见的底牌，包含庄家或抠底者所知的暗底。
  * @property {HuolongPlayConstraint|null} playConstraint 当前出牌的选牌约束。

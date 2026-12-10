@@ -1,6 +1,6 @@
 import { HEARTS_PASS_COUNT, HeartsPhase } from "../../../common/games/poker/hearts/index.js";
 import {
-  beatsLandloadCombination, classifyLandloadCards, LANDLOAD_MAX_BID, LandloadPhase,
+  beatsLandloadCombination, classifyLandloadCards, LANDLOAD_MAX_BID, LandloadCombinationType, LandloadPhase,
 } from "../../../common/games/poker/landload/index.js";
 import {
   HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
@@ -10,7 +10,7 @@ import { requireUserBar } from "../../auth/user-bar.js";
 import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
 import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
-import { declarationWindow, describeHuolongTurn, huolongSelection } from "./poker_huolong.js";
+import { declarationWindow, describeHuolongTurn, hintHuolongPlay, huolongSelection } from "./poker_huolong.js";
 import { initializePokerLandscape } from "./poker_landscape.js";
 import { PokerOnline } from "./poker_online.js";
 import { getCombinationLabel, renderPokerView } from "./poker_view.js";
@@ -18,6 +18,11 @@ import { getCombinationLabel, renderPokerView } from "./poker_view.js";
 const REPLAY_DELAY_MS = 425;
 const HUOLONG_DRAW_DELAY_MS = 30;
 const JSON_MEDIA_TYPE = "application/json";
+const HAND_DRAG_THRESHOLD = 4;
+const HAND_DRAG_SAMPLE_STEP = 8;
+const HAND_DOUBLE_TAP_MS = 400;
+const HAND_DOUBLE_TAP_DISTANCE = 8;
+const SELECTABLE_HAND_CARD = 'button[data-card][aria-disabled="false"]';
 
 /** 在当前页面查找指定元素。 */
 const byId = (id) => document.getElementById(id);
@@ -37,6 +42,11 @@ const autoplayButton = byId("toggle-autoplay");
 const replayFile = byId("replay-file");
 const replayViewer = byId("replay-viewer");
 const selectedCards = new Set();
+const handCards = byId("hand-cards");
+const handSelectionBox = byId("hand-selection-box");
+const playerActions = byId("player-actions");
+let handGesture = null;
+let lastTap = null;
 let localUser = null;
 let southType = PLAYER_TYPE.Human;
 let session = null;
@@ -236,6 +246,8 @@ function cancelTimer() {
 /** 安装新对局并清理旧对局的页面交互。 */
 function showSession(next) {
   cancelTimer();
+  clearHandGesture();
+  lastTap = null;
   session?.local?.registration?.cancel();
   for (const bot of session?.bots.values() ?? []) bot.unregister();
   session = next;
@@ -410,7 +422,6 @@ function getHand(mode, state, humanPlayer) {
   const canAct = humanPlayer !== null && viewer === humanPlayer && !replay;
   const roundAction = getRoundAction(mode, state.phase);
   if (self) {
-    hand.title = `${session.seats.find((seat) => seat.id === viewer).name}的手牌`;
     hand.cards = self.hand;
   }
   if (replay) {
@@ -450,6 +461,7 @@ function getHand(mode, state, humanPlayer) {
       primary: true,
       enabled: selectedCards.size === (canPass ? HEARTS_PASS_COUNT : 1),
     });
+    actions.push({ command: COMMAND.Hint, label: "提示", enabled: hand.selectable.size > 0 });
   } else if (state.phase === LandloadPhase.Bidding) {
     hand.note = "请选择叫分";
     for (let score = 0; score <= LANDLOAD_MAX_BID; score += 1) {
@@ -486,6 +498,8 @@ function refresh() {
   const humanPlayer = findHumanTurn(session, state);
   const interaction = `${state?.phase}:${humanPlayer}`;
   if (interaction !== lastInteraction) {
+    clearHandGesture();
+    lastTap = null;
     selectedCards.clear();
     lastInteraction = interaction;
   }
@@ -496,10 +510,19 @@ function refresh() {
     }
     session.selectedBottomDeal = state.dealNumber;
   }
+  if (humanPlayer !== null && mode === MODE.Huolong && state?.phase === HuolongPhase.ReturningBottom
+    && humanPlayer === state.dealerId && session.selectedBottomDeal !== state.dealNumber) {
+    for (const cardId of state.dealtBottomCards) selectedCards.add(cardId);
+    session.selectedBottomDeal = state.dealNumber;
+  }
   const { hand, actions, privateState } = getHand(mode, state, humanPlayer);
   const turn = describeTurn(mode, state, seats, replay, configuration.rule);
   renderPokerView({
-    mode, state, privateState, seats, turn, hand, selected: selectedCards, actions, isActionAvailable: hand.selectable.size > 0,
+    mode, state, privateState, seats, turn, hand, selected: selectedCards,
+    actions: handGesture ? actions.map((action) => ({ ...action, enabled: false })) : actions,
+    rules: configuration.rule,
+    viewer: replay ? replayViewer.value : session?.local?.id ?? room?.seat,
+    isActionAvailable: hand.selectable.size > 0,
   });
   const local = session?.local;
   const autoplay = Boolean(local && !hasManualControl(session));
@@ -512,6 +535,7 @@ function refresh() {
   start.textContent = room ? "▶ 开始联机游戏" : "▶ 开始单机游戏";
   start.disabled = session !== null || Boolean(room && (!room.host || room.matchId
     || room.seats.some((seat) => seat.type === PLAYER_TYPE.Human && !seat.occupied)));
+  byId("landscape-start-game").disabled = start.disabled;
   botDelay.disabled = Boolean(room && (!room.host || room.matchId));
   byId("restart-game").disabled = session === null || Boolean(room || session.network);
   byId("setup-game").hidden = session === null || Boolean(room);
@@ -670,7 +694,8 @@ function downloadReplay(dataset) {
 
 /** 提交玩家操作或更新牌面选择。 */
 function handleCommand(command) {
-  if (!session || session.replay) return;
+  if (!session || session.replay || handGesture) return;
+  lastTap = null;
   const { mode, game, local } = session;
   const state = game.getState();
   const isRoundAction = command === COMMAND.NextRound || command === COMMAND.Redeal;
@@ -709,7 +734,14 @@ function handleCommand(command) {
   } else if (command === COMMAND.Clear) selectedCards.clear();
   else if (command === COMMAND.Hint) {
     const privateState = game.getState(human);
-    const cards = mode === MODE.Huolong ? new MODES[mode].Bot().choosePlay(privateState) : privateState.self.legalPlays[0].cardIds;
+    let cards;
+    if (mode === MODE.Hearts) {
+      const available = [...handCards.querySelectorAll(SELECTABLE_HAND_CARD)].map((button) => button.dataset.card);
+      const previous = available.findLastIndex((card) => selectedCards.has(card));
+      cards = available.length ? [available[(previous + 1) % available.length]] : [];
+    } else {
+      cards = mode === MODE.Huolong ? hintHuolongPlay(privateState, selectedCards) : privateState.self.legalPlays[0].cardIds;
+    }
     selectedCards.clear();
     for (const cardId of cards) selectedCards.add(cardId);
   } else if (command.startsWith("bid-")) {
@@ -755,14 +787,15 @@ function run(action) {
 
 byId("restart-game").addEventListener("click", () => run(startGame));
 autoplayButton.addEventListener("click", () => run(toggleAutoplay));
-byId("open-play-history").addEventListener("click", () => {
-  cancelTimer();
-  openPlayHistory();
-});
-byId("open-match-history").addEventListener("click", () => {
-  cancelTimer();
-  openMatchHistory();
-});
+byId("open-huolong-bottom").addEventListener("click", () => byId("huolong-bottom-dialog").showModal());
+for (const [history, open] of [["play", openPlayHistory], ["match", openMatchHistory]]) {
+  for (const prefix of ["open", "landscape"]) {
+    byId(`${prefix}-${history}-history`).addEventListener("click", () => {
+      cancelTimer();
+      open();
+    });
+  }
+}
 for (const id of ["play-history-dialog", "match-history-dialog"]) {
   byId(id).addEventListener("close", scheduleNextAction);
 }
@@ -795,22 +828,201 @@ byId("rewind-replay").addEventListener("click", () => run(() => {
   scheduleNextAction();
 }));
 replayViewer.addEventListener("change", refresh);
-byId("player-actions").addEventListener("click", (event) => {
+playerActions.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]:enabled");
   if (button) run(() => handleCommand(button.dataset.action));
 });
-byId("hand-cards").addEventListener("click", (event) => {
-  if (!hasManualControl(session)) return;
-  const button = event.target.closest("button[data-card]:enabled");
-  if (!button) return;
-  const card = button.dataset.card;
-  if (selectedCards.has(card)) selectedCards.delete(card);
-  else {
-    const phase = session.game.getState().phase;
-    if (session.mode === MODE.Hearts && phase === HeartsPhase.Playing) selectedCards.clear();
-    if (session.mode === MODE.Hearts && phase === HeartsPhase.Passing && selectedCards.size === HEARTS_PASS_COUNT) return;
+/** 清除手势预览并释放指针捕获。 */
+function clearHandGesture() {
+  if (!handGesture) return;
+  const { id } = handGesture;
+  handGesture = null;
+  handSelectionBox.hidden = true;
+  for (const card of handCards.querySelectorAll("[data-gesture-preview]")) card.removeAttribute("data-gesture-preview");
+  if (handCards.hasPointerCapture(id)) handCards.releasePointerCapture(id);
+}
+
+/** 松手后统一更新选牌，仍按当前回合校验每张要加入的牌。 */
+function applyHandSelection(cards) {
+  if (!cards.size || !hasManualControl(session)) return;
+  const { mode, game } = session;
+  const state = game.getState();
+  const human = findHumanTurn(session, state);
+  const current = getHand(mode, state, human).hand.selectable;
+  const available = [...cards].filter((card) => current.has(card));
+  if (available.every((card) => selectedCards.has(card))) {
+    for (const card of available) selectedCards.delete(card);
+    return;
+  }
+  for (const card of available) {
+    if (selectedCards.has(card) || !getHand(mode, state, human).hand.selectable.has(card)) continue;
+    if (mode === MODE.Hearts && state.phase === HeartsPhase.Playing) selectedCards.clear();
+    if (mode === MODE.Hearts && state.phase === HeartsPhase.Passing && selectedCards.size === HEARTS_PASS_COUNT) break;
     selectedCards.add(card);
   }
+}
+
+/** 仅在单张出牌回合中快速提交这张合法手牌。 */
+function tryQuickPlay(card) {
+  if (!session) return false;
+  const { mode, game } = session;
+  const human = findHumanTurn(session, game.getState());
+  if (human === null) return false;
+  const state = game.getState(human);
+  const { self } = state;
+  if (!self.hand.includes(card)) return false;
+
+  let canPlay = false;
+  if (mode === MODE.Hearts && state.phase === HeartsPhase.Playing) {
+    canPlay = self.legalCards.includes(card);
+  } else if (mode === MODE.Huolong && state.phase === HuolongPhase.Playing) {
+    const constraint = self.playConstraint;
+    canPlay = constraint.cardCount === 1
+      ? constraint.requiredMatchingCount === 0 || constraint.matchingCardIds.includes(card)
+      : constraint.cardCount === null && constraint.leadGroups.every((group) => group.length === 1);
+  } else if (mode === MODE.Landload && state.phase === LandloadPhase.Playing) {
+    const incumbent = state.currentPlay?.combination;
+    const single = incumbent?.type === LandloadCombinationType.Single
+      || self.legalPlays.every((play) => play.cardIds.length === 1);
+    canPlay = single && (!incumbent || beatsLandloadCombination(classifyLandloadCards([card]), incumbent));
+  }
+  if (!canPlay) return false;
+
+  selectedCards.clear();
+  selectedCards.add(card);
+  handleCommand(COMMAND.Confirm);
+  return true;
+}
+
+/** 高亮指针经过的可选牌，牌面在松手前维持原位。 */
+function previewHandCard(button) {
+  if (!button || !handCards.contains(button)) return;
+  handGesture.cards.add(button.dataset.card);
+  button.setAttribute("data-gesture-preview", "");
+}
+
+handCards.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0 || handGesture || !handCards.hasAttribute("data-interactive")) return;
+  const start = event.target.closest("button[data-card]");
+  if (!start && !lastTap && event.pointerType !== "mouse") return;
+  const { clientX: x, clientY: y } = event;
+  handGesture = { id: event.pointerId, card: start?.dataset.card, x, y, startX: x, startY: y, moved: false, cards: new Set() };
+  if (start?.matches(SELECTABLE_HAND_CARD)) previewHandCard(start);
+  for (const button of playerActions.querySelectorAll("button:enabled")) button.disabled = true;
+  handCards.setPointerCapture(event.pointerId);
+});
+
+/** 返回两个屏幕矩形的重叠部分。 */
+function intersectRects(a, b) {
+  const rect = {
+    left: Math.max(a.left, b.left), right: Math.min(a.right, b.right),
+    top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom),
+  };
+  return rect.left < rect.right && rect.top < rect.bottom ? rect : null;
+}
+
+/** 去掉上层牌遮住的部分，只留下下层牌实际露出的区域。 */
+function subtractRect(rect, cover) {
+  const overlap = intersectRects(rect, cover);
+  if (!overlap) return [rect];
+  return [
+    { ...rect, bottom: overlap.top },
+    { ...rect, top: overlap.bottom },
+    { ...overlap, left: rect.left, right: overlap.left },
+    { ...overlap, left: overlap.right, right: rect.right },
+  ].filter(({ left, right, top, bottom }) => left < right && top < bottom);
+}
+
+/** 实时按起点和当前鼠标位置划定矩形，重算本次预览的牌。 */
+function updateHandSelectionBox(gesture, x, y) {
+  const left = Math.min(gesture.startX, x);
+  const top = Math.min(gesture.startY, y);
+  const width = Math.max(1, Math.abs(x - gesture.startX));
+  const height = Math.max(1, Math.abs(y - gesture.startY));
+  Object.assign(handSelectionBox.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+  handSelectionBox.hidden = false;
+
+  const box = new DOMRect(left, top, width, height);
+  const playArea = handCards.closest(".board-play-area").getClientRects()[0];
+  const visibleBox = playArea ? intersectRects(box, playArea) : box;
+  const cards = [...handCards.querySelectorAll("button[data-card]")];
+  const bounds = cards.map((card) => card.getBoundingClientRect());
+  const matches = [];
+  for (const [index, card] of cards.entries()) {
+    const hit = visibleBox && card.matches(SELECTABLE_HAND_CARD) && intersectRects(visibleBox, bounds[index]);
+    let exposed = hit ? [hit] : [];
+    for (let above = index + 1; exposed.length && above < bounds.length; above += 1) {
+      exposed = exposed.flatMap((area) => subtractRect(area, bounds[above]));
+    }
+    card.toggleAttribute("data-gesture-preview", exposed.length > 0);
+    if (exposed.length) {
+      const distance = Math.min(...exposed.map((area) => Math.hypot(
+        Math.max(area.left - gesture.startX, gesture.startX - area.right, 0),
+        Math.max(area.top - gesture.startY, gesture.startY - area.bottom, 0),
+      )));
+      matches.push({ id: card.dataset.card, distance });
+    }
+  }
+  gesture.cards = new Set(matches.sort((a, b) => a.distance - b.distance).map(({ id }) => id));
+}
+
+/** 按屏幕坐标采样，兼容横屏旋转和一次跨过多张牌的指针移动。 */
+function traceHandGesture(event) {
+  const gesture = handGesture;
+  if (gesture?.id !== event.pointerId) return;
+  if (event.pointerType === "mouse") {
+    const { clientX: x, clientY: y } = event;
+    gesture.moved ||= Math.hypot(x - gesture.startX, y - gesture.startY) >= HAND_DRAG_THRESHOLD;
+    if (gesture.moved) updateHandSelectionBox(gesture, x, y);
+    return;
+  }
+  const dx = event.clientX - gesture.x;
+  const dy = event.clientY - gesture.y;
+  const distance = Math.hypot(dx, dy);
+  if (!distance) return;
+  const steps = Math.max(1, Math.ceil(distance / HAND_DRAG_SAMPLE_STEP));
+  for (let step = 1; step <= steps; step += 1) {
+    const button = document.elementFromPoint(gesture.x + dx * step / steps, gesture.y + dy * step / steps)
+      ?.closest(SELECTABLE_HAND_CARD);
+    previewHandCard(button);
+  }
+  gesture.x = event.clientX;
+  gesture.y = event.clientY;
+  gesture.moved ||= gesture.cards.size > 1 || Math.hypot(gesture.x - gesture.startX, gesture.y - gesture.startY) >= HAND_DRAG_THRESHOLD;
+}
+
+handCards.addEventListener("pointermove", traceHandGesture);
+handCards.addEventListener("pointerup", (event) => {
+  const gesture = handGesture;
+  if (gesture?.id !== event.pointerId) return;
+  traceHandGesture(event);
+  clearHandGesture();
+  const { clientX: x, clientY: y, pointerType, timeStamp } = event;
+  const doubleTap = !gesture.moved && lastTap && pointerType === lastTap.pointerType
+    && timeStamp - lastTap.timeStamp <= HAND_DOUBLE_TAP_MS
+    && (gesture.card === lastTap.card || Math.hypot(x - lastTap.x, y - lastTap.y) <= HAND_DOUBLE_TAP_DISTANCE);
+  const quickCard = doubleTap ? lastTap.card : null;
+  lastTap = gesture.moved || doubleTap || !gesture.card ? null : { card: gesture.card, x, y, pointerType, timeStamp };
+  run(() => {
+    if (quickCard && tryQuickPlay(quickCard)) return;
+    applyHandSelection(gesture.cards);
+  });
+  refresh();
+});
+for (const type of ["pointercancel", "lostpointercapture"]) {
+  handCards.addEventListener(type, (event) => {
+    if (handGesture?.id !== event.pointerId) return;
+    clearHandGesture();
+    lastTap = null;
+    refresh();
+  });
+}
+handCards.addEventListener("click", (event) => {
+  if (handGesture || event.detail !== 0) return;
+  const button = event.target.closest(SELECTABLE_HAND_CARD);
+  if (!button) return;
+  lastTap = null;
+  applyHandSelection(new Set([button.dataset.card]));
   refresh();
 });
 
@@ -824,7 +1036,9 @@ if (localUser) {
   settings.elements.namedItem("poker-mode").value = MODE.Huolong;
   renderSettings();
   refresh();
-  initializeGamePanels();
-  initializePokerLandscape();
+  initializePokerLandscape(initializeGamePanels(null, true));
+  if (byId("game-settings").closest("main").hasAttribute("data-compact-game")) {
+    document.querySelector('.landscape-actions [popovertarget="game-settings"]').click();
+  }
   online.connect();
 }

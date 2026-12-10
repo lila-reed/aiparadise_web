@@ -11,7 +11,10 @@ const MIN_SCORING_INCREMENT = 5;
 const DIFFICULT_CAPTURE_SHARE = 0.75;
 const HIGH_SIDE_PAIR_RANK = PokerRank.Jack;
 const ENDGAME_HAND_LIMIT = 4;
-const TRUMP_ADVANTAGE_MARGIN = 2;
+const TRUMP_PLANTING_MARGIN = 2;
+const TRUMP_LEAD_MARGIN = 4;
+const HIGH_TRUMP_LEAD_MARGIN = 6;
+const FALLBACK_TRUMP_MARGIN = -1;
 const DECLARATION_SUIT_DIFFERENCE = 1;
 const TRUMP_LEAD_SIGNAL_THRESHOLD = 3;
 const SUIT_RANK_COUNT = Object.keys(PokerRank).length;
@@ -115,14 +118,14 @@ function chooseSmallTrump(cards) {
  * @param {string} playerId 要判断是否主动调主的座位。
  * @param {HuolongTrump} trump 本局主牌设置。
  * @param {HuolongPlay} [currentLead] 已经打出的当墩首引。
- * @returns {boolean} 当前连续领主期间，该座位是否曾连续主动领主三墩。
+ * @returns {boolean} 首引时只看最近三墩是否由该座位领主；跟牌时沿用本段连续调主的信号。
  */
 function hasTrumpLeadSignal(tricks, playerId, trump, currentLead) {
   if (currentLead && getHuolongSuit(currentLead.cardIds[0], trump) !== HUOLONG_TRUMP_SUIT) return false;
   let consecutive = Number(currentLead?.playerId === playerId);
   for (let index = tricks.length - 1; index >= 0; index -= 1) {
     const [lead] = tricks[index].plays;
-    if (getHuolongSuit(lead.cardIds[0], trump) !== HUOLONG_TRUMP_SUIT) break;
+    if (getHuolongSuit(lead.cardIds[0], trump) !== HUOLONG_TRUMP_SUIT || (!currentLead && lead.playerId !== playerId)) break;
     consecutive = lead.playerId === playerId ? consecutive + 1 : 0;
     if (consecutive >= TRUMP_LEAD_SIGNAL_THRESHOLD) return true;
   }
@@ -284,7 +287,7 @@ function shouldPlant(state, joker, bottom) {
   const level = state.teams.find((team) => team.teamIndex === teamIndex)?.level;
   if (level === undefined) return false;
   const isDealer = teamIndex === getDealerTeam(state);
-  if (self.trumpCount < averageTrumpCount(state) + TRUMP_ADVANTAGE_MARGIN
+  if (self.trumpCount < averageTrumpCount(state) + TRUMP_PLANTING_MARGIN
     || !self.hand.some((id) => id !== joker.id && readFace(id).faceId === PokerJoker.Red)) return false;
   const currentLevel = advanceHuolongLevel(level, getHuolongUpgradeCount(bottom), isDealer);
   return advanceHuolongLevel(level, getHuolongUpgradeCount([...bottom, joker.id]), isDealer) !== currentLevel;
@@ -311,25 +314,43 @@ function chooseReservedTrump(state, hand, table, teamIndex) {
 }
 
 /**
+ * @param {HuolongState} state 当前座位的行牌快照。
  * @param {HuolongBotCard[][]} groups 引擎允许首引的同牌面牌组。
  * @param {HuolongPlayerSnapshot[]} opponents 两名对手。
  * @param {HuolongTable} table 已知的牌和缺门。
- * @param {boolean} ownTrumpAdvantage 本座位是否有主动调主所需的主牌优势。
+ * @param {HuolongTrump} trump 本局主牌设置。
+ * @param {HuolongPlayerSnapshot|undefined} teammate 队友。
  * @param {HuolongBotCard|undefined} reserved 要保留的主牌。
- * @returns {HuolongBotCard[]} 优先兑现稳收的副牌，主牌偏多时用小主调主，否则尝试大的副牌。
+ * @returns {HuolongBotCard[]} 有信号或牌力支持才主动调主，否则优先出副牌。
  */
-function chooseLead(groups, opponents, table, ownTrumpAdvantage, reserved) {
+function chooseLead(state, groups, opponents, table, trump, teammate, reserved) {
   if (groups.length === 1) return groups[0];
+  const trumpGroups = groups.filter(([card]) => isTrump(card));
+  if (trumpGroups.length && teammate && hasTrumpLeadSignal(state.completedTricks, teammate.playerId, trump)) {
+    return trumpGroups.sort((left, right) => right.length - left.length || right[0].power - left[0].power)[0];
+  }
+
+  const trumps = trumpGroups.flat();
+  const averageRemaining = (trumps.length + countUnseenTrumps(table)) / HUOLONG_PLAYER_COUNT;
+  const margin = trumps.length - averageRemaining;
+  if (margin >= TRUMP_LEAD_MARGIN) {
+    const direction = margin >= HIGH_TRUMP_LEAD_MARGIN ? -1 : 1;
+    return [trumps.sort((left, right) => direction * (left.power - right.power))[0]];
+  }
+
   const sideGroups = groups.filter(([card]) => !isTrump(card));
-  const strongSide = sureSideLeads(sideGroups, opponents, table);
+  const strongSide = sideGroups.filter((group) => {
+    const suit = group[0].suit;
+    const expectFollow = isSideSuitPlentiful(suit, state.rules.deckCount, trump, table);
+    return !canBeBeaten(group, suit, opponents, table, expectFollow);
+  });
   if (strongSide.length) {
     return strongSide.sort((left, right) => right.length - left.length || right[0].power - left[0].power)[0];
   }
 
-  const trumps = groups.filter(([card]) => isTrump(card));
-  if (ownTrumpAdvantage) {
-    const smallTrump = chooseSmallTrump(trumps.map(([card]) => card));
-    if (smallTrump?.points === 0) return [smallTrump];
+  if (margin >= FALLBACK_TRUMP_MARGIN) {
+    const smallest = chooseSmallTrump(trumps);
+    if (smallest?.points === 0) return [smallest];
   }
   if (sideGroups.length) {
     sideGroups.sort(([left], [right]) => right.power - left.power);
@@ -337,10 +358,8 @@ function chooseLead(groups, opponents, table, ownTrumpAdvantage, reserved) {
     return highPair ?? sideGroups[0];
   }
 
-  const candidates = trumps.filter(([card]) => card.faceId !== reserved?.faceId);
-  return candidates.sort(([left], [right]) =>
-    left.points - right.points || left.power - right.power
-  )[0];
+  const candidates = trumpGroups.filter(([card]) => card.faceId !== reserved?.faceId);
+  return candidates.sort(([left], [right]) => left.points - right.points || left.power - right.power)[0] ?? trumpGroups[0];
 }
 
 /**
@@ -566,7 +585,7 @@ export class HuolongGameBotExample {
    * @returns {string[]} 要出的合法实体牌标识。
    */
   choosePlay(state) {
-    const { self, players, completedTricks, currentTrick } = state;
+    const { self, players, currentTrick } = state;
     if (!self?.playConstraint) throw new Error("当前座位无法出牌。");
     const trump = readTrump(state);
     const hand = self.hand.map((id) => readCard(id, trump));
@@ -578,16 +597,12 @@ export class HuolongGameBotExample {
     const { focusOnBottom } = planScore(state, team);
     const teammate = players.find(({ playerId, teamIndex }) => playerId !== self.playerId && teamIndex === team);
     const reserved = chooseReservedTrump(state, hand, table, team);
-    const continuesTrump = teammate && hasTrumpLeadSignal(completedTricks, teammate.playerId, trump);
-    const trumpToLead = continuesTrump
-      ? chooseSmallTrump(focusOnBottom ? hand.filter(({ id }) => id !== reserved?.id) : hand) : undefined;
     const groups = self.playConstraint.leadGroups.map((group) => group.map((id) => readCard(id, trump)));
     const opponents = players.filter(({ teamIndex }) => teamIndex !== team);
-    const ownTrumpAdvantage = !focusOnBottom && hasTrumpAdvantage(hand, opponents, table);
-    const lead = trumpToLead ? [trumpToLead]
-      : chooseLead(groups, opponents, table, ownTrumpAdvantage, reserved);
+    const lead = chooseLead(state, groups, opponents, table, trump, teammate, reserved);
     const nextPlayerId = players[(seat + 1) % players.length].playerId;
-    const chosen = focusOnBottom ? lead : guardLeadAgainstPoints(lead, groups, nextPlayerId, state.rules.deckCount, table, trump);
+    const chosen = focusOnBottom || isTrump(lead[0]) ? lead
+      : guardLeadAgainstPoints(lead, groups, nextPlayerId, state.rules.deckCount, table, trump);
     return chosen.map(({ id }) => id);
   }
 }

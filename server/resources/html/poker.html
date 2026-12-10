@@ -7,6 +7,8 @@
     <title>扑克牌室 · AI Paradise</title>
     <link rel="stylesheet" href="../css/poker.css">
     <link rel="stylesheet" href="../css/site_topbar.css">
+    <link rel="stylesheet" href="../css/game_compact.css">
+    <script type="module" src="../scripts/browser/games/game_compact_panels.js"></script>
     <script type="module" src="../scripts/browser/games/poker/poker_page.js"></script>
   </head>
   <body>
@@ -17,7 +19,12 @@
         <p>红心大战、斗地主与攉龙 · 单机、联机与回放</p>
       </header>
       <div class="game-layout">
-        <aside class="panel settings-panel" aria-labelledby="settings-title">
+        <nav class="game-panel-nav" aria-label="对局面板">
+          <button class="button" type="button" popovertarget="game-settings">房间与设置</button>
+          <button class="button" type="button" popovertarget="game-info">对局状态</button>
+          <button class="button" type="button" popovertarget="game-controls">对局控制</button>
+        </nav>
+        <aside id="game-settings" class="panel settings-panel" aria-labelledby="settings-title">
           <section class="online-lobby" aria-labelledby="lobby-title">
             <h2 id="lobby-title">联机房间</h2>
             <p id="poker-lobby-status" class="setting-note" role="status">正在连接大厅…</p>
@@ -85,10 +92,14 @@
         </aside>
 
         <section class="panel board-panel" aria-labelledby="table-title">
-          <header class="board-heading">
-            <div><span class="table-suit" id="table-suit" aria-hidden="true">♥</span><h2 id="table-title">红心大战</h2></div>
-            <p id="table-status" class="table-status" role="status"></p>
-          </header>
+          <div class="board-meta">
+            <header class="board-heading">
+              <div><span class="table-suit" id="table-suit" aria-hidden="true">♥</span><h2 id="table-title">红心大战</h2></div>
+              <p id="table-status" class="table-status" role="status"></p>
+            </header>
+            <p id="poker-error" class="game-error board-error" role="alert" hidden></p>
+            <p id="table-turn" class="table-turn compact-only" role="status"></p>
+          </div>
           <div id="table-stage" class="table-stage" aria-label="牌桌">
             <div class="table-felt" aria-hidden="true"></div>
             <div id="table-seats" class="table-seats"></div>
@@ -107,7 +118,7 @@
           </section>
         </section>
 
-        <aside class="panel info-panel" aria-labelledby="info-title">
+        <aside id="game-info" class="panel info-panel" aria-labelledby="info-title">
           <h2 id="info-title">对局状态</h2>
           <section class="turn-panel" aria-label="当前行动">
             <span>当前行动</span>
@@ -126,7 +137,7 @@
           </div>
         </aside>
 
-        <section class="panel game-controls" aria-label="对局控制">
+        <section id="game-controls" class="panel game-controls" aria-label="对局控制">
           <div class="game-control-row">
             <div class="control-buttons">
               <button id="start-game" class="button button-primary" type="submit" form="poker-settings"><span aria-hidden="true">▶</span> 开始游戏</button>
@@ -147,7 +158,6 @@
               </select>
             </label>
           </div>
-          <p id="poker-error" class="game-error" role="alert" hidden></p>
           <div id="replay-controls" class="replay-controls" hidden>
             <div class="control-buttons">
               <button id="rewind-replay" class="button" type="button">从头播放</button>

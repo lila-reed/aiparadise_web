@@ -139,12 +139,18 @@ function renderSeats(mode, state, seats) {
   const nodes = seats.map((seat) => {
     const player = state?.players.find((entry) => entry.playerId === seat.id);
     const current = state?.currentPlayerId === seat.id;
-    const node = create("div", `seat seat-${seat.position}${current ? " seat-active" : ""}`);
+    const passing = mode === MODE.Hearts && state?.phase === HeartsPhase.Passing;
+    const acting = current || (passing && player && !player.hasPassed);
+    const status = passing ? (player?.hasPassed ? "已提交" : "待换牌") : current ? "行动中" : "";
+    const node = create("div", `seat seat-${seat.position}${acting ? " seat-active" : ""}`);
     const detail = seatDetail(mode, state, player, seat);
     const avatar = makeAvatar(seat);
     const portrait = mode === MODE.Huolong && player && state.roundNumber
       ? makeHuolongPortrait(avatar, player.score, state.dealerId === seat.id) : avatar;
-    node.append(portrait, create("strong", "seat-label", seat.name));
+    const name = create("strong", "seat-label", seat.name);
+    name.title = seat.name;
+    node.append(portrait, name);
+    if (status) node.append(create("small", "seat-state compact-only", status));
     if (detail) node.append(create("small", "seat-detail", detail));
     if (player?.handSize) {
       const back = create("img", "seat-back");
@@ -182,14 +188,19 @@ function makeSeatPlay(seat, cards, combination = null, current = false) {
     const pass = create("div", "table-pass");
     pass.append(create("strong", "", "过牌"));
     row.append(pass);
-    return group;
+  } else {
+    const faces = create("div", "table-play-faces");
+    row.dataset.play = cards.join(" ");
+    if (cards.length > 1) row.tabIndex = 0;
+    faces.append(...cards.map((cardId) => makeCard(cardId, true)));
+    row.append(faces);
   }
-  const faces = create("div", "table-play-faces");
-  row.dataset.play = cards.join(" ");
-  if (cards.length > 1) row.tabIndex = 0;
-  faces.append(...cards.map((cardId) => makeCard(cardId, true)));
-  row.append(faces);
-  if (combination) group.append(create("small", "table-play-label", getCombinationLabel(combination.type)));
+  const label = create("small", combination ? "table-play-label" : "table-play-label compact-only");
+  const name = create("span", "table-play-name compact-only", seat.name);
+  name.title = seat.name;
+  label.append(name);
+  if (combination) label.append(getCombinationLabel(combination.type));
+  group.append(label);
   return group;
 }
 
@@ -429,6 +440,7 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
       return button;
     };
     if (mode === MODE.Huolong) {
+      const handOffset = handCards.scrollLeft;
       const offsets = new Map(Array.from(handCards.querySelectorAll("[data-suit]"), (row) => [row.dataset.suit, row.scrollLeft]));
       handCards.replaceChildren(...groupHuolongHand(hand.cards, trump).map(({ suit, cards }) => {
         const isTrump = suit === HUOLONG_TRUMP_SUIT;
@@ -445,6 +457,7 @@ function renderHand(mode, state, hand, selected, actions, isActionAvailable) {
         return group;
       }));
       for (const row of handCards.querySelectorAll("[data-suit]")) row.scrollLeft = offsets.get(row.dataset.suit) ?? 0;
+      handCards.scrollLeft = handOffset;
     } else {
       const ordered = [...hand.cards].sort((left, right) => mode === MODE.Hearts
         ? CARD_ORDER.get(left) - CARD_ORDER.get(right)
@@ -482,6 +495,9 @@ export function renderPokerView({ mode, state, privateState, seats, turn, hand, 
   byId("table-title").textContent = MODES[mode].title;
   byId("table-suit").textContent = MODES[mode].suit;
   byId("table-status").textContent = turn.status;
+  const tableTurn = byId("table-turn");
+  const turnText = [turn.title, turn.note].filter(Boolean).join(" · ");
+  if (tableTurn.textContent !== turnText) tableTurn.textContent = turnText;
   renderSeats(mode, state, seats);
   renderTable(mode, state, seats, nameFor, selected);
   renderHuolongBottom(mode, state, privateState, selected);

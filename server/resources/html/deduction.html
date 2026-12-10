@@ -7,6 +7,8 @@
     <title>推理圆桌 · AI Paradise</title>
     <link rel="stylesheet" href="../css/site_topbar.css">
     <link rel="stylesheet" href="../css/deduction.css">
+    <link rel="stylesheet" href="../css/game_compact.css">
+    <script type="module" src="../scripts/browser/games/game_compact_panels.js"></script>
     <script type="module" src="../scripts/browser/games/deduction/deduction_page.js"></script>
   </head>
   <body>
@@ -21,7 +23,12 @@
       </header>
 
       <div class="game-layout">
-        <aside class="panel settings-panel" aria-labelledby="settings-title">
+        <nav class="game-panel-nav" aria-label="对局面板">
+          <button class="button" type="button" popovertarget="game-settings">对局设置</button>
+          <button class="button" type="button" popovertarget="game-info">对局状态</button>
+          <button class="button" type="button" popovertarget="game-controls">对局控制</button>
+        </nav>
+        <aside id="game-settings" class="panel settings-panel" aria-labelledby="settings-title">
           <h2 id="settings-title">对局设置</h2>
           <form id="deduction-settings">
             <fieldset id="match-settings" aria-label="新对局设置">
@@ -62,11 +69,14 @@
         </aside>
 
         <section id="board-panel" class="panel board-panel" aria-labelledby="table-title">
-          <header class="board-heading">
-            <div><span id="mode-mark" class="mode-icon" aria-hidden="true">☾</span><h2 id="table-title">狼人杀</h2></div>
-            <p id="table-status" class="table-status"></p>
-          </header>
-          <div id="table-stage" class="table-stage" aria-label="圆桌座位">
+          <div class="board-meta">
+            <header class="board-heading">
+              <div><span id="mode-mark" class="mode-icon" aria-hidden="true">☾</span><h2 id="table-title">狼人杀</h2></div>
+              <p id="table-status" class="table-status"></p>
+            </header>
+            <p id="control-error" class="error-message board-error" role="alert" hidden></p>
+          </div>
+          <div id="table-stage" class="table-stage roster-stage" aria-label="圆桌座位">
             <div class="table-rim" aria-hidden="true"></div>
             <div class="table-felt" aria-hidden="true"></div>
             <div class="table-center">
@@ -76,6 +86,7 @@
               <span id="table-round"></span>
             </div>
             <ol id="table-seats" class="table-seats"></ol>
+            <p id="table-latest-message" class="table-latest-message compact-only" tabindex="0" hidden></p>
           </div>
           <section class="action-panel" aria-labelledby="action-title">
             <header><h3 id="action-title">玩家操作</h3><span id="action-view"></span></header>
@@ -84,7 +95,7 @@
           </section>
         </section>
 
-        <aside class="panel info-panel" aria-labelledby="info-title">
+        <aside id="game-info" class="panel info-panel" aria-labelledby="info-title">
           <h2 id="info-title">对局状态</h2>
           <section class="turn-card" aria-labelledby="turn-title">
             <h3 id="turn-title">当前行动</h3>
@@ -103,7 +114,7 @@
           </div>
         </aside>
 
-        <section class="panel game-controls" aria-label="对局控制">
+        <section id="game-controls" class="panel game-controls" aria-label="对局控制">
           <div class="control-row">
             <div class="control-buttons">
               <button id="start-game" class="button button-primary" type="submit" form="deduction-settings"><span aria-hidden="true">▶</span> 开始游戏</button>
@@ -121,7 +132,6 @@
               <button id="step-replay" class="button button-primary" type="button">下一步 <span aria-hidden="true">→</span></button>
             </div>
           </div>
-          <p id="control-error" class="error-message" role="alert" hidden></p>
         </section>
       </div>
 

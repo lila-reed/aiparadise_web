@@ -32,7 +32,7 @@ export function avatar(index, avatarPath = null, className = "seat-avatar") {
   const PORTRAIT_ROWS = 3;
   const portrait = element("span", className);
   const x = (index % PORTRAIT_COLUMNS) / (PORTRAIT_COLUMNS - 1);
-  const y = Math.floor(index / PORTRAIT_COLUMNS) / (PORTRAIT_ROWS - 1);
+  const y = (Math.floor(index / PORTRAIT_COLUMNS) % PORTRAIT_ROWS) / (PORTRAIT_ROWS - 1);
   portrait.style.backgroundPosition = `${x * 100}% ${y * 100}%`;
   portrait.setAttribute("aria-hidden", "true");
   return portrait;

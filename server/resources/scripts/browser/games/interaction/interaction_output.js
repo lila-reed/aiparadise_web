@@ -43,6 +43,8 @@ export class InteractionPageOutput {
   #lastDataset = null;
   /** 对局记录弹窗当前分页。 */
   #historyTab = HISTORY_TAB.Speech;
+  /** 已挂载的操作请求，用于保留联机刷新前的输入、选择和焦点。 */
+  #renderedDecision = null;
   /** 静态规则配置缓存。 */
   #ruleGuides = null;
   #ruleGuideRequest = null;
@@ -402,10 +404,17 @@ export class InteractionPageOutput {
     byId("table-status").textContent = room
       ? `${settings.playerCount} 人联机房间 · 第 ${(room.matchCount ?? 0) + (room.matchId && !room.finished ? 1 : 0) || 1} 局`
       : "未加入联机房间";
+    const latestBubble = state ? this.#latestBubble(mode, state) : null;
+    const latest = byId("table-latest-message");
+    latest.hidden = !latestBubble;
+    const latestText = latestBubble ? `${seats.get(latestBubble.playerId)?.displayName ?? latestBubble.playerId} · ${latestBubble.text}` : "";
+    if (latest.textContent !== latestText) latest.textContent = latestText;
+    const pending = byId("table-pending");
 
     if (!state) {
       byId("table-phase").textContent = room ? "等待开局" : "请先创建或加入房间";
       byId("table-actor").hidden = true;
+      pending.hidden = true;
       byId("table-round").textContent = room
         ? `已入座 ${room.seats.filter((seat) => seat.occupied || seat.type === SEAT_TYPE.Bot).length} / ${settings.playerCount} 席`
         : "";
@@ -415,6 +424,8 @@ export class InteractionPageOutput {
 
     const actingIds = this.#getActingPlayerIds(mode, state);
     const finished = state.phase === UndercoverPhase.Finished || state.phase === HedbanzPhase.Finished;
+    pending.hidden = finished || actingIds.length < 2;
+    pending.textContent = pending.hidden ? "" : actingIds.map((id) => seats.get(id)?.displayName ?? id).join("、");
     let centerTitle = config.phases[state.phase] ?? state.phase;
     if (finished) {
       if (mode === MODE.Undercover && state.winner) {
@@ -447,7 +458,7 @@ export class InteractionPageOutput {
       byId("table-round").textContent = state.round > 0 ? `第 ${state.round} 轮 · 第 ${state.turn} 回合 · ${state.category ?? ""}` : "";
     }
 
-    const latestBubble = this.#latestBubble(mode, state);
+    const seatScroll = byId("table-seats").scrollTop;
     const seatItems = state.players.map((player) => {
       const seat = seats.get(player.playerId);
       const angle = -Math.PI / 2 + seat.index * (2 * Math.PI / state.players.length);
@@ -465,11 +476,14 @@ export class InteractionPageOutput {
 
       item.append(avatar(seat.index, seat.avatarPath));
       const nameTag = seat.isSelf ? `${seat.displayName} (我)` : seat.displayName;
-      item.append(element("span", "table-seat-name", nameTag));
+      const name = element("span", "table-seat-name", nameTag);
+      name.title = nameTag;
+      item.append(name);
 
       if (mode === MODE.Hedbanz) {
         const wordLabel = player.word !== null ? player.word : "???";
         const wordTag = element("span", `table-seat-word${player.word === null ? " is-hidden-word" : ""}`, wordLabel);
+        wordTag.title = wordLabel;
         item.append(wordTag);
       } else if (finished && player.word) {
         item.append(element("span", "table-seat-word", `${UNDERCOVER_ROLE_LABEL[player.role]} · ${player.word}`));
@@ -511,6 +525,7 @@ export class InteractionPageOutput {
       return item;
     });
     byId("table-seats").replaceChildren(...seatItems);
+    byId("table-seats").scrollTop = seatScroll;
   }
 
   /** 未开局前在圆桌周围渲染入座玩家与空座等待状态。 */
@@ -540,6 +555,15 @@ export class InteractionPageOutput {
     const viewLabel = byId("action-view");
     const container = byId("player-actions");
     const seatLabel = (id) => seats.get(id)?.displayName ?? id;
+    const word = byId("action-word");
+    const selfWord = state?.self?.word;
+    word.hidden = mode !== MODE.Undercover || !selfWord;
+    word.textContent = word.hidden ? "" : `我的词条 · ${selfWord}`;
+
+    const request = state?.self?.request;
+    const decision = request ? JSON.stringify([this.#matchView.matchId, request]) : null;
+    if (decision && decision === this.#renderedDecision) return;
+    this.#renderedDecision = decision;
 
     if (!room) {
       viewLabel.textContent = "联机大厅";
@@ -555,8 +579,8 @@ export class InteractionPageOutput {
       return;
     }
 
-    if (state.self?.request) {
-      container.replaceChildren(this.#inputController.renderDecisionControls(state.self.request, seatLabel));
+    if (request) {
+      container.replaceChildren(this.#inputController.renderDecisionControls(request, seatLabel));
       return;
     }
 

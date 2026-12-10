@@ -161,6 +161,9 @@ function renderTable(view, observedPlayers) {
   byId("table-round").textContent = round === 0 ? "" : [roundLabel, roundDetail].filter(Boolean).join(" · ");
 
   const speech = visibleSpeech(state, lastSpeech);
+  const latest = byId("table-latest-message");
+  latest.hidden = !speech;
+  latest.textContent = speech ? `${getSeatLabel(seats, speech.playerId)} · ${speech.text}` : "";
   const seatClues = mode === MODE.Werewolf ? getWerewolfSeatClues(state, seats) : new Map();
   const items = state.players.map((player) => {
     const seat = seats.get(player.playerId);

@@ -159,3 +159,4 @@ out
 .yarn/install-state.gz
 .pnp.*
 /.bin
+/tools/node-v26.13.1-win-x64

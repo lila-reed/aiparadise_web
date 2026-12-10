@@ -5,7 +5,12 @@ $npmPath = Join-Path $nodeHome '/npm.ps1'
 #$modulesPath = Join-Path $nodeHome '/node_modules/'
 $modulesPath = Join-Path $PSScriptRoot '../node_modules/'
 
+npm config set allow-scripts=pnpm --location=user
+npm config set allow-scripts=@opencode/cli --location=user
+
 $packages = @(
+    @('pnpm','-g'),
+    @('@opencode/cli','-g'),
     @('tsc',''),
     @('tsx',''),
     @('esbuild',''),

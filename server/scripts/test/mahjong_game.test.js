@@ -192,6 +192,67 @@ test("四个示例机器人通过端口完成两种玩法的小局，并优先�
   assert.equal(winning.getState().result.wins[0].seat, 0);
 });
 
+test("示例机器人依据牌效选择弃牌并在可行时优先报听", () => {
+  const bot = new MahjongGameBotExample();
+  const efficient = deal("basic", {
+    hands: [[0, 1, 2, 9, 10, 11, 18, 19, 20, 3, 4, 6, 27]],
+    draws: [33],
+  });
+  const efficientState = efficient.getState(0);
+  const efficientDecision = bot.chooseAction(efficientState);
+  assert.ok(efficientState.self.legalActions.includes(efficientDecision));
+  assert.ok([6, 27, 33].includes(efficientDecision.tile));
+
+  const ready = deal("basic", { hands: [MIXED_WAIT], draws: [33] });
+  const readyState = ready.getState(0);
+  const readyDecision = bot.chooseAction(readyState);
+  assert.ok(readyState.self.legalActions.includes(readyDecision));
+  assert.equal(readyDecision.type, A.DeclareReady);
+});
+
+test("示例机器人会用较安全的牌防守，并选择能形成听牌的吃牌", () => {
+  const bot = new MahjongGameBotExample();
+  const defensiveState = {
+    variant: "basic",
+    phase: Phase.Discard,
+    remainingDraws: 20,
+    wildTile: null,
+    players: [
+      { seat: 0, declaredReady: false, discards: [], melds: [] },
+      { seat: 1, declaredReady: true, discards: [27, 27, 27], melds: [] },
+      { seat: 2, declaredReady: false, discards: [], melds: [] },
+      { seat: 3, declaredReady: false, discards: [], melds: [] },
+    ],
+    self: {
+      seat: 0,
+      hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 3, 4, 6, 27, 28],
+      waits: null,
+      waitContext: {},
+      legalActions: [{ type: A.Discard, tile: 27 }, { type: A.Discard, tile: 28 }],
+    },
+  };
+  assert.equal(bot.chooseAction(defensiveState).tile, 27);
+
+  const responseState = {
+    variant: "basic",
+    phase: Phase.Response,
+    remainingDraws: 20,
+    wildTile: null,
+    offer: { type: A.Discard, seat: 3, tile: 20 },
+    players: Array.from({ length: 4 }, (_, seat) => ({
+      seat, declaredReady: false, discards: [], melds: [],
+    })),
+    self: {
+      seat: 0,
+      hand: [0, 1, 2, 9, 10, 11, 18, 19, 21, 22, 23, 27, 27],
+      waits: null,
+      waitContext: {},
+      legalActions: [{ type: A.Chi, start: 18 }, { type: A.Pass }],
+    },
+  };
+  assert.deepEqual(bot.chooseAction(responseState), { type: A.Chi, start: 18 });
+});
+
 test("胡先于碰吃，同张多人胡按各自番型、座次或最大番裁决", () => {
   const fixture = { hands: [[7], MIXED_WAIT, PURE_WAIT, [7, 7]], draws: [33] };
   for (const [policy, expected] of [

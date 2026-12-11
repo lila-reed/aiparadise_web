@@ -15,7 +15,7 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const ORIGIN_SCHEMES = new Set(['http:', 'https:']);
 const SEAT_NAMES = MAHJONG_DEFAULT_PLAYER_IDS;
-const BOT_DELAY_MS = 320;
+const BOT_DELAY_MS = 1000;
 const BOT = new MahjongGameBotExample();
 /** 裁判生成的单座位操作。 */
 type Decision = Parameters<MahjongGame['submitAction']>[1];
@@ -231,10 +231,11 @@ export class MahjongRooms {
     const phase = roomPhase(room);
     const names = SEAT_NAMES.map((_, index) => room.members.has(index) ? playerName(room.members.get(index)!) : index >= room.humanCount ? '麻将 Bot' : null);
     const avatars = SEAT_NAMES.map((_, index) => room.members.get(index)?.account?.avatar_path ?? null);
+    const genders = SEAT_NAMES.map((_, index) => index >= room.humanCount ? '男' : room.members.get(index)?.account?.gender ?? null);
     for (const [seat, client] of room.members) this.send(client, {
       type: MAHJONG_EVENT.Room,
       room: { id: room.id, variant: room.variant, rules: room.rules, host: playerName(room.host), players: room.members.size, capacity: room.humanCount,
-        phase, seat, isHost: client === room.host, names, avatars, humanCount: room.humanCount, matchId: room.matchId ?? null },
+        phase, seat, isHost: client === room.host, names, avatars, genders, humanCount: room.humanCount, matchId: room.matchId ?? null },
     });
     this.broadcastLobby();
   }

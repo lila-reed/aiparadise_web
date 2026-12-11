@@ -2,9 +2,10 @@ import {
   getMahjongWaitDetails, MahjongAction as Action, MahjongFan as Fan, MahjongSpecialMeld as Meld,
 } from "../../../common/games/mahjong/index.js";
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
+import { getMahjongDiscardSound, getMahjongMeldSound, getMahjongWinSound } from "./mahjong_audio.js";
 
 const IMAGE_DIR = new URL("../../../../image/mahjong/", import.meta.url);
-const BOT_PORTRAITS = ["deepseek", "chatgpt", "claude", "qwen"];
+const BOT_PORTRAITS = ["claude", "chatgpt", "deepseek", "qwen"];
 const SUITS = ["wan", "tiao", "tong"];
 const SUIT_NAMES = ["万", "条", "筒"];
 export const WINDS = ["东", "南", "西", "北"];
@@ -107,12 +108,14 @@ export class MahjongView {
   #previous = null;
   #buttons = [];
   #seatElements;
+  #playSound;
   #waitRevision = null;
   #waits = [];
 
-  /** @param {(decision: object) => void} submit 提交裁判已提供的合法选项。 */
-  constructor(submit) {
+  /** @param {(decision: object) => void} submit 提交合法选项。 @param {(sound: string, voice: string) => void} playSound 播放动作语音。 */
+  constructor(submit, playSound = () => {}) {
     this.#submit = submit;
+    this.#playSound = playSound;
     this.#seatElements = WINDS.map(() => this.#makeSeat());
     byId("mj-seat-zones").append(...this.#seatElements.map(seat => seat.zone));
     byId("mj-table-emblem").append(...[0, 31, 19].map(tile => tileElement(tile)));
@@ -229,6 +232,7 @@ export class MahjongView {
       item.ready.hidden = !player?.declaredReady;
       item.river.setAttribute("aria-label", `${name}的牌河`);
       item.melds.setAttribute("aria-label", `${name}的鸣牌`);
+      item.melds.hidden = seat === viewer;
       item.river.replaceChildren(...(player?.discardHistory ?? player?.discards ?? []).map((tile, index) => {
         const node = tileElement(tile, state.wildTile);
         if (state.lastDiscard?.seat === seat && state.lastDiscard.index === index) {
@@ -240,8 +244,11 @@ export class MahjongView {
       item.melds.replaceChildren(...(player?.melds ?? []).map(meld => {
         const group = document.createElement("span");
         group.className = "mj-meld";
+        group.setAttribute("role", "group");
         group.title = MELD_LABELS[meld.type] ?? "";
-        group.append(...meld.tiles.map(tile => tileElement(tile, state.wildTile)));
+        group.setAttribute("aria-label", group.title || "鸣牌");
+        group.append(...meld.tiles.map((tile, index) =>
+          tileElement(seat === viewer && meld.type === Action.ConcealedKong && index === 0 ? null : tile, state.wildTile)));
         return group;
       }));
       const score = document.createElement("div");
@@ -260,10 +267,12 @@ export class MahjongView {
     const hand = byId("mj-hand");
     const state = this.#data.state;
     const focusedIndex = hand.contains(document.activeElement) ? document.activeElement.dataset.index : null;
+    hand.style.removeProperty("--tile");
     if (!state?.self) {
       const note = document.createElement("span");
       note.className = "mj-hand-placeholder";
       note.textContent = "手牌将在开局后显示";
+      hand.setAttribute("aria-label", "我的手牌");
       hand.replaceChildren(note);
       return;
     }
@@ -287,7 +296,21 @@ export class MahjongView {
       if (!button.disabled) button.addEventListener("click", () => this.#submit(discards.get(tile)));
       return button;
     });
-    hand.replaceChildren(...items);
+    const ownMelds = Number.isInteger(this.#data.viewer) ? this.#seatElements[this.#data.viewer]?.melds : null;
+    const meldGroups = ownMelds ? [...ownMelds.children] : [];
+    const tileCount = items.length + meldGroups.reduce((count, group) => count + group.querySelectorAll(".mj-tile").length, 0);
+    const tileProbe = document.createElement("span");
+    tileProbe.className = "mj-tile";
+    tileProbe.style.cssText = "position: absolute; visibility: hidden";
+    hand.append(tileProbe);
+    const normalTileSize = tileProbe.getBoundingClientRect().width;
+    tileProbe.remove();
+    if (tileCount) {
+      const fittedTileSize = Math.min(normalTileSize, (hand.clientWidth - 24) / tileCount);
+      if (fittedTileSize < normalTileSize) hand.style.setProperty("--tile", `${fittedTileSize}px`);
+    }
+    hand.setAttribute("aria-label", meldGroups.length ? "我的手牌与鸣牌" : "我的手牌");
+    hand.replaceChildren(...meldGroups, ...items);
     if (focusedIndex != null) items.find(item => item.dataset.index === focusedIndex)?.focus({ preventScroll: true });
   }
 
@@ -396,18 +419,33 @@ export class MahjongView {
       overlay.replaceChildren();
       return;
     }
+    if (state.isReplay) return;
     if (before.actionCount === state.actionCount) return;
     for (const player of state.players) {
       const prior = before.players[player.seat];
+      const voice = this.#data.voices[player.seat];
+      const oldDiscards = prior.discardHistory ?? prior.discards;
+      const newDiscards = player.discardHistory ?? player.discards;
+      for (const tile of newDiscards.slice(oldDiscards.length)) {
+        this.#playSound(getMahjongDiscardSound(tile), voice);
+      }
       const reports = player.melds.flatMap((meld, index) => {
         const old = prior.melds[index];
         const label = MELD_LABELS[meld.type];
+        if (!old || old.type !== meld.type || old.tiles.length !== meld.tiles.length) {
+          const sound = getMahjongMeldSound(meld.type);
+          if (sound) this.#playSound(sound, voice);
+        }
         return label && meld.type !== Meld.Flower && old?.type !== meld.type
           ? [label] : [];
       });
-      if (player.declaredReady && !prior.declaredReady) reports.push("报听");
+      if (player.declaredReady && !prior.declaredReady) {
+        reports.push("报听");
+        this.#playSound("tingpai", voice);
+      }
       const win = !before.result && state.result?.wins.find(entry => entry.seat === player.seat);
       if (win || reports.length) {
+        if (win) this.#playSound(getMahjongWinSound(win, before.offer), voice);
         const position = positionOf(player.seat, this.#data.viewer);
         overlay.querySelector(`[data-position="${position}"]`)?.remove();
         const item = document.createElement("span");

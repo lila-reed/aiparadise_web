@@ -5,6 +5,7 @@ import {
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
 import { renderUserBar } from "../../auth/user-bar.js";
 import { LOGIN_PAGE_PATH, verifyLogin } from "../../auth/session.js";
+import { getMahjongVoice, MahjongAudio } from "./mahjong_audio.js";
 import { initializeMahjongLayout } from "./mahjong_layout.js";
 import { MahjongOnline } from "./mahjong_online.js";
 import { MahjongSession } from "./mahjong_session.js";
@@ -16,7 +17,7 @@ const LOCAL_BOTS = [1, 2, 3];
 const SWAP_HAND_FIELD = "handTile";
 const SWAP_WALL_FIELD = "wallTile";
 const NO_SWAP_TILES = "牌堆中没有可交换的牌。";
-const BOT_NAMES = ["", "ChatGPT", "Claude", "Qwen"];
+const BOT_NAMES = ["Claude", "ChatGPT", "DeepSeek", "Qwen"];
 const ROOM_LABELS = {
   [RoomPhase.Waiting]: "等待开局", [RoomPhase.Playing]: "对局中",
   [RoomPhase.RoundEnded]: "小局结算", [RoomPhase.Finished]: "已结束",
@@ -43,7 +44,8 @@ let finishedKeys = new Set();
 let fileRequest = 0;
 let swapRevision = null;
 
-const view = new MahjongView(move);
+const audio = new MahjongAudio(byId("mj-mute"), showError);
+const view = new MahjongView(move, (sound, voice) => audio.play(sound, voice));
 const settings = new MahjongSettings(refresh);
 const session = new MahjongSession(snapshot => {
   state = snapshot;
@@ -143,7 +145,14 @@ function seatDisplay(snapshot) {
   });
   const avatars = { ...room?.avatars };
   if (user && !snapshot?.isReplay) avatars[viewer] = user.avatarPath || "/image/auth/head.png";
-  return { names, avatars, viewer, bots };
+  const voices = WINDS.map((_, seat) => {
+    const isBot = room ? seat >= room.humanCount
+      : snapshot?.isReplay ? snapshot.players[seat]?.playerId?.startsWith("bot-")
+        : seat > 0;
+    const gender = room ? room.genders?.[seat] : seat === 0 ? user?.gender : null;
+    return getMahjongVoice(gender, isBot);
+  });
+  return { names, avatars, viewer, bots, voices };
 }
 
 /** 根据状态区分本人出牌、本人可响应、其他座位操作及结算。 */

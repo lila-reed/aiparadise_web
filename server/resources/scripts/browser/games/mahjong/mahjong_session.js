@@ -6,7 +6,7 @@ import { MahjongGameOutput } from "../../../common/games/mahjong/mahjong_game_ou
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
 
 const SEAT_COUNT = 4;
-const DEFAULT_BOT_DELAY = 450;
+const DEFAULT_BOT_DELAY = 1000;
 const PLAYER_IDS = Object.freeze(["player", "bot-1", "bot-2", "bot-3"]);
 
 /**

@@ -48,11 +48,13 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   const url = `ws://${host}${MAHJONG_SOCKET_PATH}`;
 
-  function connect(name?: string) {
+  function connect(name?: string, gender = '女') {
     const headers: Record<string, string> = { Origin: `http://${host}` };
     if (name) {
       const token = randomUUID();
-      db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser).id);
+      db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser, {
+        nickname: name, gender, avatarPath: '',
+      }).id);
       headers.Cookie = `${authConfig.tokenCookieName}=${token}`;
     }
     const socket = new WebSocket(url, { headers });
@@ -77,7 +79,7 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
     visitor.send({ type: 'create', variant: 'basic', humanCount: 1 });
     assert.match((await visitor.next('error')).message, /登录/);
 
-    const player = connect('mahjong-online');
+    const player = connect('mahjong-online', '男');
     await player.next('lobby');
     player.send({ type: 'create', variant: 'basic', humanCount: 1 });
     const roomFrame = await player.next('room');
@@ -85,6 +87,7 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
     assert.equal(roomFrame.room.seat, 0);
     assert.equal(roomFrame.room.capacity, 1);
     assert.equal(roomFrame.room.names[3], '麻将 Bot');
+    assert.deepEqual(roomFrame.room.genders, ['男', '男', '男', '男']);
     player.send({ type: 'start', roomId });
     const initial = await player.next('state');
     assert.equal(initial.state.self.seat, 0);
@@ -171,7 +174,9 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
       revision: readyInitial.revision, decision: readyDecision });
     // 自己只提交报听，下一次摸切由服务端追加并推送，观察者可以定位出牌记录中的该牌。
     const automatic = await readyPlayer.next('state', frame => frame.state.players[0].discardHistory.length === 2);
-    assert.deepEqual(automatic.state.players[0].discardHistory, [33, 32]);
+    // Bot claims can change which wall tile the ready player draws next.
+    assert.equal(automatic.state.players[0].discardHistory[0], 33);
+    assert.equal(automatic.state.players[0].discardHistory.length, 2);
     assert.deepEqual(automatic.state.lastDiscard, { seat: 0, index: 1 });
     assert.ok(automatic.state.players[0].declaredReady);
   } finally {

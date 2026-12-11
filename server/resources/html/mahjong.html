@@ -67,6 +67,7 @@
                 <span id="mj-network-status" role="status"></span>
                 <time id="mj-local-time" title="本地设备时间"></time>
               </div>
+              <button id="mj-mute" class="mj-button mj-mute" type="button" aria-label="静音" title="静音" aria-pressed="false">🔊</button>
               <button id="mj-share" class="mj-button" type="button">分享</button>
               <button id="mj-landscape" class="mj-button" type="button" aria-pressed="false"><span aria-hidden="true">⛶</span> <span id="mj-landscape-label">横屏模式</span></button>
               <span id="mj-share-status" class="page-share-status" role="status"></span>
@@ -120,8 +121,8 @@
               <button id="mj-import" class="mj-button" type="button">导入回放</button>
               <input id="mj-replay-file" type="file" accept=".json,application/json" hidden>
               <label class="mj-bot-delay">Bot 出牌延时
-                <select id="mj-bot-delay"><option value="0">立即</option><option value="200">0.2 秒</option>
-                  <option value="450" selected>0.45 秒</option><option value="1000">1 秒</option></select>
+                <select id="mj-bot-delay"><option value="1000" selected>1 秒</option><option value="2000">2 秒</option>
+                  <option value="3000">3 秒</option></select>
               </label>
             </div>
             <div id="mj-replay-controls" class="mj-control-row mj-replay-controls" hidden>

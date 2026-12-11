@@ -239,7 +239,9 @@ export class InteractionPageOutput {
       const seatLabel = room.host ? "房主 · 1 号座" : `${Number(room.seat.split("-")[1])} 号座`;
       const roomPhase = room.finished ? "本局已结束" : room.matchId ? "对局中" : "等待开局";
       status.hidden = false;
-      status.textContent = `${room.hostName}的房间 · ${seatLabel} · ${roomPhase}`;
+      const online = room.seats.filter(seat => seat.online).length;
+      const occupied = room.seats.filter(seat => seat.occupied).length;
+      status.textContent = `${room.hostName}的房间 · ${seatLabel} · ${roomPhase} · ${online}/${occupied} 在线`;
       return;
     }
 
@@ -258,9 +260,11 @@ export class InteractionPageOutput {
       const title = element("strong", "", `${entry.hostName}的房间`);
       const modeTitle = MODES[entry.mode]?.title ?? entry.mode;
       const roomStatus = entry.finished ? "已结束" : entry.playing ? "对局中" : "等待加入";
-      const detail = element("span", "", `${modeTitle} · ${entry.playerCount}人局 · 真人 ${entry.players}/${entry.humanSeats} · ${roomStatus}`);
+      const detail = element("span", "", `${modeTitle} · ${entry.playerCount}人局 · ${entry.onlinePlayers}/${entry.players} 在线 · ${entry.players}/${entry.humanSeats} 席 · ${roomStatus}`);
       item.append(title, detail);
-      if (entry.openSeats.length > 0 && lobby.authenticated) {
+      if (entry.canResume) {
+        item.append(button("重新进入", () => this.#inputController.joinRoom(entry.id), "button"));
+      } else if (entry.openSeats.length > 0 && lobby.authenticated) {
         const line = element("div");
         const seats = document.createElement("select");
         seats.dataset.room = entry.id;
@@ -543,7 +547,7 @@ export class InteractionPageOutput {
       item.append(element("span", "table-seat-name", seat.isSelf ? `${seat.displayName} (我)` : seat.displayName));
       const notes = element("div", "table-seat-notes");
       item.dataset.notes = Math.sin(angle) <= 0.45 ? "below" : "above";
-      const statusText = !room ? "待建房" : seat.occupied ? "已入座" : seat.type === SEAT_TYPE.Bot ? "AI Bot" : "等待加入";
+    const statusText = !room ? "待建房" : seat.occupied ? (seat.online ? "已入座" : "已离线") : seat.type === SEAT_TYPE.Bot ? "AI Bot" : "等待加入";
       notes.append(element("span", "table-seat-marker", statusText));
       item.dataset.noteCount = "1";
       item.append(notes);
@@ -663,7 +667,7 @@ export class InteractionPageOutput {
       details.append(element("strong", "", seat.isSelf ? `${seat.displayName} (我)` : seat.displayName));
 
       const player = state?.players.find((item) => item.playerId === seat.id);
-      let subText = seat.occupied ? "已入座" : seat.type === SEAT_TYPE.Bot ? "AI Bot" : "空位";
+    let subText = seat.occupied ? (seat.online ? "已入座" : "已离线") : seat.type === SEAT_TYPE.Bot ? "AI Bot" : "空位";
       if (player) {
         if (mode === MODE.Undercover) {
           subText = player.role ? `${UNDERCOVER_ROLE_LABEL[player.role]} · ${player.alive ? "存活" : "出局"}` : (player.alive ? "存活" : "出局");
@@ -713,10 +717,12 @@ export class InteractionPageOutput {
     const isWaitingRoom = Boolean(room && !room.matchId);
     const isFinished = Boolean(room?.finished);
     const openHumans = room ? room.seats.filter((seat) => seat.type === SEAT_TYPE.Human && !seat.occupied).length : 0;
+    const offlineHumans = room?.seats.some((seat) => seat.occupied && !seat.online) ?? false;
 
     startBtn.hidden = Boolean(room?.matchId);
-    startBtn.disabled = !isWaitingRoom || !room.host || openHumans > 0;
+    startBtn.disabled = !isWaitingRoom || !room.host || openHumans > 0 || offlineHumans;
     restartBtn.hidden = !(room?.host && isFinished);
+    restartBtn.disabled = offlineHumans;
     returnBtn.hidden = !(room?.host && isFinished);
     exportBtn.disabled = !(this.#matchView?.canExport && room?.matchId) && !this.#lastDataset;
     historyBtn.disabled = !state;
@@ -726,7 +732,8 @@ export class InteractionPageOutput {
     } else if (!room.matchId) {
       badge.textContent = openHumans > 0
         ? `还差 ${openHumans} 名真人玩家入座（房主也可将空位改为 AI Bot）`
-        : room.host ? "全员已就绪，点击「开始游戏」" : "全员已就绪，等待房主开始游戏";
+        : offlineHumans ? "等待已占座的玩家重新连接"
+          : room.host ? "全员已就绪，点击「开始游戏」" : "全员已就绪，等待房主开始游戏";
     } else if (isFinished) {
       badge.textContent = `已完成 ${room.matchCount} 局 · 积分已累计`;
     } else {

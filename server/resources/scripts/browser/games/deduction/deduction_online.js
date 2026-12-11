@@ -2,6 +2,7 @@ import { DEDUCTION_EVENT, DEDUCTION_REQUEST, DEDUCTION_SOCKET_PATH } from "../..
 import { button, byId, element } from "./deduction_dom.js";
 import { MODES } from "./deduction_page_config.js";
 import { openAuthDialog } from "../../auth/auth_dialog.js";
+import { GameRoomInvite } from "../game_room_invite.js";
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -17,6 +18,8 @@ export class DeductionOnline {
   #lobby = null;
   /** 页面交互回调。 */
   #callbacks;
+  /** 在页面完成登录后处理推理圆桌邀请。 */
+  #invite = new GameRoomInvite(roomId => this.send(DEDUCTION_REQUEST.Join, { roomId }));
 
   /** @param {object} callbacks 页面接收房间、对局和错误的回调。 */
   constructor(callbacks) {
@@ -31,8 +34,7 @@ export class DeductionOnline {
     });
     window.addEventListener("pageshow", (event) => {
       if (event.persisted) {
-        this.#disconnect();
-        this.connect();
+        this.refreshAuthentication();
       }
     });
   }
@@ -49,12 +51,22 @@ export class DeductionOnline {
       if (this.#socket !== socket) return;
       try { this.#receive(JSON.parse(data)); } catch (error) { this.#callbacks.error(error); }
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", ({ code }) => {
       if (this.#socket !== socket) return;
       this.#socket = null;
-      this.#disconnect();
+      this.#disconnect(code);
       this.#retry = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
     });
+  }
+
+  /** 用浏览器当前的登录会话重新连接。 */
+  refreshAuthentication() {
+    clearTimeout(this.#retry);
+    const socket = this.#socket;
+    this.#socket = null;
+    socket?.close();
+    this.#disconnect();
+    this.connect();
   }
 
   /** 发送大厅或房间请求，座位始终由服务端认定。 */
@@ -63,15 +75,18 @@ export class DeductionOnline {
       this.#callbacks.error("联机连接已断开。");
       return;
     }
+    if (type === DEDUCTION_REQUEST.Leave) this.#invite.requestLeave();
     this.#socket.send(JSON.stringify({ roomId: this.room?.id, ...data, type }));
   }
 
-  /** 断线时退出当前房间，重连仅回到大厅。 */
-  #disconnect() {
+  /** 断线时暂时清空视图，重连后恢复当前房间。 */
+  #disconnect(code) {
     this.#lobby = null;
     const previous = this.room;
     this.room = null;
-    if (previous) this.#callbacks.left({ message: previous.matchId ? "联机连接已断开，对局已结束。" : "联机连接已断开，已离开房间。" });
+    const message = this.#invite.disconnect(code);
+    if (previous) this.#callbacks.left({ message });
+    else if (message) this.#callbacks.error(message);
     this.#render();
   }
 
@@ -81,10 +96,12 @@ export class DeductionOnline {
       case DEDUCTION_EVENT.Lobby:
         this.#lobby = message;
         this.#render();
+        this.#invite.receiveLobby(message.authenticated);
         break;
       case DEDUCTION_EVENT.Room: {
         const previous = this.room;
         this.room = message;
+        this.#invite.enterRoom(message.id, message.hostName);
         this.#callbacks.room(message, previous);
         this.#render();
         break;
@@ -100,11 +117,12 @@ export class DeductionOnline {
       case DEDUCTION_EVENT.Ended:
         if (this.room?.id !== message.roomId) break;
         this.room = null;
+        this.#invite.leaveRoom();
         this.#callbacks.left(message);
         this.#render();
         break;
       case DEDUCTION_EVENT.Error:
-        this.#callbacks.error(message.message);
+        if (!this.#invite.receiveError(message.message)) this.#callbacks.error(message.message);
         break;
     }
   }
@@ -118,7 +136,7 @@ export class DeductionOnline {
     status.replaceChildren();
     if (this.room) {
       const { seats, host, matchId, finished } = this.room;
-      const occupancy = `${seats.filter(({ name }) => name !== null).length} / ${seats.length} 人`;
+      const occupancy = `${seats.filter(({ online }) => online).length} / ${seats.length} 人在线`;
       status.textContent = `${host ? "你是房主" : `房主 ${this.room.hostName}`} · ${occupancy} · ${finished ? "已结束" : matchId ? "进行中" : "等待开局"}`;
     } else if (!lobby) status.textContent = "正在连接大厅…";
     else if (!lobby.authenticated) {
@@ -126,7 +144,7 @@ export class DeductionOnline {
       login.href = "./login.html";
       login.addEventListener("click", event => {
         event.preventDefault();
-        void openAuthDialog({ required: true }).then(() => location.reload());
+        void openAuthDialog({ required: true });
       });
       status.append("请先", login, "后创建或加入房间。");
     } else status.textContent = lobby.rooms.length ? "选择空闲房间加入。" : "暂无房间。";
@@ -134,11 +152,13 @@ export class DeductionOnline {
     const entries = (lobby?.rooms ?? []).map((room) => {
       const row = element("li", "deduction-room-row");
       const details = element("div", "deduction-room-details");
-      const state = room.finished ? "已结束" : room.playing ? "进行中" : `${room.players} / ${room.capacity} 人`;
-      details.append(element("strong", "", MODES[room.mode].title), element("span", "muted", `${room.hostName} · ${state}`));
+      const state = room.finished ? "已结束" : room.playing ? "进行中" : "等待开局";
+      const detail = `${room.hostName} · ${state} · ${room.onlinePlayers}/${room.players} 在线 · ${room.players}/${room.capacity} 席`;
+      details.append(element("strong", "", MODES[room.mode].title), element("span", "muted", detail));
       const current = this.room?.id === room.id;
-      const join = button(current ? "已加入" : "加入", () => this.send(DEDUCTION_REQUEST.Join, { roomId: room.id }), "button button-small");
-      join.disabled = !lobby.authenticated || this.room !== null || room.playing || room.players >= room.capacity;
+      const join = button(current ? "已加入" : room.canResume ? "重新进入" : "加入",
+        () => this.send(DEDUCTION_REQUEST.Join, { roomId: room.id }), "button button-small");
+      join.disabled = !lobby.authenticated || this.room !== null || (!room.canResume && (room.playing || room.players >= room.capacity));
       row.append(details, join);
       return row;
     });

@@ -52,7 +52,7 @@ test('basic and Datong rule defaults are normalized', () => {
   assert.equal(Object.isFrozen(MahjongFan), true);
   const basic = createMahjongRules();
   assert.equal(basic.reserveTiles, 8);
-  assert.equal(basic.dealerRounds, 1);
+  assert.equal(basic.dealerRounds, 3);
   assert.equal(basic.baseScoreMultiplier, 10);
   assert.equal(basic.discardSourceLossMultiplier, 1);
   assert.equal(basic.discardOtherLossMultiplier, 0);

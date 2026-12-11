@@ -12,6 +12,7 @@ import { createInteractionPlayerIds } from '../../../resources/scripts/common/ga
 import { getLoginManager } from '../../login/login_manager';
 import type { LoginSessionRow } from '../../sqlite/user.data';
 import { getLogManager } from '../../utility/log_manager';
+import { closeExpiredRoomSession, roomPlayerName, RoomPresence } from '../room_presence';
 import {
   InteractionMatch,
   parseRoomSettings,
@@ -44,11 +45,9 @@ interface Client {
 interface Room {
   /** 房间唯一标识。 */
   id: string;
-  /** 持有 1 号座并管理房间的连接。 */
-  host: Client;
   /** 当前等待/生效中的规则配置。 */
   settings: InteractionRoomSettings;
-  /** 真人成员按座位 ID 索引。 */
+  /** 在线真人成员按座位 ID 索引。 */
   members: Map<string, Client>;
   /** 房间内各座位累计积分。 */
   scores: Record<string, number>;
@@ -64,11 +63,6 @@ interface Room {
   finished: boolean;
   /** 本局是否已将积分计入房间累计分数。 */
   matchSettled: boolean;
-}
-
-/** 读取玩家展示昵称。 */
-function playerName(client: Client): string {
-  return client.account?.nickname || client.account?.username || '玩家';
 }
 
 /** 初始化或同步各座位累计积分映射。 */
@@ -89,12 +83,16 @@ export class InteractionRooms {
   private readonly heartbeat: NodeJS.Timeout;
   /** 停机与 close 回调互斥标记。 */
   private closed = false;
+  private readonly presence = new RoomPresence<string, Room, Client>((room) => this.closeRoom(room, '房间长期无人在线，已自动解散。'));
+  private readonly unbindAccountLifecycle: () => void;
 
   constructor(server: Server, options: { attachUpgrade?: boolean } = {}) {
     if (options.attachUpgrade !== false) {
       server.on('upgrade', this.upgrade);
     }
     this.heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT_MS);
+    this.unbindAccountLifecycle = this.presence.bindAccountLifecycle(this.rooms, this.clients,
+      room => this.closeRoom(room, '房间成员的账号已删除，房间已关闭。'), client => this.disconnect(client));
     this.heartbeat.unref();
     server.once('close', () => {
       server.off('upgrade', this.upgrade);
@@ -106,6 +104,7 @@ export class InteractionRooms {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.unbindAccountLifecycle();
     clearInterval(this.heartbeat);
     for (const room of this.rooms.values()) {
       this.closeRoom(room, '服务器已停止，联机对局结束。');
@@ -182,9 +181,14 @@ export class InteractionRooms {
   /** 心跳保活并清理登录已失效的成员。 */
   private checkConnections(): void {
     for (const client of this.clients) {
-      if (!client.alive || (client.membership && !getLoginManager().getAuthenticatedUser(client.request))) {
+      if (!client.alive) {
         this.disconnect(client);
         client.socket.terminate();
+        continue;
+      }
+      if (client.membership && !getLoginManager().getAuthenticatedUser(client.request)) {
+        this.disconnect(client);
+        closeExpiredRoomSession(client.socket);
         continue;
       }
       client.alive = false;
@@ -197,9 +201,8 @@ export class InteractionRooms {
     const account = getLoginManager().getAuthenticatedUser(client.request);
     if (!account) {
       if (client.membership) {
-        this.clients.delete(client);
-        this.depart(client, `${playerName(client)}的登录已失效`);
-        client.socket.close(1008, 'Session expired');
+        this.disconnect(client);
+        closeExpiredRoomSession(client.socket);
         return;
       }
       client.account = undefined;
@@ -221,7 +224,7 @@ export class InteractionRooms {
 
     switch (message.type) {
       case INTERACTION_REQUEST.Leave:
-        this.depart(client, `${playerName(client)}已离开`);
+        this.depart(client);
         break;
       case INTERACTION_REQUEST.Configure:
         this.configure(room, client, message.settings);
@@ -260,16 +263,12 @@ export class InteractionRooms {
 
   /** 创建房间或加入指定空余真人座位。 */
   private enter(client: Client, message: Record<string, unknown>): void {
-    if ([...this.clients].some((other) => other.membership && other.account?.user_id === client.account?.user_id)) {
-      throw new Error('此账号已在联机房间中。');
-    }
     let room: Room;
     let seat: string;
     if (message.type === INTERACTION_REQUEST.Create) {
       const settings = parseRoomSettings(message.settings);
       room = {
         id: randomUUID(),
-        host: client,
         settings,
         members: new Map(),
         scores: syncRoomScores({}, settings.playerCount),
@@ -279,14 +278,28 @@ export class InteractionRooms {
         finished: false,
         matchSettled: false,
       };
-      this.rooms.set(room.id, room);
       seat = HOST_SEAT;
     } else {
       const existing = typeof message.roomId === 'string' ? this.rooms.get(message.roomId) : undefined;
-      if (!existing || existing.match || existing.starting) {
+      if (!existing) {
         throw new Error('该房间已开局或已关闭。');
       }
+      const resumed = this.presence.seatOf(existing, client);
+      if (resumed !== undefined) {
+        this.presence.attach(existing, resumed, client, this.clients);
+        existing.match?.resume();
+        this.publishRoom(existing);
+        this.publishMatch(existing, client);
+        return;
+      }
       const open = this.openSeats(existing);
+      if (!open.length) {
+        throw new Error('房间已满。');
+      }
+      this.presence.requireAvailable(existing);
+      if (existing.match || existing.starting) {
+        throw new Error('该房间已开局或已关闭。');
+      }
       const requested = typeof message.seat === 'string' ? open.find((id) => id === message.seat) : open[0];
       if (!requested) {
         throw new Error('此座位已不可加入。');
@@ -294,19 +307,19 @@ export class InteractionRooms {
       room = existing;
       seat = requested;
     }
-    room.members.set(seat, client);
-    client.membership = { room, seat };
+    this.presence.attach(room, seat, client, this.clients);
+    if (message.type === INTERACTION_REQUEST.Create) this.rooms.set(room.id, room);
     this.publishRoom(room);
   }
 
   /** 房主在等待期间修改玩法、规则与座位类型，保留已入座玩家。 */
   private configure(room: Room, client: Client, input: unknown): void {
-    if (room.host !== client || room.match || room.starting) {
+    if (client.membership?.seat !== HOST_SEAT || room.match || room.starting) {
       throw new Error('仅房主可在开局前配置房间。');
     }
     const settings = parseRoomSettings(input);
     const seatIds = createInteractionPlayerIds(settings.playerCount);
-    for (const seat of room.members.keys()) {
+    for (const seat of this.presence.seats(room).keys()) {
       const index = seatIds.indexOf(seat);
       if (index === -1 || settings.types[index] !== INTERACTION_SEAT_TYPE.Human) {
         throw new Error('请保留已有人加入的座位。');
@@ -319,7 +332,7 @@ export class InteractionRooms {
 
   /** 检查成员就座状态并启动新的一局。 */
   private async start(room: Room, client: Client): Promise<void> {
-    if (room.host !== client || room.match || room.starting) {
+    if (client.membership?.seat !== HOST_SEAT || room.match || room.starting) {
       throw new Error('仅房主可为等待中的房间开局。');
     }
     await this.launchMatch(room);
@@ -327,19 +340,15 @@ export class InteractionRooms {
 
   /** 完赛后在同一房间内再来一局，并累计积分记录。 */
   private async restart(room: Room, client: Client): Promise<void> {
-    if (room.host !== client || !room.match || !room.finished || room.starting) {
+    if (client.membership?.seat !== HOST_SEAT || !room.match || !room.finished || room.starting) {
       throw new Error('当前局结束后才可由房主重新开始。');
     }
-    room.match.stop();
-    room.match = undefined;
-    room.finished = false;
-    room.matchSettled = false;
     await this.launchMatch(room);
   }
 
   /** 完赛后返回等待配置阶段以便修改人数或玩法。 */
   private returnSetup(room: Room, client: Client): void {
-    if (room.host !== client || !room.match || !room.finished || room.starting) {
+    if (client.membership?.seat !== HOST_SEAT || !room.match || !room.finished || room.starting) {
       throw new Error('当前局结束后才可返回房间设置。');
     }
     room.match.stop();
@@ -354,10 +363,11 @@ export class InteractionRooms {
     if (this.openSeats(room).length > 0) {
       throw new Error('请等待真人座位坐满，或将空位设为 AI Bot。');
     }
+    if (room.members.size !== this.presence.seats(room).size) throw new Error('请等待已占座的玩家重新连接。');
     for (const member of room.members.values()) {
       if (member.socket.readyState !== WebSocket.OPEN || !getLoginManager().getAuthenticatedUser(member.request)) {
         this.disconnect(member);
-        member.socket.terminate();
+        closeExpiredRoomSession(member.socket);
         throw new Error('有玩家已断线或登录失效，请确认房间座位。');
       }
     }
@@ -375,28 +385,25 @@ export class InteractionRooms {
         match.stop();
         return;
       }
-      if (this.openSeats(room).length > 0 || [...room.members.values()].some((member) => member.socket.readyState !== WebSocket.OPEN)) {
-        match.stop();
-        this.publishRoom(room);
-        return;
-      }
+      room.match?.stop();
       room.match = match;
       room.finished = false;
       room.matchSettled = false;
       room.lastMatchScores = {};
       this.publishRoom(room);
       this.publishMatch(room);
-      match.schedule();
+      if (room.members.size) match.schedule();
+      else match.pause();
     } finally {
       room.starting = false;
     }
   }
 
   /** 为每位真人发送经过视角隔离的私有状态帧。 */
-  private publishMatch(room: Room): void {
+  private publishMatch(room: Room, target?: Client): void {
     const match = room.match;
     if (!match) return;
-    if (match.finished && !room.matchSettled) {
+    if (!target && match.finished && !room.matchSettled) {
       room.matchSettled = true;
       room.finished = true;
       const matchScores = match.getMatchScores();
@@ -408,6 +415,7 @@ export class InteractionRooms {
       this.publishRoom(room);
     }
     for (const [seat, client] of room.members) {
+      if (target && client !== target) continue;
       this.send(client, {
         type: INTERACTION_EVENT.State,
         roomId: room.id,
@@ -419,33 +427,37 @@ export class InteractionRooms {
 
   /** 列出尚可加入的真人席位。 */
   private openSeats(room: Room): string[] {
+    const reservations = this.presence.seats(room);
     return createInteractionPlayerIds(room.settings.playerCount).filter(
-      (seat, index) => room.settings.types[index] === INTERACTION_SEAT_TYPE.Human && !room.members.has(seat),
+      (seat, index) => room.settings.types[index] === INTERACTION_SEAT_TYPE.Human && !reservations.has(seat),
     );
   }
 
   /** 同步当前房间成员、配置和累计积分，并广播大厅更新。 */
   private publishRoom(room: Room): void {
     const seatIds = createInteractionPlayerIds(room.settings.playerCount);
+    const reservations = this.presence.seats(room);
+    const hostName = roomPlayerName(reservations.get(HOST_SEAT));
     const seats = seatIds.map((id, index) => {
-      const member = room.members.get(id);
+      const reserved = reservations.get(id);
       return {
         id,
         index,
         label: `${index + 1} 号座`,
         type: room.settings.types[index],
-        occupied: Boolean(member),
-        name: member ? playerName(member) : null,
-        avatarPath: member?.account?.avatar_path ?? null,
+        occupied: Boolean(reserved),
+        online: room.members.has(id),
+        name: reserved?.nickname || reserved?.username || null,
+        avatarPath: reserved?.avatar_path ?? null,
       };
     });
-    for (const [seat, client] of room.members) {
+      for (const [seat, client] of room.members) {
       this.send(client, {
         type: INTERACTION_EVENT.Room,
         id: room.id,
         seat,
-        host: client === room.host,
-        hostName: playerName(room.host),
+        host: seat === HOST_SEAT,
+        hostName,
         settings: room.settings,
         seats,
         scores: room.scores,
@@ -463,15 +475,16 @@ export class InteractionRooms {
     this.send(client, {
       type: INTERACTION_EVENT.Lobby,
       authenticated: Boolean(client.account),
-      rooms: Array.from(this.rooms.values(), (room) => ({
+      rooms: Array.from(this.rooms.values()).filter((room) => this.presence.visibleTo(room, client)).map((room) => ({
         id: room.id,
-        hostName: playerName(room.host),
+        hostName: roomPlayerName(this.presence.seats(room).get(HOST_SEAT)),
         mode: room.settings.mode,
         playerCount: room.settings.playerCount,
         playing: Boolean(room.match),
         finished: room.finished,
         openSeats: room.match || room.starting ? [] : this.openSeats(room),
-        players: room.members.size,
+        players: this.presence.seats(room).size,
+        ...this.presence.lobbyDetails(room, client),
         humanSeats: room.settings.types.filter((type) => type === INTERACTION_SEAT_TYPE.Human).length,
       })),
     });
@@ -486,22 +499,14 @@ export class InteractionRooms {
 
   /** 处理断线离开。 */
   private disconnect(client: Client): void {
-    if (this.clients.delete(client)) {
-      this.depart(client, `${playerName(client)}已断线`);
-    }
+    if (this.clients.delete(client)) this.depart(client);
   }
 
-  /** 开局前成员退出释放空位，开局后或房主离开则关闭房间。 */
-  private depart(client: Client, reason: string): void {
-    const membership = client.membership;
-    if (!membership) return;
-    const { room, seat } = membership;
-    if (room.match || room.starting || room.host === client) {
-      this.closeRoom(room, `${reason}，${room.match ? '联机对局已结束' : '房间已关闭'}。`);
-      return;
-    }
-    delete client.membership;
-    room.members.delete(seat);
+  /** 保留离线者的座位，房间无人时暂停对局自动操作。 */
+  private depart(client: Client): void {
+    const room = this.presence.detach(client);
+    if (!room) return;
+    if (!room.members.size) room.match?.pause();
     this.send(client, { type: INTERACTION_EVENT.Left, roomId: room.id });
     this.publishRoom(room);
   }
@@ -509,9 +514,10 @@ export class InteractionRooms {
   /** 停止房间内对局并通知成员房间已结束。 */
   private closeRoom(room: Room, message: string): void {
     this.rooms.delete(room.id);
+    this.presence.clear(room);
     room.starting = false;
     room.match?.stop();
-    const dataset = room.match?.canExport ? room.match.exportDataset() : undefined;
+    const dataset = room.members.size && room.match?.canExport ? room.match.exportDataset() : undefined;
     for (const client of room.members.values()) {
       delete client.membership;
       this.send(client, {

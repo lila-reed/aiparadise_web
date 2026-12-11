@@ -8,6 +8,7 @@ import {
 import { getLoginManager } from '../../login/login_manager';
 import type { LoginSessionRow } from '../../sqlite/user.data';
 import { getLogManager } from '../../utility/log_manager';
+import { closeExpiredRoomSession, roomPlayerName, RoomPresence } from '../room_presence';
 import { parseRoomSettings, PokerMatch, readObject, type Position, type RoomSettings } from './poker_match';
 
 const HOST_SEAT = 'south';
@@ -35,11 +36,9 @@ interface Client {
 interface Room {
   /** 加入房间使用的标识。 */
   id: string;
-  /** 持有南位并管理房间的连接。 */
-  host: Client;
   /** 等待阶段由房主修改的规则。 */
   settings: RoomSettings;
-  /** 各个人类座位的连接。 */
+  /** 各个在线真人的座位连接。 */
   members: Map<Position, Client>;
   /** 开局后由服务端运行的权威对局。 */
   match?: PokerMatch;
@@ -47,13 +46,10 @@ interface Room {
   finished?: boolean;
 }
 
-/** 使用昵称显示玩家，兼容未设置昵称的账户。 */
-function playerName(client: Client): string {
-  return client.account?.nickname || client.account?.username || '玩家';
-}
-
 /** 提供房间列表、登录校验、座位分配和单人快照分发。 */
 export class PokerRooms {
+  private readonly presence = new RoomPresence<Position, Room, Client>((room) => this.closeRoom(room, '房间长期无人在线，已自动解散。'));
+  private readonly unbindLifecycle: () => void;
   /** 空闲大厅和各房间中的连接。 */
   private readonly clients = new Set<Client>();
   /** 对局大厅所有仍开放的房间。 */
@@ -66,6 +62,8 @@ export class PokerRooms {
   private closed = false;
 
   constructor(server: Server, options: { attachUpgrade?: boolean } = {}) {
+    this.unbindLifecycle = this.presence.bindAccountLifecycle(this.rooms, this.clients,
+      room => this.closeRoom(room, '房间成员的账号已删除，房间已关闭。'), client => this.disconnect(client));
     if (options.attachUpgrade !== false) {
       server.on('upgrade', this.upgrade);
     }
@@ -81,6 +79,7 @@ export class PokerRooms {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.unbindLifecycle();
     clearInterval(this.heartbeat);
     for (const room of this.rooms.values()) this.closeRoom(room, '服务器已停止，联机对局结束。');
     for (const { socket } of this.clients) socket.terminate();
@@ -139,9 +138,14 @@ export class PokerRooms {
   /** 检测连接或登录失效，按断线处理活跃对局。 */
   private checkConnections(): void {
     for (const client of this.clients) {
-      if (!client.alive || (client.membership && !getLoginManager().getAuthenticatedUser(client.request))) {
+      if (!client.alive) {
         this.disconnect(client);
         client.socket.terminate();
+        continue;
+      }
+      if (client.membership && !getLoginManager().getAuthenticatedUser(client.request)) {
+        this.disconnect(client);
+        closeExpiredRoomSession(client.socket);
         continue;
       }
       client.alive = false;
@@ -154,9 +158,8 @@ export class PokerRooms {
     const account = getLoginManager().getAuthenticatedUser(client.request);
     if (!account) {
       if (client.membership) {
-        this.clients.delete(client);
-        this.depart(client, `${playerName(client)}的登录已失效`);
-        client.socket.close(1008, 'Session expired');
+        this.disconnect(client);
+        closeExpiredRoomSession(client.socket);
         return;
       }
       client.account = undefined;
@@ -173,7 +176,7 @@ export class PokerRooms {
     const { room, seat } = membership;
     switch (message.type) {
       case POKER_REQUEST.Leave:
-        this.depart(client, `${playerName(client)}已离开`);
+        this.depart(client);
         break;
       case POKER_REQUEST.Configure:
         this.configure(room, client, message.settings);
@@ -197,37 +200,47 @@ export class PokerRooms {
     }
   }
 
-  /** 允许每个账户同时占据一个联机座位。 */
+  /** 创建或加入房间，已留座的账号优先恢复原座位。 */
   private enter(client: Client, message: Record<string, unknown>): void {
-    if ([...this.clients].some(other => other.membership && other.account?.user_id === client.account?.user_id)) {
-      throw new Error('此账号已在联机房间中。');
-    }
     let room: Room;
     let seat: Position;
     if (message.type === POKER_REQUEST.Create) {
       const settings = parseRoomSettings(message.settings);
-      room = { id: randomUUID(), host: client, settings, members: new Map() };
-      this.rooms.set(room.id, room);
+      room = { id: randomUUID(), settings, members: new Map() };
       seat = HOST_SEAT;
     } else {
       const existing = typeof message.roomId === 'string' ? this.rooms.get(message.roomId) : undefined;
-      if (!existing || existing.match) throw new Error('该房间已开局或关闭。');
-      const requested = this.openSeats(existing).find(position => position === message.seat);
+      if (!existing) throw new Error('该房间已开局或关闭。');
+      const reservedSeat = this.presence.seatOf(existing, client);
+      if (reservedSeat !== undefined) {
+        this.presence.attach(existing, reservedSeat, client, this.clients);
+        existing.match?.setPaused(false);
+        this.publishRoom(existing);
+        this.publishMatch(existing, client);
+        return;
+      }
+      const openSeats = this.openSeats(existing);
+      if (!openSeats.length) throw new Error('房间已满。');
+      this.presence.requireAvailable(existing);
+      if (existing.match) throw new Error('该房间已开局或关闭。');
+      const requested = message.seat === undefined
+        ? openSeats[0]
+        : openSeats.find(position => position === message.seat);
       if (!requested) throw new Error('此座位已不可加入。');
       room = existing;
       seat = requested;
     }
-    room.members.set(seat, client);
-    client.membership = { room, seat };
+    this.presence.attach(room, seat, client, this.clients);
+    this.rooms.set(room.id, room);
     this.publishRoom(room);
   }
 
   /** 房主在开局前可修改规则，同时保留已入座的成员。 */
   private configure(room: Room, client: Client, input: unknown): void {
-    if (room.host !== client || room.match) throw new Error('仅房主可在开局前配置房间。');
+    if (this.presence.seatOf(room, client) !== HOST_SEAT || room.match) throw new Error('仅房主可在开局前配置房间。');
     const settings = parseRoomSettings(input);
     const positions: readonly Position[] = POKER_POSITIONS[settings.mode];
-    for (const seat of room.members.keys()) {
+    for (const seat of this.presence.seats(room).keys()) {
       if (settings.types[positions.indexOf(seat)] !== SEAT_TYPE.Human) throw new Error('请保留已有人加入的座位。');
     }
     room.settings = settings;
@@ -236,13 +249,14 @@ export class PokerRooms {
 
   /** 所有真人席就座后，由房主创建服务端对局。 */
   private start(room: Room, client: Client): void {
-    if (room.host !== client || room.match) throw new Error('仅房主可为等待中的房间开局。');
+    if (this.presence.seatOf(room, client) !== HOST_SEAT || room.match) throw new Error('仅房主可为等待中的房间开局。');
     if (this.openSeats(room).length) throw new Error('请等待真人座位坐满，或将空位设为 Bot。');
+    if (room.members.size !== this.presence.seats(room).size) throw new Error('请等待已占座的玩家重新连接。');
     for (const member of room.members.values()) {
       if (member.socket.readyState !== WebSocket.OPEN
         || !getLoginManager().getAuthenticatedUser(member.request)) {
         this.disconnect(member);
-        member.socket.terminate();
+        closeExpiredRoomSession(member.socket);
         throw new Error('有玩家已断线或登录失效，请确认房间座位。');
       }
     }
@@ -256,36 +270,40 @@ export class PokerRooms {
   }
 
   /** 构造每个座位的独立数据帧，服务端洗牌与他人手牌不会进入活跃对局消息。 */
-  private publishMatch(room: Room): void {
+  private publishMatch(room: Room, target?: Client): void {
     const match = room.match;
     if (!match) return;
-    if (match.finished && !room.finished) {
+    if (!target && match.finished && !room.finished) {
       room.finished = true;
       this.publishRoom(room);
     }
     for (const [seat, client] of room.members) {
+      if (target && client !== target) continue;
       this.send(client, { type: POKER_EVENT.State, roomId: room.id, matchId: match.id, ...match.snapshot(seat) });
     }
   }
 
   /** 找出目前可以加入的真人座位。 */
   private openSeats(room: Room): Position[] {
+    const reserved = this.presence.seats(room);
     return POKER_POSITIONS[room.settings.mode].filter((seat, index) =>
-      room.settings.types[index] === SEAT_TYPE.Human && !room.members.has(seat));
+      room.settings.types[index] === SEAT_TYPE.Human && !reserved.has(seat));
   }
 
   /** 同步座位与房主信息，然后更新大厅的公开索引。 */
   private publishRoom(room: Room): void {
+    const reservations = this.presence.seats(room);
+    const hostName = roomPlayerName(reservations.get(HOST_SEAT));
     const seats = POKER_POSITIONS[room.settings.mode].map((id, index) => {
-      const member = room.members.get(id);
+      const reserved = reservations.get(id);
       return {
-        id, position: id, type: room.settings.types[index], occupied: Boolean(member),
-        name: member ? playerName(member) : null, avatarPath: member?.account?.avatar_path ?? null,
+        id, position: id, type: room.settings.types[index], occupied: Boolean(reserved), online: room.members.has(id),
+        name: reserved?.nickname || reserved?.username || null, avatarPath: reserved?.avatar_path ?? null,
       };
     });
     for (const [seat, client] of room.members) {
       this.send(client, {
-        type: POKER_EVENT.Room, id: room.id, seat, host: client === room.host, hostName: playerName(room.host),
+        type: POKER_EVENT.Room, id: room.id, seat, host: seat === HOST_SEAT, hostName,
         settings: room.settings, seats, matchId: room.match?.id ?? null, finished: Boolean(room.finished),
       });
     }
@@ -296,10 +314,11 @@ export class PokerRooms {
   private sendLobby(client: Client): void {
     this.send(client, {
       type: POKER_EVENT.Lobby, authenticated: Boolean(client.account),
-      rooms: Array.from(this.rooms.values(), room => ({
-        id: room.id, hostName: playerName(room.host), mode: room.settings.mode,
+      rooms: [...this.rooms.values()].filter(room => this.presence.visibleTo(room, client)).map(room => ({
+        id: room.id, hostName: roomPlayerName(this.presence.seats(room).get(HOST_SEAT)), mode: room.settings.mode,
         playing: Boolean(room.match), finished: Boolean(room.finished), openSeats: room.match ? [] : this.openSeats(room),
-        players: room.members.size, humanSeats: room.settings.types.filter(type => type === SEAT_TYPE.Human).length,
+        players: this.presence.seats(room).size, humanSeats: room.settings.types.filter(type => type === SEAT_TYPE.Human).length,
+        ...this.presence.lobbyDetails(room, client),
       })),
     });
   }
@@ -309,22 +328,16 @@ export class PokerRooms {
     for (const client of this.clients) this.sendLobby(client);
   }
 
-  /** 掉线即解除成员关系，之后到达的关闭事件无需再次处理。 */
+  /** 掉线只解除连接关系，之后到达的关闭事件无需再次处理。 */
   private disconnect(client: Client): void {
-    if (this.clients.delete(client)) this.depart(client, `${playerName(client)}已断线`);
+    if (this.clients.delete(client)) this.depart(client);
   }
 
-  /** 开局前释放空座，开局后任何成员离开都会结束整场对局。 */
-  private depart(client: Client, reason: string): void {
-    const membership = client.membership;
-    if (!membership) return;
-    const { room, seat } = membership;
-    if (room.match || room.host === client) {
-      this.closeRoom(room, `${reason}，${room.match ? '联机对局已结束' : '房间已关闭'}。`);
-      return;
-    }
-    delete client.membership;
-    room.members.delete(seat);
+  /** 退回大厅，保留座位；最后一个成员离开后暂停自动操作。 */
+  private depart(client: Client): void {
+    const room = this.presence.detach(client);
+    if (!room) return;
+    if (!room.members.size) room.match?.setPaused(true);
     this.send(client, { type: POKER_EVENT.Left, roomId: room.id });
     this.publishRoom(room);
   }
@@ -332,8 +345,9 @@ export class PokerRooms {
   /** 先停止引擎，再把结束原因和可回放记录发给仍在线的成员。 */
   private closeRoom(room: Room, message: string): void {
     this.rooms.delete(room.id);
+    this.presence.clear(room);
     room.match?.stop();
-    const dataset = room.match?.exportDataset();
+    const dataset = room.members.size ? room.match?.exportDataset() : undefined;
     for (const client of room.members.values()) {
       delete client.membership;
       this.send(client, { type: POKER_EVENT.Ended, roomId: room.id, matchId: room.match?.id, message, dataset });

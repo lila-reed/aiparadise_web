@@ -2,6 +2,7 @@
 import { EUserRole, UserRow, LoginSessionRow } from './user.data.js'
 import { AGENT_EVENT, AGENT_RUN_STATUS } from '../../resources/scripts/common/agent_lab_protocol.js';
 import { getLogManager } from '../utility/log_manager.js';
+import { notifySessionRevoked, notifyUserDeleted } from '../utility/account_lifecycle.js';
 import { LLMChatStore } from './llm_chat_store.js';
 
 /** SQLite 写入语句的结果。 */
@@ -173,6 +174,14 @@ const FIND_SESSION_SQL = `
 `;
 const FIND_USER_SESSIONS_SQL = 'SELECT id, last_access_at, created_at FROM login_sessions WHERE user_id = ?';
 const DELETE_SESSION_SQL = 'DELETE FROM login_sessions WHERE id = ?';
+const DELETE_OLDER_ROOM_SESSION_SQL = `
+  DELETE FROM login_sessions
+  WHERE rowid = (
+    SELECT rowid FROM login_sessions WHERE user_id = ? AND id IN (?, ?)
+    ORDER BY rowid DESC LIMIT 1 OFFSET 1
+  )
+  RETURNING id
+`;
 const UPDATE_SESSION_ACCESS_SQL = 'UPDATE login_sessions SET last_access_at = CURRENT_TIMESTAMP WHERE id = ?';
 const AGENT_INPUT_COLUMN = 'input_json';
 const AGENT_MATCH_COLUMN = 'match_id';
@@ -317,38 +326,41 @@ class SqliteManager {
   /** 原子更新密码并撤销其他会话；用户不存在时返回 false。 */
   public updateUserPassword(userId: number, passwordHash: string, keepSessionId?: string): boolean {
     this.database.exec('BEGIN');
+    let revoked: string[];
     try {
       const { changes } = this.database.prepare(UPDATE_USER_PASSWORD_SQL).run(passwordHash, userId);
       if (changes === 0) {
         this.database.exec('COMMIT');
         return false;
       }
-      if (keepSessionId === undefined) this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
-      else this.database.prepare(DELETE_OTHER_USER_SESSIONS_SQL).run(userId, keepSessionId);
+      revoked = this.removeUserSessions(userId, keepSessionId);
       this.database.exec('COMMIT');
-      return true;
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
     }
+    for (const token of revoked) notifySessionRevoked(token);
+    return true;
   }
 
   /** 更新用户身份；AI Agent 和 Bot 账户会撤销现有登录会话。 */
   public updateUserRole(userId: number, role: EUserRole): boolean {
     this.database.exec('BEGIN');
+    let revoked: string[] = [];
     try {
       const { changes } = this.database.prepare(UPDATE_USER_ROLE_SQL).run(role, userId);
       if (changes === 0) {
         this.database.exec('COMMIT');
         return false;
       }
-      if (role === EUserRole.AIAgent || role === EUserRole.Bot) this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+      if (role === EUserRole.AIAgent || role === EUserRole.Bot) revoked = this.removeUserSessions(userId);
       this.database.exec('COMMIT');
-      return true;
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
     }
+    for (const token of revoked) notifySessionRevoked(token);
+    return true;
   }
 
   /** 更新用户可编辑的个人资料。 */
@@ -391,23 +403,35 @@ class SqliteManager {
       this.database.exec('ROLLBACK');
       throw error;
     }
+    if (removedUserCount) notifyUserDeleted(userId);
     getLogManager().info(LOG_SOURCE_FILE, '用户删除操作已完成', { userId, removedUserCount, removedSessionCount });
   }
 
   /** 清除指定用户的全部会话。 */
   public clearUserSessions(userId: number): void {
-    const { changes: removedSessionCount } = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
-    getLogManager().info(LOG_SOURCE_FILE, '用户会话清理操作已完成', { userId, removedSessionCount });
+    const revoked = this.removeUserSessions(userId);
+    for (const token of revoked) notifySessionRevoked(token);
+    getLogManager().info(LOG_SOURCE_FILE, '用户会话清理操作已完成', { userId, removedSessionCount: revoked.length });
+  }
+
+  /** 返回实际删除的会话，事务调用方在提交后通知房间服务。 */
+  private removeUserSessions(userId: number, keepSessionId?: string): string[] {
+    const sql = keepSessionId === undefined ? DELETE_USER_SESSIONS_SQL : DELETE_OTHER_USER_SESSIONS_SQL;
+    const ids = keepSessionId === undefined ? [userId] : [userId, keepSessionId];
+    const rows = this.database.prepare(`${sql} RETURNING id`).all(...ids) as Array<{ id: string }>;
+    return rows.map(({ id }) => id);
   }
 
   /** 清空并重新创建登录和用户数据表。 */
   public resetDatabase(): void {
+    const deletedUsers = this.listUsers();
     this.llmChat.reset();
     this.database.exec(DROP_AGENT_TABLES_SQL);
     this.database.exec(DROP_SESSIONS_TABLE_SQL);
     this.database.exec(DROP_USERS_TABLE_SQL);
     this.initialize();
     this.initializeLoginSessions();
+    for (const { id } of deletedUsers) notifyUserDeleted(id);
     getLogManager().info(LOG_SOURCE_FILE, 'SQLite 数据库已重置');
   }
 
@@ -508,7 +532,13 @@ class SqliteManager {
 
   /** 删除指定的登录临时 ID。 */
   public deleteLoginSession(sessionId: string): void {
-    this.database.prepare(DELETE_SESSION_SQL).run(sessionId);
+    if (this.database.prepare(DELETE_SESSION_SQL).run(sessionId).changes) notifySessionRevoked(sessionId);
+  }
+
+  /** 同一账号的两个令牌入同一房间时，原子删除较早创建的令牌。 */
+  public revokeOlderRoomSession(userId: number, firstToken: string, secondToken: string): string | undefined {
+    const revoked = this.database.prepare(DELETE_OLDER_ROOM_SESSION_SQL).get(userId, firstToken, secondToken) as { id: string } | undefined;
+    return revoked?.id;
   }
 
   /** 更新指定登录临时 ID 的最后访问时间。 */

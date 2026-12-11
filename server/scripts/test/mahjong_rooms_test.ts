@@ -48,14 +48,19 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
   await once(server, 'listening');
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   const url = `ws://${host}${MAHJONG_SOCKET_PATH}`;
+  const tokens = new Map<string, string>();
 
   function connect(name?: string, gender = '女') {
     const headers: Record<string, string> = { Origin: `http://${host}` };
     if (name) {
-      const token = randomUUID();
-      db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser, {
-        nickname: name, gender, avatarPath: '',
-      }).id);
+      let token = tokens.get(name);
+      if (!token) {
+        token = randomUUID();
+        db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser, {
+          nickname: name, gender, avatarPath: '',
+        }).id);
+        tokens.set(name, token);
+      }
       headers.Cookie = `${authConfig.tokenCookieName}=${token}`;
     }
     const socket = new WebSocket(url, { headers });
@@ -161,17 +166,29 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
         roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
           && frame.room.readySeats.length === 2 && frame.room.readySeats[0] === 0 && frame.room.readySeats[1] === 1)));
         assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0, 1], [0, 1], [0, 1], [0, 1]]);
-        guests[1].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
-        roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
-          && frame.room.readySeats.length === 3 && frame.room.readySeats[2] === 2)));
-        assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 1, 2]]);
+        const departed = once(guests[0].socket, 'close');
+        guests[0].socket.terminate();
+        await departed;
         guests[1].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
         guests[2].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        const onlinePlayers = [hostPlayer, guests[1], guests[2]];
+        roomViews = await Promise.all(onlinePlayers.map(client => client.next('room', frame => frame.room.readySeats.length === 4)));
+        assert.ok(roomViews.every(frame => frame.room.matchId === firstMatch
+          && frame.room.onlinePlayers === 3 && frame.room.readySeats.length === 4));
+
+        const rejoined = connect('mahjong-seat-1');
+        await rejoined.next('lobby');
+        rejoined.send({ type: 'join', roomId: sharedId });
+        players[1] = rejoined;
+        guests[0] = rejoined;
         roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.matchId !== firstMatch)));
-        assert.ok(roomViews.every(frame => frame.room.readySeats.length === 0));
+        assert.ok(roomViews.every(frame => frame.room.readySeats.length === 0 && frame.room.onlinePlayers === 4));
         views = await Promise.all(players.map(client => client.next('state', frame => frame.matchId !== firstMatch)));
         assert.equal(views[0].state.roundNumber, 2);
-        assert.ok(views.every(frame => frame.state.players.every((entry: object) => !Object.hasOwn(entry, 'hand'))));
+        assert.ok(views.every((frame, seat) => frame.state.self.seat === seat
+          && frame.state.phase === MahjongPhase.Discard
+          && Array.isArray(frame.state.self.hand)
+          && frame.state.players.every((entry: object) => !Object.hasOwn(entry, 'hand'))));
       }
     }
     const finalView = views[0];

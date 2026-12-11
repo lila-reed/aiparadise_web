@@ -94,6 +94,8 @@ export class PokerMatch {
   private stepping = false;
   /** 已停止的对局保留数据以便导出。 */
   private stopped = false;
+  /** 暂停所有 Bot 调度，但保留可恢复的对局状态。 */
+  private paused = false;
 
   constructor(
     /** 房间已经锁定的规则。 */ private readonly settings: RoomSettings,
@@ -149,6 +151,14 @@ export class PokerMatch {
     this.stopped = true;
     clearTimeout(this.timer);
     for (const bot of this.bots.values()) bot.unregister();
+  }
+
+  /** 根据真人在线状态暂停或恢复 Bot 调度。 */
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) clearTimeout(this.timer);
+    else this.schedule();
   }
 
   /** 注册指定玩法的初学者 Bot。 */
@@ -246,7 +256,7 @@ export class PokerMatch {
   /** 按当前阶段只安排一个服务端步骤。 */
   schedule(): void {
     clearTimeout(this.timer);
-    if (this.stopped || this.stepping || this.finished) return;
+    if (this.stopped || this.paused || this.stepping || this.finished) return;
     const { phase, currentPlayerId, players } = this.game.getState();
     const drawing = this.game instanceof HuolongGame && phase === HuolongPhase.Drawing;
     if (drawing && POKER_POSITIONS.huolong.some(id => this.declarationReady(id))) return;

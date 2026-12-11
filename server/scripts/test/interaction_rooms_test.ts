@@ -78,6 +78,15 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     };
   }
 
+  /** 完赛房间消息先于该局最终状态广播，独立监听以保留事件顺序。 */
+  async function waitForFinishedRoom(socket: WebSocket, matchCount: number) {
+    for await (const [data] of on(socket, 'message', { close: ['close'] })) {
+      const message = JSON.parse(data.toString());
+      if (message.type === INTERACTION_EVENT.Room && message.finished && message.matchCount === matchCount) return message;
+    }
+    throw new Error('连接在完赛前关闭。');
+  }
+
   try {
     // 验证同源扑克房间与互动房间路由互不冲突，且拒绝跨站升级。
     const pokerCheck = connect(undefined, pokerUrl);
@@ -148,6 +157,7 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     assert.throws(() => mirror.start(), /只播放/);
 
     // 推进谁是卧底直到完赛（真人发言和投票，Bot 自动响应）。
+    const undercoverFinished = waitForFinishedRoom(owner.socket, 1);
     let seat1State = seat1Init;
     let seat2State = seat2Init;
     let safetySteps = 0;
@@ -179,7 +189,7 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     assert.equal(seat1State.state.phase, UndercoverPhase.Finished);
     assert.equal(seat1State.canExport, true);
 
-    const finishedRoom = await owner.next(INTERACTION_EVENT.Room, (msg) => msg.finished === true);
+    const finishedRoom = await undercoverFinished;
     assert.equal(finishedRoom.matchCount, 1);
     const totalPointsAwarded = Object.values(finishedRoom.scores as Record<string, number>).reduce((a, b) => a + b, 0);
     assert.ok(totalPointsAwarded > 0);
@@ -236,6 +246,7 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     });
     const h1GuessState = await owner.next(INTERACTION_EVENT.State, (msg) => msg.state.phase === HedbanzPhase.GuessWord);
 
+    const hedbanzFinished = waitForFinishedRoom(owner.socket, 2);
     owner.send({
       type: INTERACTION_REQUEST.Move,
       roomId,
@@ -246,7 +257,7 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     const h1Finished = await owner.next(INTERACTION_EVENT.State, (msg) => msg.state.phase === HedbanzPhase.Finished);
     assert.deepEqual(h1Finished.state.winnerIds, ['player-1']);
 
-    const hedbanzRoomDone = await owner.next(INTERACTION_EVENT.Room, (msg) => msg.matchCount === 2 && msg.finished);
+    const hedbanzRoomDone = await hedbanzFinished;
     assert.equal(hedbanzRoomDone.lastMatchScores['player-1'], 1);
     assert.equal(hedbanzRoomDone.lastMatchScores['player-2'], 0);
 
@@ -257,13 +268,13 @@ test('互动房间校验身份与视角隔离，驱动谁是卧底和额头猜�
     while (replayedHedbanz.advanceReplay()) { /* 回放额头猜词。 */ }
     assert.equal(replayedHedbanz.getState().phase, HedbanzPhase.Finished);
 
-    // 房主点再来一局，随后 player-2 断线关闭房间。
+    // 房主点再来一局，随后 player-2 断线但仍保留原座位。
     owner.send({ type: INTERACTION_REQUEST.Restart, roomId });
-    await owner.next(INTERACTION_EVENT.State, (msg) => msg.matchId !== h1Finished.matchId);
+    const restarted = await owner.next(INTERACTION_EVENT.State, (msg) => msg.matchId !== h1Finished.matchId);
     player.socket.terminate();
-    const ended = await owner.next(INTERACTION_EVENT.Ended);
-    assert.match(ended.message, /断线/);
-    assert.ok(ended.dataset);
+    const remaining = await owner.next(INTERACTION_EVENT.Room, msg =>
+      msg.matchId === restarted.matchId && msg.seats.some((seat: { id: string; online: boolean }) => seat.id === 'player-2' && !seat.online));
+    assert.equal(remaining.seats[1].occupied, true);
   } finally {
     pokerRooms.close();
     interactionRooms.close();

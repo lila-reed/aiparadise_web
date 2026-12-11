@@ -3,6 +3,7 @@ import {
 } from "../../../common/games/poker/poker_online_protocol.js";
 import { MODES, SEAT_NAMES } from "./poker_page_config.js";
 import { openAuthDialog } from "../../auth/auth_dialog.js";
+import { GameRoomInvite } from "../game_room_invite.js";
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -17,6 +18,8 @@ export class PokerOnline {
   #lobby = null;
   /** 大厅、房间及对局消息处理函数。 */
   #callbacks;
+  /** 扑克邀请由服务端自动分配首个空座。 */
+  #invite = new GameRoomInvite(roomId => this.send(POKER_REQUEST.Join, { roomId }));
   /** 左侧大厅的状态、房间及操作元素。 */
   #status = document.getElementById("poker-lobby-status");
   #list = document.getElementById("poker-room-list");
@@ -56,25 +59,21 @@ export class PokerOnline {
     socket.addEventListener("message", ({ data }) => {
       if (this.#socket === socket) this.#receive(JSON.parse(data));
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", ({ code }) => {
       if (this.#socket !== socket) return;
       this.#socket = null;
-      this.#disconnect();
+      this.#disconnect(code);
       this.#retry = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
     });
   }
 
-  /** Reconnect with the browser's current login cookie without disturbing a local match. */
+  /** 用浏览器当前的登录会话重新连接，保留应恢复的房间。 */
   refreshAuthentication() {
     clearTimeout(this.#retry);
     this.#retry = null;
     const socket = this.#socket;
     this.#socket = null;
-    this.#lobby = null;
-    const room = this.room;
-    this.room = null;
-    if (room) this.#callbacks.left({ message: "登录状态已更新，已离开房间。" });
-    this.#render();
+    this.#disconnect();
     socket?.close();
     this.connect();
   }
@@ -82,15 +81,18 @@ export class PokerOnline {
   /** 向大厅或当前所在房间发出操作。 */
   send(type, data = {}) {
     if (this.#socket?.readyState !== WebSocket.OPEN) throw new Error("联机连接已断开。");
+    if (type === POKER_REQUEST.Leave) this.#invite.requestLeave();
     this.#socket.send(JSON.stringify({ roomId: this.room?.id, ...data, type }));
   }
 
-  /** 断线后清空大厅与房间，保留页面上已收到的最后一步牌局。 */
-  #disconnect() {
+  /** 断线后暂时清空大厅与房间，保留应恢复的游戏。 */
+  #disconnect(code) {
     this.#lobby = null;
     const room = this.room;
     this.room = null;
-    if (room) this.#callbacks.left({ message: room.matchId ? "联机连接已断开，对局已结束。" : "联机连接已断开，已离开房间。" });
+    const message = this.#invite.disconnect(code);
+    if (room) this.#callbacks.left({ message });
+    else if (message) this.#callbacks.error(message);
     this.#render();
   }
 
@@ -100,9 +102,11 @@ export class PokerOnline {
       case POKER_EVENT.Lobby:
         this.#lobby = message;
         this.#render();
+        this.#invite.receiveLobby(message.authenticated);
         break;
       case POKER_EVENT.Room:
         this.room = message;
+        this.#invite.enterRoom(message.id, message.hostName);
         this.#callbacks.room(message);
         this.#render();
         break;
@@ -116,11 +120,12 @@ export class PokerOnline {
       case POKER_EVENT.Ended:
         if (message.roomId !== this.room?.id) return;
         this.room = null;
+        this.#invite.leaveRoom();
         this.#callbacks.left(message);
         this.#render();
         break;
       case POKER_EVENT.Error:
-        this.#callbacks.error(message.message);
+        if (!this.#invite.receiveError(message.message)) this.#callbacks.error(message.message);
         break;
     }
   }
@@ -137,7 +142,9 @@ export class PokerOnline {
       const role = room.host ? "房主" : SEAT_NAMES[room.seat];
       this.#status.hidden = false;
       const status = room.finished ? "对局已结束" : room.matchId ? "对局中" : "等待开局";
-      this.#status.textContent = `${room.hostName}的房间 · ${role} · ${status}`;
+      const online = room.seats.filter(seat => seat.online).length;
+      const occupied = room.seats.filter(seat => seat.occupied).length;
+      this.#status.textContent = `${room.hostName}的房间 · ${role} · ${status} · ${online}/${occupied} 在线`;
       return;
     }
     this.#status.textContent = !lobby ? "联机大厅连接中…"
@@ -162,9 +169,19 @@ export class PokerOnline {
       label.textContent = `${entry.hostName}的房间`;
       const detail = document.createElement("span");
       const status = entry.finished ? "对局已结束" : entry.playing ? "对局中" : "等待开局";
-      detail.textContent = `${MODES[entry.mode].title} · ${entry.players}/${entry.humanSeats} 人 · ${status}`;
+      detail.textContent = `${MODES[entry.mode].title} · ${entry.onlinePlayers}/${entry.players} 在线 · ${entry.players}/${entry.humanSeats} 席 · ${status}`;
       item.append(label, detail);
-      if (entry.openSeats.length > 0 && lobby.authenticated) {
+      if (entry.canResume) {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "button";
+        resume.textContent = "重新进入";
+        resume.addEventListener("click", () => {
+          try { this.send(POKER_REQUEST.Join, { roomId: entry.id }); }
+          catch (error) { this.#callbacks.error(error); }
+        });
+        item.append(resume);
+      } else if (entry.openSeats.length > 0 && lobby.authenticated) {
         const line = document.createElement("div");
         const seats = document.createElement("select");
         seats.dataset.room = entry.id;

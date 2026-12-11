@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import authConfig from '../../config/auth.json';
 import { HeartsGame } from '../../resources/scripts/common/games/poker/hearts/index.js';
-import { LandloadGame } from '../../resources/scripts/common/games/poker/landload/index.js';
 import { POKER_SOCKET_PATH } from '../../resources/scripts/common/games/poker/poker_online_protocol.js';
 import { PokerRooms } from '../game/poker/poker_rooms.js';
 import { initializeLoginManager } from '../login/login_manager.js';
@@ -16,7 +15,7 @@ import { getSqliteManager, initializeSqliteManager } from '../sqlite/sqlite_mana
 import { EUserRole } from '../sqlite/user.data.js';
 import { initializeUploadManager } from '../utility/upload_manager.js';
 
-test('扑克房间校验身份与座位，驱动三种玩法并在断线时停止对局', { timeout: 10000 }, async () => {
+test('扑克房间校验身份与座位，驱动三种玩法并在断线后恢复原局', { timeout: 10000 }, async () => {
   initializeSqliteManager(':memory:');
   initializeUploadManager(resolve('.bin/uploads'));
   initializeLoginManager();
@@ -29,17 +28,16 @@ test('扑克房间校验身份与座位，驱动三种玩法并在断线时停�
   const url = `ws://${host}${POKER_SOCKET_PATH}`;
 
   /** 创建独立的测试会话并监听这条连接收到的消息。 */
-  function connect(name?: string) {
+  function connect(name?: string, existingToken?: string) {
     const headers: Record<string, string> = { Origin: `http://${host}` };
-    if (name) {
-      const token = randomUUID();
-      db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser).id);
-      headers.Cookie = `${authConfig.tokenCookieName}=${token}`;
-    }
+    const token = existingToken ?? (name ? randomUUID() : undefined);
+    if (name && token && !existingToken) db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser).id);
+    if (token) headers.Cookie = `${authConfig.tokenCookieName}=${token}`;
     const socket = new WebSocket(url, { headers });
     const messages = on(socket, 'message', { close: ['close'] });
     return {
       socket,
+      token,
       send: (message: object) => socket.send(JSON.stringify(message)),
       /** 等待下一个满足条件的服务器事件。 */
       async next(type: string, predicate: (message: any) => boolean = () => true) {
@@ -80,8 +78,14 @@ test('扑克房间校验身份与座位，驱动三种玩法并在断线时停�
     assert.match((await owner.next('error')).message, /坐满/);
     player.send({ type: 'join', roomId, seat: 'north' });
     assert.match((await player.next('error')).message, /座位/);
-    player.send({ type: 'join', roomId, seat: 'west' });
+    // 分享链接只提供房间号，由服务端分配空位。
+    player.send({ type: 'join', roomId });
     assert.equal((await player.next('room')).seat, 'west');
+    const invited = connect('poker-invited');
+    await invited.next('lobby');
+    invited.send({ type: 'join', roomId });
+    assert.equal((await invited.next('error')).message, '房间已满。');
+    invited.socket.close();
     player.send({ type: 'configure', roomId, settings: waitingSettings });
     assert.match((await player.next('error')).message, /房主/);
     player.send({ type: 'start', roomId });
@@ -119,12 +123,16 @@ test('扑克房间校验身份与座位，驱动三种玩法并在断线时停�
     }
     await owner.next('state', message => message.state.phase === 'playing');
     player.socket.terminate();
-    const ended = await owner.next('ended');
-    assert.match(ended.message, /断线/);
-    const replay = HeartsGame.createReplay(ended.dataset);
-    while (replay.advanceReplay()) { /* 重放已经提交的联机操作。 */ }
-    assert.equal(replay.getState().phase, 'playing');
-    assert.deepEqual((await visitor.next('lobby', message => message.rooms.length === 0)).rooms, []);
+    await visitor.next('lobby', message => message.rooms.some((room: { id: string; onlinePlayers: number }) =>
+      room.id === roomId && room.onlinePlayers === 1));
+    const resumed = connect('poker-player', player.token);
+    assert.equal((await resumed.next('lobby')).rooms.find((room: { id: string }) => room.id === roomId)?.canResume, true);
+    resumed.send({ type: 'join', roomId });
+    assert.equal((await resumed.next('room')).seat, 'west');
+    await resumed.next('state', message => message.matchId === matchId);
+    resumed.socket.close();
+    owner.send({ type: 'leave', roomId });
+    await owner.next('left');
 
     const landloadSettings = { mode: 'landload', rule: 'south', types: ['human', 'bot', 'bot'], botDelay: 0 };
     owner.send({ type: 'create', settings: landloadSettings });
@@ -141,9 +149,12 @@ test('扑克房间校验身份与座位，驱动三种玩法并在断线时停�
     owner.send({ type: 'autoplay', roomId: landloadRoom, matchId: bidding.matchId, enabled: true });
     await owner.next('state', message => message.autoplay && message.state.actionCount > playing.state.actionCount);
     owner.send({ type: 'leave', roomId: landloadRoom });
-    const landloadReplay = LandloadGame.createReplay((await owner.next('ended')).dataset);
-    while (landloadReplay.advanceReplay()) { /* 回放叫分与托管出牌。 */ }
-    assert.ok(landloadReplay.getState().playHistory.length);
+    await owner.next('left');
+    owner.send({ type: 'join', roomId: landloadRoom });
+    await owner.next('room', message => message.id === landloadRoom);
+    assert.ok((await owner.next('state', message => message.matchId === bidding.matchId)).state.playHistory.length);
+    owner.send({ type: 'leave', roomId: landloadRoom });
+    await owner.next('left');
 
     owner.send({
       type: 'create',
@@ -161,7 +172,7 @@ test('扑克房间校验身份与座位，驱动三种玩法并在断线时停�
     assert.ok(drawn.state.drawRemaining < drawing.state.drawRemaining);
     assert.equal(drawn.state.players.some((seat: object) => 'hand' in seat), false);
     owner.send({ type: 'leave', roomId: huolongRoom });
-    assert.equal((await owner.next('ended')).dataset.rules.constantTrumpTwo, true);
+    await owner.next('left');
   } finally {
     rooms.close();
     await new Promise<void>((done) => server.close(() => done()));

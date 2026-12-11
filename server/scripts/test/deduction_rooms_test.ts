@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import authConfig from '../../config/auth.json';
+import { ROOM_CONNECTION_CLOSE } from '../../resources/scripts/common/games/room_connection_protocol.js';
 import { DEDUCTION_SOCKET_PATH } from '../../resources/scripts/common/games/deduction/deduction_online_protocol.js';
 import { WerewolfGame } from '../../resources/scripts/common/games/deduction/werewolf/index.js';
 import { AvalonGame } from '../../resources/scripts/common/games/deduction/avalon/index.js';
@@ -16,7 +17,7 @@ import { getSqliteManager, initializeSqliteManager } from '../sqlite/sqlite_mana
 import { EUserRole } from '../sqlite/user.data';
 import { initializeUploadManager } from '../utility/upload_manager';
 
-test('推理房间以登录座位推进权威对局，隔离私有状态并在断线时结束', { timeout: 15_000 }, async () => {
+test('推理房间以登录座位推进权威对局，隔离私有状态并保留离线座位', { timeout: 15_000 }, async () => {
   initializeSqliteManager(':memory:');
   initializeUploadManager(resolve('.bin/uploads'));
   initializeLoginManager();
@@ -29,17 +30,20 @@ test('推理房间以登录座位推进权威对局，隔离私有状态并在�
   const url = `ws://${host}${DEDUCTION_SOCKET_PATH}`;
 
   /** 创建可独立收发帧的访客或登录玩家连接。 */
-  function connect(name?: string) {
+  function connect(name?: string, existingUserId?: number) {
     const headers: Record<string, string> = { Origin: `http://${host}` };
+    let userId: number | undefined;
     if (name) {
       const token = randomUUID();
-      db.createLoginSession(token, db.createUser(name, EUserRole.OrdinaryUser).id);
+      userId = existingUserId ?? db.createUser(name, EUserRole.OrdinaryUser).id;
+      db.createLoginSession(token, userId);
       headers.Cookie = `${authConfig.tokenCookieName}=${token}`;
     }
     const socket = new WebSocket(url, { headers });
     const messages = on(socket, 'message', { close: ['close'] });
     return {
       socket,
+      userId,
       send: (message: object) => socket.send(JSON.stringify(message)),
       /** 逐帧接收指定类型，等待异步广播完成。 */
       async next(type: string, predicate: (frame: any) => boolean = () => true) {
@@ -64,13 +68,13 @@ test('推理房间以登录座位推进权威对局，隔离私有状态并在�
 
     const players = Array.from({ length: 6 }, (_, index) => connect(`deduction-${index}`));
     await Promise.all(players.map((player) => player.next('lobby')));
-    const owner = players[0];
+    let owner = players[0];
     owner.send({ type: 'create' });
     const { id: roomId } = await owner.next('room');
     visitor.send({ type: 'join', roomId });
     assert.match((await visitor.next('error')).message, /登录/);
     owner.send({ type: 'start', roomId });
-    assert.match((await owner.next('error')).message, /坐满/);
+    assert.match((await owner.next('error')).message, /到齐/);
     for (const [index, player] of players.slice(1).entries()) {
       player.send({ type: 'join', roomId });
       assert.equal((await player.next('room')).seat, `player-${index + 2}`);
@@ -108,18 +112,66 @@ test('推理房间以登录座位推进权威对局，隔离私有状态并在�
     assert.equal(after[good].lastSpeech, null);
     assert.deepEqual(after[good].state.speechHistory, []);
 
-    players[5].socket.terminate();
-    const ended = await owner.next('ended');
-    assert.match(ended.message, /断线.*结束/);
-    const replay = WerewolfGame.createReplay(ended.dataset);
-    while (replay.advanceReplay()) { /* 逐步复现断线前的对局。 */ }
-    assert.equal(replay.getObserverState().speechHistory[0].text, '狼队私聊');
-    await visitor.next('lobby', ({ rooms: items }) => !items.some(({ id }: { id: string }) => id === roomId));
+    // 推进公开讨论与投票，直到首个狼人夜间请求，验证私有请求不会泄漏到其他座位。
+    let nightFrames = after;
+    for (let step = 0; step < 80 && !nightFrames.some(({ state }: any) => state.self.request?.type === 'wolf_vote'); step++) {
+      const actorIndex = nightFrames.findIndex(({ state }: any) => state.self.request !== null);
+      assert.notEqual(actorIndex, -1, '对局应持续产生合法行动请求');
+      const frame: any = nightFrames[actorIndex];
+      const request = frame.state.self.request;
+      const choice = request.type === 'speak' ? '测试发言' : request.canPass ? null : request.targetIds[0];
+      players[actorIndex].send({
+        type: 'move', roomId, matchId: frame.matchId, requestId: request.id,
+        decision: { type: request.type, value: choice },
+      });
+      nightFrames = await Promise.all(players.map((player) => player.next('state')));
+    }
+    const nightActor = nightFrames.findIndex(({ state }: any) => state.self.request?.type === 'wolf_vote');
+    assert.notEqual(nightActor, -1, '首夜应产生狼人投票请求');
+    const nightRequest = nightFrames[nightActor].state.self.request;
+    for (const [index, frame] of nightFrames.entries()) {
+      if (index !== nightActor) assert.equal(frame.state.self.request, null, '非行动座位不得收到夜间请求');
+      assert.equal(frame.state.self.actionHistory.some((action: any) => action.type === 'wolf_vote'), false,
+        '未结算的狼人投票不得出现在任何座位的行动记录中');
+    }
+    players[good].send({ type: 'move', roomId, matchId: nightFrames[good].matchId,
+      requestId: nightRequest.id, decision: { type: 'wolf_vote', value: nightRequest.targetIds[0] } });
+    assert.match((await players[good].next('error')).message, /行动请求/);
 
+    // 同账号的新会话接管狼人座位；新连接必须恢复原对局与同一待处理夜间请求。
+    const replacement = connect('deduction-wolf-replacement', players[nightActor].userId);
+    await replacement.next('lobby');
+    const oldClosed = once(players[nightActor].socket, 'close');
+    replacement.send({ type: 'join', roomId });
+    const resumedRoom = await replacement.next('room', ({ id }) => id === roomId);
+    assert.equal(resumedRoom.seat, `player-${nightActor + 1}`);
+    const resumed = await replacement.next('state', ({ matchId: resumedMatchId }) => resumedMatchId === matchId);
+    assert.equal(resumed.state.self.request.id, nightRequest.id);
+    assert.equal(resumed.state.self.request.type, 'wolf_vote');
+    assert.equal((await oldClosed)[0], ROOM_CONNECTION_CLOSE.SessionExpired);
+
+    replacement.send({ type: 'move', roomId, matchId, requestId: nightRequest.id,
+      decision: { type: 'wolf_vote', value: nightRequest.targetIds[0] } });
+    await Promise.all(players.map((player, index) =>
+      index === nightActor ? Promise.resolve(null) : player.next('state')));
+    const replacementAfterVote = await replacement.next('state', ({ matchId: resumedMatchId }) => resumedMatchId === matchId);
+    assert.equal(replacementAfterVote.state.self.request, null);
+    assert.equal(replacementAfterVote.state.self.actionHistory.some((action: any) => action.type === 'wolf_vote'), true);
+    players[nightActor] = replacement;
+    owner = players[0];
+
+    players[5].socket.terminate();
+    const afterDisconnect = await visitor.next('lobby', ({ rooms: items }) =>
+      items.some(({ id, onlinePlayers, playing }: { id: string; onlinePlayers: number; playing: boolean }) =>
+        id === roomId && onlinePlayers === 5 && playing));
+    assert.equal(afterDisconnect.rooms.find(({ id }: { id: string }) => id === roomId)?.players, 6);
+
+    const avalonPlayers = players.slice(0, 5);
+    for (const player of avalonPlayers) player.send({ type: 'leave', roomId });
+    await Promise.all(avalonPlayers.map(player => player.next('left')));
     owner.send({ type: 'create', settings: { mode: 'avalon', playerCount: 5 } });
     const avalon = await owner.next('room', ({ id }) => id !== roomId);
     assert.deepEqual(avalon.settings.optionalRoles, ['percival']);
-    const avalonPlayers = players.slice(0, 5);
     for (const player of avalonPlayers.slice(1)) {
       player.send({ type: 'join', roomId: avalon.id });
       await player.next('room', ({ id }) => id === avalon.id);

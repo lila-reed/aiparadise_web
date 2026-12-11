@@ -6,7 +6,9 @@ import { DEDUCTION_EVENT, DEDUCTION_REQUEST, DEDUCTION_SOCKET_PATH, deductionPla
 import { getLoginManager } from '../../login/login_manager';
 import type { LoginSessionRow } from '../../sqlite/user.data';
 import { DeductionMatch, parseRoomSettings, readObject, type RoomSettings } from './deduction_match';
+import { closeExpiredRoomSession, roomPlayerName, RoomPresence } from '../room_presence';
 
+const HOST_SEAT = 'player-1';
 const HEARTBEAT_MS = 10_000;
 const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
@@ -30,8 +32,6 @@ interface Client {
 interface Room {
   /** 加入房间使用的标识。 */
   id: string;
-  /** 创建房间的连接。 */
-  host: Client;
   /** 开局前由房主管理的设置。 */
   settings: RoomSettings;
   /** 座位到实际连接的绑定。 */
@@ -40,13 +40,10 @@ interface Room {
   match?: DeductionMatch;
 }
 
-/** 读取玩家公开昵称。 */
-function playerName(client: Client): string {
-  return client.account?.nickname || client.account?.username || '玩家';
-}
-
 /** 管理推理房间及按座位发送的权限过滤状态。 */
 export class DeductionRooms {
+  private readonly presence = new RoomPresence<string, Room, Client>((room) => this.closeRoom(room, '房间长期无人在线，已自动解散。'));
+  private readonly unbindLifecycle: () => void;
   /** 连接到推理大厅的客户端。 */
   private readonly clients = new Set<Client>();
   /** 仍可访问的房间。 */
@@ -59,6 +56,8 @@ export class DeductionRooms {
   private closed = false;
 
   constructor(server: Server, options: { attachUpgrade?: boolean } = {}) {
+    this.unbindLifecycle = this.presence.bindAccountLifecycle(this.rooms, this.clients,
+      room => this.closeRoom(room, '房间成员的账号已删除，房间已关闭。'), client => this.disconnect(client));
     if (options.attachUpgrade !== false) server.on('upgrade', this.upgrade);
     this.heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT_MS);
     this.heartbeat.unref();
@@ -95,6 +94,7 @@ export class DeductionRooms {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.unbindLifecycle();
     clearInterval(this.heartbeat);
     for (const room of this.rooms.values()) this.closeRoom(room, '服务器已停止，房间已关闭。');
     for (const { socket } of this.clients) socket.terminate();
@@ -125,9 +125,12 @@ export class DeductionRooms {
   /** 定期检测未应答或登录失效的成员。 */
   private checkConnections(): void {
     for (const client of this.clients) {
-      if (!client.alive || (client.membership && !getLoginManager().getAuthenticatedUser(client.request))) {
+      if (!client.alive) {
         this.disconnect(client);
         client.socket.terminate();
+      } else if (client.membership && !getLoginManager().getAuthenticatedUser(client.request)) {
+        this.disconnect(client);
+        closeExpiredRoomSession(client.socket);
       } else if (client.socket.readyState === WebSocket.OPEN) {
         client.alive = false;
         client.socket.ping();
@@ -141,7 +144,7 @@ export class DeductionRooms {
     if (!account) {
       if (client.membership) {
         this.disconnect(client);
-        client.socket.close(1008, 'Session expired');
+        closeExpiredRoomSession(client.socket);
         return;
       }
       client.account = undefined;
@@ -158,20 +161,20 @@ export class DeductionRooms {
     const { room, seat } = membership;
     switch (message.type) {
       case DEDUCTION_REQUEST.Leave:
-        this.depart(client, `${playerName(client)}已离开`);
+        this.depart(client);
         break;
       case DEDUCTION_REQUEST.Configure: {
         this.requireHost(room, client);
         const settings = parseRoomSettings(message.settings);
         const ids = deductionPlayerIds(settings.playerCount);
-        if ([...room.members.keys()].some((id) => !ids.includes(id))) throw new Error('调整人数时须保留已入座的玩家。');
+        if ([...this.presence.seats(room).keys()].some((id) => !ids.includes(id))) throw new Error('调整人数时须保留已入座的玩家。');
         room.settings = settings;
         this.publishRoom(room);
         break;
       }
       case DEDUCTION_REQUEST.Start:
         this.requireHost(room, client);
-        if (room.members.size !== room.settings.playerCount) throw new Error('请等待所有座位坐满再开局。');
+        if (room.members.size !== room.settings.playerCount) throw new Error('请等待所有玩家到齐再开局。');
         this.requireConnectedPlayers(room);
         room.match = new DeductionMatch(room.settings);
         this.publishRoom(room);
@@ -185,7 +188,6 @@ export class DeductionRooms {
           if (!match.finished) throw new Error('请在对局结束后导出回放。');
           this.send(client, { type: DEDUCTION_EVENT.Replay, roomId: room.id, matchId: match.id, dataset: match.exportDataset() });
         } else {
-          this.requireConnectedPlayers(room);
           match.move(seat, message);
           if (match.finished) this.publishRoom(room);
           this.publishMatch(room, match);
@@ -198,56 +200,64 @@ export class DeductionRooms {
 
   /** 创建房间或自动分配现有房间的首个空座。 */
   private enter(client: Client, message: Record<string, unknown>): void {
-    if ([...this.clients].some((other) => other.membership && other.account?.user_id === client.account?.user_id)) {
-      throw new Error('此账号已在联机房间中。');
-    }
     let room: Room;
     if (message.type === DEDUCTION_REQUEST.Create) {
-      room = { id: randomUUID(), host: client, settings: parseRoomSettings(message.settings), members: new Map() };
-      this.rooms.set(room.id, room);
+      room = { id: randomUUID(), settings: parseRoomSettings(message.settings), members: new Map() };
     } else {
       const target = typeof message.roomId === 'string' ? this.rooms.get(message.roomId) : undefined;
-      if (!target || target.match) throw new Error('此房间已开局或关闭。');
+      if (!target) throw new Error('此房间已开局或关闭。');
       room = target;
+      const reservedSeat = this.presence.seatOf(room, client);
+      if (reservedSeat !== undefined) {
+        this.presence.attach(room, reservedSeat, client, this.clients);
+        this.publishRoom(room);
+        if (room.match) this.publishMatch(room, room.match, client);
+        return;
+      }
     }
-    const seat = deductionPlayerIds(room.settings.playerCount).find((id) => !room.members.has(id));
+    const seat = deductionPlayerIds(room.settings.playerCount).find((id) => !this.presence.seats(room).has(id));
     if (!seat) throw new Error('房间已满。');
-    room.members.set(seat, client);
-    client.membership = { room, seat };
+    if (message.type === DEDUCTION_REQUEST.Join) this.presence.requireAvailable(room);
+    if (room.match) throw new Error('此房间已开局或关闭。');
+    this.presence.attach(room, seat, client, this.clients);
+    this.rooms.set(room.id, room);
     this.publishRoom(room);
   }
 
   /** 设置和开局权限归等待中的房主。 */
   private requireHost(room: Room, client: Client): void {
-    if (room.host !== client || room.match) throw new Error('仅房主可在开局前管理房间。');
+    if (client.membership?.seat !== HOST_SEAT || room.match) throw new Error('仅房主可在开局前管理房间。');
   }
 
-  /** 确认所有成员仍在线、仍登录，再进行任何私有状态变更。 */
+  /** 开局前确认所有座位的连接仍有效。 */
   private requireConnectedPlayers(room: Room): void {
     for (const client of room.members.values()) {
       if (client.socket.readyState === WebSocket.OPEN && getLoginManager().getAuthenticatedUser(client.request)) continue;
       this.disconnect(client);
-      client.socket.terminate();
+      closeExpiredRoomSession(client.socket);
       throw new Error('有玩家已断线或登录失效。');
     }
   }
 
   /** 只向持有座位的连接发送该座位的快照。 */
-  private publishMatch(room: Room, match: DeductionMatch): void {
+  private publishMatch(room: Room, match: DeductionMatch, target?: Client): void {
     for (const [seat, client] of room.members) {
+      if (target && client !== target) continue;
       this.send(client, { type: DEDUCTION_EVENT.State, roomId: room.id, matchId: match.id, ...match.snapshot(seat) });
     }
   }
 
   /** 同步成员、人数设置和房主权限。 */
   private publishRoom(room: Room): void {
+    const reservations = this.presence.seats(room);
+    const hostName = roomPlayerName(reservations.get(HOST_SEAT));
     const seats = deductionPlayerIds(room.settings.playerCount).map((id) => {
-      const client = room.members.get(id);
-      return { id, name: client ? playerName(client) : null };
+      const reserved = reservations.get(id);
+      return { id, name: reserved?.nickname || reserved?.username || null, online: room.members.has(id) };
     });
     for (const [seat, client] of room.members) {
       this.send(client, {
-        type: DEDUCTION_EVENT.Room, id: room.id, seat, host: client === room.host, hostName: playerName(room.host),
+        type: DEDUCTION_EVENT.Room, id: room.id, seat, host: seat === HOST_SEAT, hostName,
         settings: room.settings, seats, matchId: room.match?.id ?? null, finished: room.match?.finished ?? false,
       });
     }
@@ -258,9 +268,10 @@ export class DeductionRooms {
   private sendLobby(client: Client): void {
     this.send(client, {
       type: DEDUCTION_EVENT.Lobby, authenticated: Boolean(client.account),
-      rooms: Array.from(this.rooms.values(), (room) => ({
-        id: room.id, hostName: playerName(room.host), mode: room.settings.mode,
-        players: room.members.size, capacity: room.settings.playerCount, playing: Boolean(room.match), finished: room.match?.finished ?? false,
+      rooms: [...this.rooms.values()].filter(room => this.presence.visibleTo(room, client)).map(room => ({
+        id: room.id, hostName: roomPlayerName(this.presence.seats(room).get(HOST_SEAT)), mode: room.settings.mode,
+        players: this.presence.seats(room).size, capacity: room.settings.playerCount, playing: Boolean(room.match), finished: room.match?.finished ?? false,
+        ...this.presence.lobbyDetails(room, client),
       })),
     });
   }
@@ -272,20 +283,13 @@ export class DeductionRooms {
 
   /** 断线通知只处理一次。 */
   private disconnect(client: Client): void {
-    if (this.clients.delete(client)) this.depart(client, `${playerName(client)}已断线`);
+    if (this.clients.delete(client)) this.depart(client);
   }
 
-  /** 候场时释放离开的座位，开局后任何成员离开都结束对局。 */
-  private depart(client: Client, reason: string): void {
-    const membership = client.membership;
-    if (!membership) return;
-    const { room, seat } = membership;
-    if (room.match || room.host === client) {
-      this.closeRoom(room, `${reason}，${room.match ? '联机对局已结束' : '房间已关闭'}。`);
-      return;
-    }
-    delete client.membership;
-    room.members.delete(seat);
+  /** 退回大厅，保留座位及对局。 */
+  private depart(client: Client): void {
+    const room = this.presence.detach(client);
+    if (!room) return;
     this.send(client, { type: DEDUCTION_EVENT.Left, roomId: room.id });
     this.publishRoom(room);
   }
@@ -293,7 +297,8 @@ export class DeductionRooms {
   /** 关闭房间后向仍登录的成员交付已结束对局的回放。 */
   private closeRoom(room: Room, message: string): void {
     this.rooms.delete(room.id);
-    const dataset = room.match?.exportDataset();
+    this.presence.clear(room);
+    const dataset = room.members.size ? room.match?.exportDataset() : undefined;
     for (const client of room.members.values()) {
       delete client.membership;
       if (!this.clients.has(client) || !getLoginManager().getAuthenticatedUser(client.request)) continue;

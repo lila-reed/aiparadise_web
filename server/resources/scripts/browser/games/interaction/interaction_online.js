@@ -1,7 +1,8 @@
 import {
-  INTERACTION_EVENT,
+  INTERACTION_EVENT, INTERACTION_REQUEST,
   INTERACTION_SOCKET_PATH,
 } from "../../../common/games/interaction/interaction_online_protocol.js";
+import { GameRoomInvite } from "../game_room_invite.js";
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -16,6 +17,8 @@ export class InteractionOnline {
   #retry = null;
   /** @type {Set<(event: object) => void>} 订阅服务端事件的输出监听者。 */
   #listeners = new Set();
+  /** 在页面完成登录后处理互动派对邀请。 */
+  #invite = new GameRoomInvite(roomId => this.send(INTERACTION_REQUEST.Join, { roomId }));
 
   constructor() {
     window.addEventListener("pagehide", () => {
@@ -26,8 +29,7 @@ export class InteractionOnline {
     });
     window.addEventListener("pageshow", (event) => {
       if (event.persisted) {
-        this.#handleDisconnect();
-        this.connect();
+      this.refreshAuthentication();
       }
     });
   }
@@ -51,12 +53,22 @@ export class InteractionOnline {
         this.#receive(JSON.parse(data));
       }
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", ({ code }) => {
       if (this.#socket !== socket) return;
       this.#socket = null;
-      this.#handleDisconnect();
+      this.#handleDisconnect(code);
       this.#retry = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
     });
+  }
+
+  /** 用浏览器当前的登录会话重新连接。 */
+  refreshAuthentication() {
+    clearTimeout(this.#retry);
+    const socket = this.#socket;
+    this.#socket = null;
+    socket?.close();
+    this.#handleDisconnect();
+    this.connect();
   }
 
   /** 将玩家操作发送至后端 WebSocket 服务。 */
@@ -64,18 +76,19 @@ export class InteractionOnline {
     if (this.#socket?.readyState !== WebSocket.OPEN) {
       throw new Error("联机连接已断开，正在重连。");
     }
+    if (type === INTERACTION_REQUEST.Leave) this.#invite.requestLeave();
     this.#socket.send(JSON.stringify({ roomId: this.room?.id, ...data, type }));
   }
 
   /** 触发断线后的房间清理通知。 */
-  #handleDisconnect() {
+  #handleDisconnect(code) {
     this.lobby = null;
     const previousRoom = this.room;
     this.room = null;
     this.#emit({
       type: "disconnected",
       previousRoom,
-      message: previousRoom ? (previousRoom.matchId ? "联机连接已断开，对局已结束。" : "联机连接已断开，已离开房间。") : null,
+      message: this.#invite.disconnect(code),
     });
   }
 
@@ -84,17 +97,23 @@ export class InteractionOnline {
     switch (message.type) {
       case INTERACTION_EVENT.Lobby:
         this.lobby = message;
+        this.#invite.receiveLobby(message.authenticated);
         break;
       case INTERACTION_EVENT.Room:
         this.room = message;
+        this.#invite.enterRoom(message.id, message.hostName);
         break;
       case INTERACTION_EVENT.Left:
       case INTERACTION_EVENT.Ended:
         if (message.roomId !== this.room?.id) return;
         this.room = null;
+        this.#invite.leaveRoom();
         break;
       case INTERACTION_EVENT.State:
         if (message.roomId !== this.room?.id || message.matchId !== this.room.matchId) return;
+        break;
+      case INTERACTION_EVENT.Error:
+        if (this.#invite.receiveError(message.message)) return;
         break;
       default:
         break;

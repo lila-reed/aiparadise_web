@@ -227,6 +227,7 @@ export class InteractionMatch {
   private stepping = false;
   /** 对局是否已停止。 */
   private stopped = false;
+  private paused = false;
 
   private constructor(
     private readonly settings: InteractionRoomSettings,
@@ -331,6 +332,19 @@ export class InteractionMatch {
     }
   }
 
+  /** 暂停无人在线房间的 Bot 调度。 */
+  pause(): void {
+    this.paused = true;
+    clearTimeout(this.timer);
+  }
+
+  /** 恢复有真人重新连接后的 Bot 调度。 */
+  resume(): void {
+    if (!this.paused || this.stopped) return;
+    this.paused = false;
+    this.schedule();
+  }
+
   /** 处理经服务端验证身份后的真人座位决策。 */
   move(seat: string, message: Record<string, unknown>): void {
     if (this.bots.has(seat)) {
@@ -365,7 +379,7 @@ export class InteractionMatch {
   /** 安排下一个待决策 Bot 席位执行操作。 */
   schedule(): void {
     clearTimeout(this.timer);
-    if (this.stopped || this.stepping || this.finished) return;
+    if (this.stopped || this.paused || this.stepping || this.finished) return;
     const nextBotSeat = [...this.bots.keys()].find((seatId) => this.game.getState(seatId).self?.request !== null);
     if (!nextBotSeat) return;
 

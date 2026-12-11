@@ -5,7 +5,7 @@ import {
 import {
   HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
 } from "../../../common/games/poker/huolong/index.js";
-import { POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
+import { POKER_EVENT, POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
 import { initializeUserBar } from "../../auth/user-bar.js";
 import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { preloadGameMedia } from "../game_media.js";
@@ -220,11 +220,11 @@ function sendNetworkMove(command, value) {
   });
 }
 
-/** 离房后恢复单机设置，已中止的牌局保留最后状态及可用回放。 */
-function leaveRoom({ message, dataset }) {
+/** 离房后恢复单机设置，房间实际解散时保留最后状态及可用回放。 */
+function leaveRoom({ type, message, dataset }) {
   if (singlePlayerSettings) applySettings(singlePlayerSettings);
   singlePlayerSettings = null;
-  if (session?.network) {
+  if (type === POKER_EVENT.Ended && session?.network) {
     Object.assign(session.network, { ended: true, dataset, canExport: Boolean(dataset) });
     selectedCards.clear();
     refresh();
@@ -536,7 +536,7 @@ function refresh() {
   const start = byId("start-game");
   start.textContent = room ? "▶ 开始联机游戏" : "▶ 开始单机游戏";
   start.disabled = session !== null || Boolean(room && (!room.host || room.matchId
-    || room.seats.some((seat) => seat.type === PLAYER_TYPE.Human && !seat.occupied)));
+    || room.seats.some((seat) => seat.type === PLAYER_TYPE.Human && !seat.online)));
   byId("landscape-start-game").disabled = start.disabled;
   botDelay.disabled = Boolean(room && (!room.host || room.matchId));
   byId("restart-game").disabled = session === null || Boolean(room || session.network);
@@ -1048,5 +1048,4 @@ initializePokerLandscape(initializeGamePanels(null, true));
 if (byId("game-settings").closest("main").hasAttribute("data-compact-game")) {
   document.querySelector('.landscape-actions [popovertarget="game-settings"]').click();
 }
-online.connect();
 preloadGameMedia(pokerImageUrls());

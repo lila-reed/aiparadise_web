@@ -71,6 +71,7 @@ const session = new MahjongSession(snapshot => {
 }, showError);
 const online = new MahjongOnline({
   joined: room => {
+    showError();
     settings.lock(room);
     roomId = room.id;
     fileRequest++;
@@ -225,7 +226,7 @@ function renderLobby() {
   byId("mj-create-room").hidden = Boolean(room);
   byId("mj-create-room").disabled = !lobby?.authenticated;
   byId("mj-leave-room").hidden = !room;
-  if (room) status.textContent = `${room.host}的房间 · ${room.isHost ? "房主" : WINDS[room.seat] + "位"} · ${ROOM_LABELS[room.phase]}`;
+  if (room) status.textContent = `${room.host}的房间 · ${room.isHost ? "房主" : WINDS[room.seat] + "位"} · ${ROOM_LABELS[room.phase]} · ${room.onlinePlayers}/${room.players} 在线`;
   else if (!lobby) status.textContent = "正在连接联机大厅";
   else if (!lobby.authenticated) {
     const login = document.createElement("a");
@@ -246,13 +247,13 @@ function renderLobby() {
     name.textContent = `${entry.host}的房间`;
     const detail = document.createElement("span");
     detail.className = "mj-note";
-    detail.textContent = `${variantLabel(entry.variant)} · ${entry.players}/${entry.capacity} 人 · ${ROOM_LABELS[entry.phase]}`;
+    detail.textContent = `${variantLabel(entry.variant)} · ${entry.onlinePlayers}/${entry.players} 在线 · ${entry.players}/${entry.capacity} 席 · ${ROOM_LABELS[entry.phase]}`;
     item.append(name, detail);
-    if (lobby.authenticated && entry.phase === RoomPhase.Waiting && entry.players < entry.capacity) {
+    if (lobby.authenticated && (entry.canResume || (entry.phase === RoomPhase.Waiting && entry.players < entry.capacity))) {
       const join = document.createElement("button");
       join.type = "button";
       join.className = "mj-button";
-      join.textContent = "加入";
+      join.textContent = entry.canResume ? "重新进入" : "加入";
       join.addEventListener("click", () => run(() => online.send(Request.Join, { roomId: entry.id })));
       item.append(join);
     }
@@ -328,7 +329,7 @@ function renderControls(snapshot) {
   const alreadyReady = Boolean(room && readySeats.includes(room.seat));
   const preparing = Boolean(room && room.matchId === preparingMatchId);
   const canStart = isNext ? !alreadyReady && !preparing : room
-    ? room.isHost && room.phase === RoomPhase.Waiting && room.players === room.capacity
+    ? room.isHost && room.phase === RoomPhase.Waiting && room.onlinePlayers === room.capacity
     : !snapshot || inReplay || snapshot.phase === Phase.GameOver;
   const next = byId("mj-next-round");
   next.hidden = !isNext;

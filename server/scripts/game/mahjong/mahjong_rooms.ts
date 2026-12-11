@@ -11,12 +11,14 @@ import {
 import { MAHJONG_EVENT, MAHJONG_REQUEST, MAHJONG_ROOM_PHASE, MAHJONG_SEAT_COUNT, MAHJONG_SOCKET_PATH } from '../../../resources/scripts/common/games/mahjong/mahjong_online_protocol.js';
 import { getLoginManager } from '../../login/login_manager';
 import type { LoginSessionRow } from '../../sqlite/user.data';
+import { closeExpiredRoomSession, roomPlayerName, RoomPresence } from '../room_presence';
 
 const HEARTBEAT_MS = 10_000;
 const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const ORIGIN_SCHEMES = new Set(['http:', 'https:']);
 const SEAT_NAMES = MAHJONG_DEFAULT_PLAYER_IDS;
+const HOST_SEAT = 0;
 const BOT_DELAY_MS = 1000;
 const BOT = new MahjongGameBotExample();
 /** 裁判生成的单座位操作。 */
@@ -40,15 +42,13 @@ interface Client {
 interface Room {
   /** 房间唯一标识。 */
   id: string;
-  /** 挂在东位、能开始下一局的客户端。 */
-  host: Client;
   /** 选定的玩法标识。 */
   variant: string;
   /** 创建时校验并锁定的规则。 */
   rules: ReturnType<typeof createMahjongRules>;
   /** 真人座位数，空余座位由策略接管。 */
   humanCount: number;
-  /** 真人客户端，按座号索引。 */
+  /** 在线真人客户端，按座号索引。 */
   members: Map<number, Client>;
   /** 连续小局共用的权威裁判。 */
   match?: MahjongGame;
@@ -66,11 +66,6 @@ interface Room {
 function readObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('无效的麻将房间消息。');
   return value as Record<string, unknown>;
-}
-
-/** 读取房间内可公开显示的昵称。 */
-function playerName(client: Client): string {
-  return client.account?.nickname || client.account?.username || '玩家';
 }
 
 /** 判断网络请求是否等同于裁判生成的合法选项。 */
@@ -95,10 +90,14 @@ export class MahjongRooms {
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
   private readonly heartbeat: NodeJS.Timeout;
   private closed = false;
+  private readonly presence = new RoomPresence<number, Room, Client>((room) => this.closeRoom(room, '房间长期无人在线，已自动解散。'));
+  private readonly unbindAccountLifecycle: () => void;
 
   constructor(server: Server, options: { attachUpgrade?: boolean } = {}) {
     if (options.attachUpgrade !== false) server.on('upgrade', this.upgrade);
     this.heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT_MS);
+    this.unbindAccountLifecycle = this.presence.bindAccountLifecycle(this.rooms, this.clients,
+      room => this.closeRoom(room, '房间成员的账号已删除，房间已关闭。'), client => this.disconnect(client));
     this.heartbeat.unref();
     server.once('close', () => { server.off('upgrade', this.upgrade); this.close(); });
   }
@@ -117,6 +116,7 @@ export class MahjongRooms {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.unbindAccountLifecycle();
     clearInterval(this.heartbeat);
     for (const room of this.rooms.values()) this.closeRoom(room, '服务器已停止，麻将房间已关闭。');
     for (const client of this.clients) client.socket.terminate();
@@ -146,7 +146,7 @@ export class MahjongRooms {
   private receive(client: Client, message: Record<string, unknown>): void {
     const account = getLoginManager().getAuthenticatedUser(client.request);
     if (!account) {
-      if (client.membership) { this.disconnect(client); client.socket.close(1008, 'Session expired'); return; }
+      if (client.membership) { this.disconnect(client); closeExpiredRoomSession(client.socket); return; }
       client.account = undefined;
       this.sendLobby(client);
       throw new Error('请登录后创建或加入麻将房间。');
@@ -157,11 +157,17 @@ export class MahjongRooms {
     if (!member || message.roomId !== member.room.id) throw new Error('请先加入该麻将房间。');
     const { room, seat } = member;
     switch (message.type) {
-      case MAHJONG_REQUEST.Leave: this.depart(client, `${playerName(client)}已离开`); break;
+      case MAHJONG_REQUEST.Leave: this.depart(client); break;
       case MAHJONG_REQUEST.Start:
-        this.requireHost(room, client);
+        if (seat !== HOST_SEAT) throw new Error('只有房主可以执行此操作。');
         if (room.match) throw new Error('本局已经开始。');
-        if (room.members.size !== room.humanCount) throw new Error('请等待所有真人座位加入。');
+        if (room.members.size !== room.humanCount) throw new Error('请等待所有真人玩家到齐。');
+        for (const player of room.members.values()) {
+          if (player.socket.readyState === WebSocket.OPEN && getLoginManager().getAuthenticatedUser(player.request)) continue;
+          this.disconnect(player);
+          closeExpiredRoomSession(player.socket);
+          throw new Error('有玩家已断线或登录失效，请确认房间座位。');
+        }
         room.match = new MahjongGame({ variant: room.variant, rules: room.rules, playerIds: SEAT_NAMES });
         room.matchId = randomUUID();
         room.match.start();
@@ -173,16 +179,7 @@ export class MahjongRooms {
         if (message.matchId !== room.matchId) throw new Error('当前麻将小局已变化。');
         if (!room.match || room.match.phase !== MahjongPhase.RoundEnded) throw new Error('当前小局尚未结束或整场已结束。');
         room.readySeats.add(seat);
-        if (room.members.size !== room.readySeats.size) {
-          this.publishRoom(room);
-          break;
-        }
-        room.readySeats.clear();
-        room.matchId = randomUUID();
-        room.match.startNextRound();
-        this.publishRoom(room);
-        this.publishMatch(room);
-        this.scheduleBots(room);
+        if (!this.advanceRoundIfReady(room)) this.publishRoom(room);
         break;
       case MAHJONG_REQUEST.Move: {
         if (!room.match || message.matchId !== room.matchId) throw new Error('当前麻将小局已变化。');
@@ -210,7 +207,6 @@ export class MahjongRooms {
   }
 
   private enter(client: Client, message: Record<string, unknown>): void {
-    if ([...this.clients].some(other => other.membership && other.account?.user_id === client.account?.user_id)) throw new Error('此账号已在麻将房间中。');
     let room: Room;
     let seat: number;
     if (message.type === MAHJONG_REQUEST.Create) {
@@ -221,55 +217,84 @@ export class MahjongRooms {
       let rules: Room['rules'];
       try { rules = createMahjongRules(variant, message.rules ?? {}); }
       catch (error) { throw new Error(error instanceof Error ? error.message : '麻将规则无效。'); }
-      room = { id: randomUUID(), host: client, variant, rules, humanCount: humanCount as number, members: new Map(), replays: [], readySeats: new Set() };
-      this.rooms.set(room.id, room);
-      seat = 0;
+      room = { id: randomUUID(), variant, rules, humanCount: humanCount as number, members: new Map(), replays: [], readySeats: new Set() };
+      seat = HOST_SEAT;
     } else {
       const existing = typeof message.roomId === 'string' ? this.rooms.get(message.roomId) : undefined;
-      if (!existing || existing.match || existing.members.size >= existing.humanCount) throw new Error('该麻将房间已开局或已满员。');
+      if (!existing) throw new Error('该麻将房间已开局或已满员。');
       room = existing;
-      seat = SEAT_NAMES.findIndex((_, index) => index < room.humanCount && !room.members.has(index));
+      seat = this.presence.seatOf(room, client) ?? -1;
+      if (seat < 0) {
+        const reserved = this.presence.seats(room);
+        if (reserved.size >= room.humanCount) throw new Error('房间已满。');
+        this.presence.requireAvailable(room);
+        if (existing.match) throw new Error('该麻将房间已开局。');
+        seat = SEAT_NAMES.findIndex((_, index) => index < room.humanCount && !reserved.has(index));
+      }
       if (seat < 0) throw new Error('该麻将房间没有空位。');
     }
-    room.members.set(seat, client);
-    client.membership = { room, seat };
+    const wasEmpty = room.members.size === 0;
+    this.presence.attach(room, seat, client, this.clients);
+    if (message.type === MAHJONG_REQUEST.Create) this.rooms.set(room.id, room);
+    if (this.advanceRoundIfReady(room)) return;
     this.publishRoom(room);
+    if (room.match) {
+      this.publishMatch(room, client);
+      if (wasEmpty) this.scheduleBots(room);
+    }
   }
 
-  private requireHost(room: Room, client: Client): void { if (room.host !== client) throw new Error('只有房主可以执行此操作。'); }
+  /** 全员在线且确认继续时开始下一局，重连也可满足这个条件。 */
+  private advanceRoundIfReady(room: Room): boolean {
+    if (room.match?.phase !== MahjongPhase.RoundEnded || room.readySeats.size !== room.humanCount
+      || room.members.size !== room.humanCount) return false;
+    room.readySeats.clear();
+    room.matchId = randomUUID();
+    room.match.startNextRound();
+    this.publishRoom(room);
+    this.publishMatch(room);
+    this.scheduleBots(room);
+    return true;
+  }
 
   private publishRoom(room: Room): void {
     const phase = roomPhase(room);
-    const names = SEAT_NAMES.map((_, index) => room.members.has(index) ? playerName(room.members.get(index)!) : index >= room.humanCount ? '麻将 Bot' : null);
-    const avatars = SEAT_NAMES.map((_, index) => room.members.get(index)?.account?.avatar_path ?? null);
-    const genders = SEAT_NAMES.map((_, index) => index >= room.humanCount ? '男' : room.members.get(index)?.account?.gender ?? null);
+    const reservations = this.presence.seats(room);
+    const host = roomPlayerName(reservations.get(HOST_SEAT));
+    const names = SEAT_NAMES.map((_, index) => index >= room.humanCount ? '麻将 Bot' : reservations.get(index)?.nickname || reservations.get(index)?.username || null);
+    const avatars = SEAT_NAMES.map((_, index) => reservations.get(index)?.avatar_path ?? null);
+    const genders = SEAT_NAMES.map((_, index) => index >= room.humanCount ? '男' : reservations.get(index)?.gender ?? null);
     for (const [seat, client] of room.members) this.send(client, {
       type: MAHJONG_EVENT.Room,
-      room: { id: room.id, variant: room.variant, rules: room.rules, host: playerName(room.host), players: room.members.size, capacity: room.humanCount,
-        phase, seat, isHost: client === room.host, names, avatars, genders, humanCount: room.humanCount, matchId: room.matchId ?? null,
+      room: { id: room.id, variant: room.variant, rules: room.rules, host, players: reservations.size, capacity: room.humanCount, onlinePlayers: room.members.size,
+        phase, seat, isHost: seat === HOST_SEAT, names, avatars, genders, humanCount: room.humanCount, matchId: room.matchId ?? null,
         readySeats: [...room.readySeats].sort((left, right) => left - right) },
     });
     this.broadcastLobby();
   }
 
   private sendLobby(client: Client): void {
-    this.send(client, { type: MAHJONG_EVENT.Lobby, authenticated: Boolean(client.account), rooms: [...this.rooms.values()].map(room => ({
-      id: room.id, variant: room.variant, host: playerName(room.host), players: room.members.size, capacity: room.humanCount,
+    this.send(client, { type: MAHJONG_EVENT.Lobby, authenticated: Boolean(client.account), rooms: [...this.rooms.values()].filter(room => this.presence.visibleTo(room, client)).map(room => ({
+      id: room.id, variant: room.variant, host: roomPlayerName(this.presence.seats(room).get(HOST_SEAT)),
+      players: this.presence.seats(room).size, capacity: room.humanCount, ...this.presence.lobbyDetails(room, client),
       phase: roomPhase(room),
     })) });
   }
 
   private broadcastLobby(): void { for (const client of this.clients) this.sendLobby(client); }
 
-  private publishMatch(room: Room): void {
+  private publishMatch(room: Room, target?: Client): void {
     const match = room.match;
     if (!match) return;
     const publicState = match.getState();
-    for (const [seat, client] of room.members) this.send(client, {
-      type: MAHJONG_EVENT.State, roomId: room.id, matchId: room.matchId, revision: publicState.actionCount,
-      state: match.getState(seat),
-    });
-    if (publicState.phase === MahjongPhase.RoundEnded || publicState.phase === MahjongPhase.GameOver) {
+    for (const [seat, client] of room.members) {
+      if (target && client !== target) continue;
+      this.send(client, {
+        type: MAHJONG_EVENT.State, roomId: room.id, matchId: room.matchId, revision: publicState.actionCount,
+        state: match.getState(seat),
+      });
+    }
+    if (!target && (publicState.phase === MahjongPhase.RoundEnded || publicState.phase === MahjongPhase.GameOver)) {
       if (!room.replays.some(replay => replay.matchId === room.matchId)) {
         room.replays.push({ matchId: room.matchId!, actionCount: publicState.actionCount });
       }
@@ -284,7 +309,7 @@ export class MahjongRooms {
       room.botTimer = undefined;
     }
     const game = room.match;
-    if (!game) return;
+    if (!game || !room.members.size) return;
     if (game.phase === MahjongPhase.Discard) {
       const seat = game.getState().currentSeat;
       const decision = seat === null ? null : getMahjongAutomaticDiscard(game.getState(seat));
@@ -327,26 +352,31 @@ export class MahjongRooms {
 
   private checkConnections(): void {
     for (const client of this.clients) {
-      if (!client.alive || (client.membership && !getLoginManager().getAuthenticatedUser(client.request))) {
+      if (!client.alive) {
         this.disconnect(client); client.socket.terminate();
+      } else if (client.membership && !getLoginManager().getAuthenticatedUser(client.request)) {
+        this.disconnect(client); closeExpiredRoomSession(client.socket);
       } else { client.alive = false; if (client.socket.readyState === WebSocket.OPEN) client.socket.ping(); }
     }
   }
 
-  private disconnect(client: Client): void { if (this.clients.delete(client)) this.depart(client, `${playerName(client)}已断线`); }
+  private disconnect(client: Client): void { if (this.clients.delete(client)) this.depart(client); }
 
-  private depart(client: Client, reason: string): void {
-    const membership = client.membership;
-    if (!membership) return;
-    if (membership.room.match || membership.room.host === client) { this.closeRoom(membership.room, `${reason}，麻将房间已关闭。`); return; }
-    delete client.membership;
-    membership.room.members.delete(membership.seat);
-    this.send(client, { type: MAHJONG_EVENT.Left, roomId: membership.room.id });
-    this.publishRoom(membership.room);
+  /** 退出房间但保留座位，空房时暂停自动出牌。 */
+  private depart(client: Client): void {
+    const room = this.presence.detach(client);
+    if (!room) return;
+    if (!room.members.size) {
+      clearTimeout(room.botTimer);
+      room.botTimer = undefined;
+    }
+    this.send(client, { type: MAHJONG_EVENT.Left, roomId: room.id });
+    this.publishRoom(room);
   }
 
   private closeRoom(room: Room, message: string): void {
     this.rooms.delete(room.id);
+    this.presence.clear(room);
     if (room.botTimer) clearTimeout(room.botTimer);
     for (const client of room.members.values()) {
       delete client.membership;

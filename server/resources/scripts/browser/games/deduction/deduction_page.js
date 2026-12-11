@@ -2,6 +2,7 @@ import { DEDUCTION_SPEAK } from "../../../common/games/deduction/index.js";
 import { DEDUCTION_REQUEST } from "../../../common/games/deduction/deduction_online_protocol.js";
 import { describeDeductionTurn, findDeductionTurn, isPrivateDeductionPhase } from "../../../common/games/deduction/deduction_turn.js";
 import { requireUserBar } from "../../auth/user-bar.js";
+import { onAuthSuccess } from "../../auth/auth_dialog.js";
 import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { byId, element } from "./deduction_dom.js";
 import {
@@ -47,7 +48,7 @@ const nightDialog = byId("night-dialog");
 let session = null;
 /** 当前联机对局的播放器、最新视角帧和夜晚公告进度。 */
 let onlineMatch = null;
-/** 断线结束后仍可导出的裁判记录。 */
+/** 房间关闭后仍可导出的裁判记录。 */
 let endedReplay = null;
 /** 文件读取异步完成时，与该标识比对以避免覆盖较新的选择。 */
 let importRevision = 0;
@@ -250,7 +251,7 @@ function refresh() {
   const saved = !room || sameSettings(roomSettings(), room.settings);
   byId("save-room-settings").hidden = !editable;
   byId("save-room-settings").disabled = saved;
-  byId("start-game").disabled = !editable || !saved || room.seats.some(({ name }) => name === null);
+  byId("start-game").disabled = !editable || !saved || room.seats.some(({ online }) => !online);
   byId("export-game").disabled = !(onlineMatch?.frame.canExport || endedReplay);
   byId("import-replay").disabled = room !== null;
   byId("return-settings").hidden = session === null;
@@ -437,6 +438,7 @@ for (const tab of Object.values(HISTORY_TAB)) {
 }
 
 if (await requireUserBar()) {
+  onAuthSuccess(() => online.refreshAuthentication());
   renderSettings();
   refresh();
   initializeGamePanels("game-settings");

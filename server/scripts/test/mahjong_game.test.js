@@ -493,8 +493,9 @@ test("流局结果保留杠分并将本局分数累计到玩家状态", () => {
 });
 
 test("庄家失胡后下家接庄，庄位走满配置圈数结束比赛", () => {
-  const game = new MahjongGame();
-  const wall = arrange(createMahjongRules(), { hands: [[7], MIXED_WAIT], draws: [33] });
+  const rules = createMahjongRules('basic', { dealerRounds: 1 });
+  const game = new MahjongGame({ rules });
+  const wall = arrange(rules, { hands: [[7], MIXED_WAIT], draws: [33] });
   for (let dealer = 0; dealer < 4; dealer++) {
     if (!dealer) game.start(wall);
     else game.startNextRound(wall);

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  getMahjongDiscardSound, getMahjongMeldSound, getMahjongVoice, getMahjongWinSound, MahjongAudio,
+  getMahjongDiscardSound, getMahjongMeldSound, getMahjongVoice, getMahjongWinSound, MahjongAudio, mahjongSoundUrls,
 } from "../../resources/scripts/browser/games/mahjong/mahjong_audio.js";
+import { gameMediaUrl } from "../../resources/scripts/browser/games/game_media.js";
 import config from "../../resources/config/mahjong_rules.json" with { type: "json" };
 
 class FakeAudio {
@@ -118,11 +119,14 @@ test("each rapid mahjong operation starts its own sound immediately", async () =
     player.play("peng", "male");
     player.play("wan_1", "female");
 
-    assert.deepEqual(FakeAudio.instances.map(audio => audio.source), [
+    const played = FakeAudio.instances.map(audio => audio.source);
+    assert.deepEqual(played, [
       "/audio/mahjong/female/wan_1.wav",
       "/audio/mahjong/male/peng.wav",
       "/audio/mahjong/female/wan_1.wav",
-    ]);
+    ].map(gameMediaUrl));
+    const preloaded = mahjongSoundUrls();
+    assert.ok(played.every(url => preloaded.includes(url)));
     assert.ok(FakeAudio.instances.every(audio => !audio.paused));
     FakeAudio.instances[1].emit("ended");
     assert.equal(FakeAudio.instances[1].removedSource, true);

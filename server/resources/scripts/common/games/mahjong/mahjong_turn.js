@@ -68,19 +68,27 @@ function preservesWaits(player, tile, discardKong, rules, wildTile) {
   return waits.length === player.waits.length && waits.every((value, i) => value === player.waits[i]);
 }
 
-/** 生成打牌、报听、自摸、暗杠与补杠选项。摸入牌与吃碰后的回合来源分别记录。 */
-export function turnChoices(player, turn, rules, wildTile, canReplace) {
+/** 生成打牌、报听、自摸与各类杠牌选项。首打前可以选择用字宝凑足一副亮字杠。 */
+export function turnChoices(player, turn, rules, wildTile, canReplace, beforeFirstDiscard = false) {
   const actions = [];
   const distinct = [...new Set(player.hand)].sort((a, b) => a - b);
-  const forcedHonors = rules.datongHonors && !honorBank(player) && distinct.some(isHonor);
+  const isBankHonor = tile => isHonor(tile) && tile !== wildTile;
+  const unbanked = rules.datongHonors && !honorBank(player);
+  const honors = unbanked ? player.hand.filter(isBankHonor) : [];
+  const wildsNeeded = SET_SIZE - honors.length;
+  if (unbanked && beforeFirstDiscard && wildsNeeded > 0 && isHonor(wildTile)
+    && player.hand.filter(tile => tile === wildTile).length >= wildsNeeded) {
+    actions.push({ type: MahjongAction.HonorBankKong, tiles: [...honors, ...Array(wildsNeeded).fill(wildTile)] });
+  }
+  const forcedHonors = honors.length > 0;
   const locked = player.waits !== null;
   for (const tile of distinct) {
-    if ((locked && tile !== turn.drawnTile) || (forcedHonors && !isHonor(tile))) continue;
+    if ((locked && tile !== turn.drawnTile) || (forcedHonors && !isBankHonor(tile))) continue;
     actions.push({ type: MahjongAction.Discard, tile });
     if (!locked && rules.allowReady) {
       const rest = withoutTile(player.hand, tile);
       // 一旦报听，只能摸打。仍有必须先打的字时，不能锁死这张字牌。
-      if (forcedHonors && rest.some(isHonor)) continue;
+      if (forcedHonors && rest.some(isBankHonor)) continue;
       if (findWaits(rest, player.melds, rules, wildTile).length) {
         actions.push({ type: MahjongAction.DeclareReady, tile });
       }

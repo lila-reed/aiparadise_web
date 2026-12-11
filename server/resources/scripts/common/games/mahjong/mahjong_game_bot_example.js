@@ -293,13 +293,17 @@ function turnKongScore(action, state, rules, melds, known) {
 /** @implements {import("./mahjong_game_bot_container.js").MahjongBot} */
 export class MahjongGameBotExample {
   /**
-   * 优先胡牌；其余操作按手牌推进、有效进张、听口、番型潜力与公开危险度择优。
+   * 有宝牌亮字杠时必杠，否则优先胡牌。
+   * 其余操作按手牌推进、有效进张、听口、番型潜力与公开危险度择优。
    * 机器人只使用本家手牌和公开桌面信息。
    * @param {import("./mahjong_game.js").MahjongState} state 本座位可读状态。
    * @returns {import("./mahjong_game.js").MahjongDecision|null} 选定的合法操作。
    */
   chooseAction(state) {
     const actions = state.self?.legalActions ?? [];
+    const honorBankKong = actions.find(action => action.type === MahjongAction.HonorBankKong);
+    if (honorBankKong) return honorBankKong;
+
     const win = actions.find(action => action.type === MahjongAction.Win);
     if (win) return win;
 

@@ -1,4 +1,5 @@
 import config from "../../../../config/mahjong_rules.json" with { type: "json" };
+import { gameMediaUrl } from "../game_media.js";
 
 const AUDIO_PATH = "/audio/mahjong/";
 const VOICES = new Set(["male", "female"]);
@@ -15,6 +16,16 @@ const SOUND_FILES = new Set([
 ]);
 const WIND_SOUNDS = ["feng_dong", "feng_nan", "feng_xi", "feng_bei"];
 const DRAGON_SOUNDS = ["jian_zhong", "jian_fa", "jian_bai"];
+
+/** 获取预加载和播放共用的语音地址。 */
+function mahjongSoundUrl(voice, sound) {
+  return gameMediaUrl(`${AUDIO_PATH}${voice}/${sound}.wav`);
+}
+
+/** 列出两种声线的全部语音资源。 */
+export function mahjongSoundUrls() {
+  return [...VOICES].flatMap(voice => [...SOUND_FILES].map(sound => mahjongSoundUrl(voice, sound)));
+}
 
 /** 返回一张被打出麻将牌对应的叫牌语音。 */
 export function getMahjongDiscardSound(tile) {
@@ -91,7 +102,7 @@ export class MahjongAudio {
   /** 立即开始播放一条合法语音，与其他操作声音独立。 */
   play(sound, voice) {
     if (this.#muted || !SOUND_FILES.has(sound) || !VOICES.has(voice)) return;
-    const audio = new Audio(`${AUDIO_PATH}${voice}/${sound}.wav`);
+    const audio = new Audio(mahjongSoundUrl(voice, sound));
     this.#playing.add(audio);
     let completed = false;
     const finish = () => {

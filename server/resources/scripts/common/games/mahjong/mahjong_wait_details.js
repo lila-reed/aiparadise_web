@@ -94,15 +94,17 @@ export function getMahjongWaitDetails(state, rules, discardTile = null, declareR
     readyAfter: declaring ? waitContext.pendingReadyAfter ?? null : declared ? waitContext.readyAfter ?? null : null,
   };
   const hasHonorBank = selfMelds.some(meld => meld.type === MahjongSpecialMeld.HonorBank);
+  const wildTile = state.wildTile ?? null;
 
   return waits.sort((a, b) => a - b).map(tile => {
     const remaining = Math.max(0, (copies.get(tile) ?? 0) - (known.get(tile) ?? 0));
     const winningHand = [...analysisHand, tile];
-    const ron = scoreWin(winningHand, selfMelds, rules, state.wildTile ?? null, {
+    const ron = scoreWin(winningHand, selfMelds, rules, wildTile, {
       ...contextBase, winningTile: tile, selfDraw: false, robKong: false, afterKong: false, lastDraw: false,
     });
-    const selfDraw = hasHonorBank && isHonor(tile) ? null
-      : scoreWin(winningHand, selfMelds, rules, state.wildTile ?? null, {
+    const movedToHonorBank = hasHonorBank && isHonor(tile) && tile !== wildTile;
+    const selfDraw = movedToHonorBank ? null
+      : scoreWin(winningHand, selfMelds, rules, wildTile, {
         ...contextBase, winningTile: tile, selfDraw: true, robKong: false, afterKong: false, lastDraw: false,
       });
     return { tile, remaining, minFan: ron && selfDraw ? Math.min(ron.fan, selfDraw.fan) : (ron ?? selfDraw)?.fan ?? null };

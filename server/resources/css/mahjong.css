@@ -564,10 +564,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   aspect-ratio: 3 / 4;
   vertical-align: middle;
   isolation: isolate;
-  background: url("../image/mahjong/front.png") center / contain no-repeat;
+  background: url("../image/mahjong/front.png?v=1") center / contain no-repeat;
 }
 .mj-tile img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.mj-tile[data-back] { background-image: url("../image/mahjong/back.png"); }
+.mj-tile[data-back] { background-image: url("../image/mahjong/back.png?v=1"); }
 .mj-tile[data-wild] {
   z-index: 1;
   outline: 2px solid #fff0a8;
@@ -690,9 +690,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-history-entry { padding: 10px 0; border-bottom: 1px solid var(--mj-line); color: var(--mj-muted); font-size: 12px; line-height: 1.65; }
 .mj-history-entry strong { color: var(--mj-paper); }
 .mj-history-entry p { margin: 3px 0; }
+.mj-river-settlement h3 { margin: 0; color: var(--mj-gold); font-size: 14px; }
 .mj-history-win { display: grid; gap: 4px; margin-block: 7px; }
 .mj-history-win-tiles { display: flex; flex-wrap: wrap; gap: 5px; }
-.mj-history-win-group { display: inline-flex; gap: 0; }
+.mj-history-win-group { display: inline-flex; flex-wrap: wrap; gap: 0; }
 .mj-history-win-fans { display: flex; flex-wrap: wrap; gap: 2px 9px; margin: 0; padding: 0; list-style: none; color: var(--mj-gold); }
 .mj-history-kongs { display: grid; gap: 4px; margin-top: 8px; padding: 7px; border: 1px solid var(--mj-line); border-radius: 7px; background: var(--mj-well); }
 .mj-history-kongs > strong, .mj-history-kong-summary { color: var(--mj-gold); }
@@ -704,6 +705,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-rule-dialog-content { display: grid; gap: 3px; padding: 10px 14px 15px; }
 .mj-rule-dialog-content h3 { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mj-line); color: var(--mj-gold); font-size: 12px; }
 .mj-rule-dialog .mj-field { padding: 3px 7px; border-radius: 5px; background: var(--mj-well); }
+.mj-honor-bank-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mj-line); }
+.mj-honor-bank-heading h3 { margin: 0; padding: 0; border: 0; }
+.mj-honor-bank-payments { display: grid; gap: 3px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mj-honor-bank-payments:disabled { opacity: .5; }
 .mj-fan-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 194px), 1fr)); column-gap: 8px; }
 .mj-ready-dialog { width: min(680px, calc(100% - 28px)); }
 .mj-ready-dialog form > .mj-note { padding: 10px 13px 0; }

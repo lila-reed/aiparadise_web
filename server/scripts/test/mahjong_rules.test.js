@@ -53,7 +53,10 @@ test('basic and Datong rule defaults are normalized', () => {
   const basic = createMahjongRules();
   assert.equal(basic.reserveTiles, 8);
   assert.equal(basic.dealerRounds, 1);
-  assert.equal(basic.baseScoreMultiplier, 1);
+  assert.equal(basic.baseScoreMultiplier, 10);
+  assert.equal(basic.discardSourceLossMultiplier, 1);
+  assert.equal(basic.discardOtherLossMultiplier, 0);
+  assert.equal(basic.selfDrawLossMultiplier, 1);
   assert.equal(basic.includeHonors, true);
   assert.equal(basic.includeFlowers, false);
   assert.equal(basic.fan.thirteenOrphans, 4);
@@ -62,11 +65,11 @@ test('basic and Datong rule defaults are normalized', () => {
   const datong = createMahjongRules('datong');
   assert.equal(datong.useWildTile, true);
   assert.equal(datong.winPolicy, 'nearest');
-  assert.equal(datong.baseScoreMultiplier, 1);
-  assert.equal(datong.kongPayments.exposedKong.amount, 1);
+  assert.equal(datong.baseScoreMultiplier, 10);
+  assert.equal(datong.kongPayments.exposedKong.amount, 2);
   assert.equal(datong.kongPayments.exposedKong.payer, 'all');
   assert.deepEqual(datong.kongPayments.honorBank, { amount: 0, payer: 'all', dealerDouble: true });
-  assert.equal(datong.kongPayments.addedKong.amount, 2);
+  assert.equal(datong.kongPayments.addedKong.amount, 4);
   assert.equal(datong.kongPayments.addedKong.payer, 'source');
   assert.equal(datong.kongPayments.concealedKong.dealerDouble, true);
 });
@@ -156,6 +159,9 @@ test('invalid variants and malformed rule fields are rejected', () => {
   assert.throws(() => createMahjongRules('basic', { includeFlowers: 1 }), /includeFlowers/);
   assert.throws(() => createMahjongRules('basic', { reserveTiles: 17 }), /reserveTiles/);
   assert.throws(() => createMahjongRules('basic', { baseScoreMultiplier: -1 }), /baseScoreMultiplier/);
+  assert.equal(createMahjongRules('basic', { discardOtherLossMultiplier: 2 }).discardOtherLossMultiplier, 2);
+  assert.throws(() => createMahjongRules('basic', { discardOtherLossMultiplier: Infinity }), /discardOtherLossMultiplier/);
+  assert.throws(() => createMahjongRules('basic', { dealerWinMultiplier: 2 }), /Unknown Mahjong rule field/);
   assert.throws(() => createMahjongRules('basic', { unknownRule: true }), /Unknown Mahjong rule field: unknownRule/);
   assert.throws(() => createMahjongRules('basic', { fan: { selfDraw: 4, injected: 100 } }), /fan\.injected/);
   assert.throws(() => createMahjongRules('basic', { fan: 4 }), /fan must be an object/);

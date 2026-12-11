@@ -9,10 +9,10 @@ const BOOLEAN_FIELDS = [
   "includeHonors", "includeFlowers", "useWildTile", "allowChi", "allowReady",
   "showConcealedKong", "allowRobKong", "datongHonors",
 ];
-const SHARE_FIELDS = [
-  "nonDealerDiscardShare", "dealerDiscardShare", "dealerOtherShare", "dealerSelfDrawShare",
+const NUMBER_FIELDS = [
+  "reserveTiles", "dealerRounds", "baseScoreMultiplier",
+  "discardSourceLossMultiplier", "discardOtherLossMultiplier", "selfDrawLossMultiplier",
 ];
-const NUMBER_FIELDS = ["reserveTiles", "dealerRounds", "dealerWinMultiplier", "baseScoreMultiplier", ...SHARE_FIELDS];
 const OVERRIDE_NAME = "overrides";
 const MIN_RESERVE_TILES = 6;
 const MAX_RESERVE_TILES = 16;
@@ -27,12 +27,10 @@ const RULE_ERRORS = {
   expectedScalar: path => `${path} must be a scalar value`,
   expectedBoolean: path => `${path} must be a boolean`,
   expectedNonNegative: path => `${path} must be a non-negative finite number`,
-  invalidShare: path => `${path} must be between 0 and 1`,
   invalidPayer: path => `${path} is invalid`,
   reserveNotInteger: "reserveTiles must be an integer",
   reserveOutOfRange: `reserveTiles must be between ${MIN_RESERVE_TILES} and ${MAX_RESERVE_TILES}`,
   invalidDealerRounds: "dealerRounds must be a positive integer",
-  invalidDealerMultiplier: "dealerWinMultiplier must be at least 1",
   invalidWinPolicy: "winPolicy is invalid",
 };
 
@@ -106,10 +104,6 @@ function validateRules(rules) {
   }
   if (!Number.isSafeInteger(rules.dealerRounds) || rules.dealerRounds < 1) {
     throw new TypeError(RULE_ERRORS.invalidDealerRounds);
-  }
-  if (rules.dealerWinMultiplier < 1) throw new RangeError(RULE_ERRORS.invalidDealerMultiplier);
-  for (const field of SHARE_FIELDS) {
-    if (rules[field] > 1) throw new RangeError(RULE_ERRORS.invalidShare(field));
   }
   if (!VALID_WIN_POLICIES.has(rules.winPolicy)) throw new TypeError(RULE_ERRORS.invalidWinPolicy);
   for (const [key, value] of Object.entries(rules.fan)) {

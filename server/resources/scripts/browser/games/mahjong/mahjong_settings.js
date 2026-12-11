@@ -1,6 +1,6 @@
 import {
   createMahjongRules, getMahjongVariantDisplay, getMahjongVariants, MAHJONG_DEFAULT_VARIANT, MAHJONG_FAN_NAMES,
-  MahjongKongPayer, MahjongWinPolicy,
+  MahjongKongPayer, MahjongSpecialMeld, MahjongWinPolicy,
 } from "../../../common/games/mahjong/index.js";
 
 const BASIC_FIELDS = {
@@ -8,17 +8,22 @@ const BASIC_FIELDS = {
   allowChi: "允许吃牌", allowReady: "允许报听", dealerRounds: "坐庄圈数",
 };
 const EXTRA_FIELDS = {
-  showConcealedKong: "公开暗杠", allowRobKong: "允许抢杠胡", datongHonors: "大同亮字规则",
-  reserveTiles: "预留牌数", winPolicy: "多人胡牌裁决", dealerWinMultiplier: "庄家得分倍数",
-  nonDealerDiscardShare: "闲家点炮罚分比例", dealerDiscardShare: "庄家点炮罚分比例",
-  dealerOtherShare: "庄家承担余下炮分比例", dealerSelfDrawShare: "他人自摸庄家罚分比例",
+  showConcealedKong: "公开暗杠", allowRobKong: "允许抢杠胡",
+  reserveTiles: "预留牌数", winPolicy: "多人胡牌裁决",
 };
-const KONG_LABELS = { exposedKong: "明杠", concealedKong: "暗杠", addedKong: "补杠" };
+const WIN_SCORE_FIELDS = {
+  baseScoreMultiplier: "每番基础分",
+  discardSourceLossMultiplier: "点炮胡的点炮者输分倍数",
+  discardOtherLossMultiplier: "点炮胡非点炮输分倍数",
+  selfDrawLossMultiplier: "自摸胡输分倍数",
+};
+const KONG_LABELS = { exposedKong: "明杠", concealedKong: "暗杠", addedKong: "补杠", [MahjongSpecialMeld.HonorBank]: "亮字杠" };
+const HONOR_BANK_HEADING_ID = "mj-honor-bank-title";
 const POLICY_LABELS = {
   [MahjongWinPolicy.Multiple]: "一炮多响", [MahjongWinPolicy.Nearest]: "座次优先", [MahjongWinPolicy.HighestFan]: "最高番优先",
 };
 const PAYER_LABELS = { [MahjongKongPayer.All]: "其余各家", [MahjongKongPayer.Source]: "供牌者" };
-const NUMERIC_LIMITS = { reserveTiles: [6, 16, 1], dealerRounds: [1, null, 1], dealerWinMultiplier: [1, null, "any"] };
+const NUMERIC_LIMITS = { reserveTiles: [6, 16, 1], dealerRounds: [1, null, 1] };
 const byId = id => document.getElementById(id);
 
 /** 使用统一配置中的玩法名称，旧回放回退为玩法 ID。 */
@@ -86,12 +91,21 @@ export class MahjongSettings {
       this.#field([key], label, rules[key])));
     const advanced = Object.entries(EXTRA_FIELDS).map(([key, label]) => this.#field([key], label, rules[key],
       key === "winPolicy" ? POLICY_LABELS : null));
+    const winScoreHeading = document.createElement("h3");
+    winScoreHeading.textContent = "胡牌计分";
+    const winScoreNote = document.createElement("small");
+    winScoreNote.className = "mj-note";
+    winScoreNote.textContent = "每家输分为番数乘以每番基础分和对应倍数。赢家或输家是庄家时，首局额外乘 2，此后每连庄一局，倍数加 1。";
+    advanced.push(winScoreHeading, ...Object.entries(WIN_SCORE_FIELDS).map(([key, label]) =>
+      this.#field([key], label, rules[key])), winScoreNote);
     for (const [kind, value] of Object.entries(rules.kongPayments)) {
       const heading = document.createElement("h3");
       heading.textContent = KONG_LABELS[kind];
-      advanced.push(heading, this.#field(["kongPayments", kind, "amount"], "每家杠分", value.amount),
+      const payments = [this.#field(["kongPayments", kind, "amount"], "每家杠分", value.amount),
         this.#field(["kongPayments", kind, "payer"], "承担者", value.payer, PAYER_LABELS),
-        this.#field(["kongPayments", kind, "dealerDouble"], "庄家翻倍", value.dealerDouble));
+        this.#field(["kongPayments", kind, "dealerDouble"], "庄家翻倍", value.dealerDouble)];
+      if (kind === MahjongSpecialMeld.HonorBank) advanced.push(...this.#honorBank(heading, payments, rules.datongHonors));
+      else advanced.push(heading, ...payments);
     }
     byId("mj-advanced-rules").replaceChildren(...advanced);
     byId("mj-fan-rules").replaceChildren(...Object.entries(rules.fan).map(([key, value]) =>
@@ -136,6 +150,23 @@ export class MahjongSettings {
     return createMahjongRules(this.variant, rules);
   }
 
+  /** 将启用开关放在亮字杠标题旁，只禁用对应的计分控件。 */
+  #honorBank(heading, payments, enabled) {
+    heading.id = HONOR_BANK_HEADING_ID;
+    const header = document.createElement("div");
+    header.className = "mj-honor-bank-heading";
+    const toggle = this.#field(["datongHonors"], "启用亮字杠", enabled);
+    const checkbox = toggle.querySelector("input");
+    header.append(heading, toggle);
+    const group = document.createElement("fieldset");
+    group.className = "mj-honor-bank-payments";
+    group.setAttribute("aria-labelledby", heading.id);
+    group.append(...payments);
+    group.disabled = !enabled;
+    checkbox.addEventListener("change", () => { group.disabled = !checkbox.checked; });
+    return [header, group];
+  }
+
   /** 为一个规则字段生成与其值类型相符的原生控件。 */
   #field(path, label, value, options = null) {
     const row = document.createElement("label");
@@ -154,8 +185,7 @@ export class MahjongSettings {
         input.checked = value;
       } else {
         input.type = "number";
-        const key = path[0];
-        const [min, max, step] = NUMERIC_LIMITS[key] ?? (key.endsWith("Share") ? [0, 1, "any"] : [0, null, "any"]);
+        const [min, max, step] = NUMERIC_LIMITS[path[0]] ?? [0, null, "any"];
         input.min = min;
         if (max !== null) input.max = max;
         input.step = step;

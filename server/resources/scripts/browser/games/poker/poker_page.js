@@ -8,12 +8,13 @@ import {
 import { POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
 import { initializeUserBar } from "../../auth/user-bar.js";
 import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
+import { preloadGameMedia } from "../game_media.js";
 import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
 import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
 import { declarationWindow, describeHuolongTurn, hintHuolongPlay, huolongSelection } from "./poker_huolong.js";
 import { initializePokerLandscape } from "./poker_landscape.js";
 import { PokerOnline } from "./poker_online.js";
-import { getCombinationLabel, renderPokerView } from "./poker_view.js";
+import { getCombinationLabel, pokerImageUrls, renderPokerView } from "./poker_view.js";
 
 const REPLAY_DELAY_MS = 425;
 const HUOLONG_DRAW_DELAY_MS = 30;
@@ -1048,3 +1049,4 @@ if (byId("game-settings").closest("main").hasAttribute("data-compact-game")) {
   document.querySelector('.landscape-actions [popovertarget="game-settings"]').click();
 }
 online.connect();
+preloadGameMedia(pokerImageUrls());

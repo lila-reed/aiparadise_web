@@ -193,7 +193,7 @@ export class MahjongRound {
     const drawnInstance = handIndex === player.hand.length - 1 && handTile === this.turn.drawnTile;
     [player.hand[handIndex], this.wall.tiles[wallIndex]] = [this.wall.tiles[wallIndex], player.hand[handIndex]];
     // 花牌和已有亮字组接收的字牌沿用正常补牌处理。
-    if (isFlower(wallTile) || (isHonor(wallTile) && honorBank(player))) {
+    if (isFlower(wallTile) || (this.isBankHonor(wallTile) && honorBank(player))) {
       player.hand.splice(handIndex, 1);
       const replacementTile = this.drawIntoHand(seat, true, wallTile);
       if (replacementTile === null || this.result) {
@@ -225,6 +225,11 @@ export class MahjongRound {
     return this.wall.replacementIndex >= this.wall.head;
   }
 
+  /** 判断牌面是否按当前规则参与自动亮字和摸字补牌。 */
+  isBankHonor(tile) {
+    return isHonor(tile) && tile !== this.wildTile;
+  }
+
   /** 返回听口番型所需的本家过程记录与公开宝牌指示牌，不暴露牌墙内容。 */
   getWaitScoringContext(seat) {
     const player = this.players[seat];
@@ -241,7 +246,7 @@ export class MahjongRound {
   }
 
   /**
-   * 花牌或已有亮字组的玩家摸到特殊牌时连续从尾部补牌，直至获得普通手牌。
+   * 摸到花牌或需移入亮字组的字牌时连续从尾部补牌，直至获得可留在手里的牌。
    * @param {number} seat 摸牌座位。
    * @param {boolean} replacement 是否从墙尾补牌。
    * @param {number|null} [startingTile] 已从指定墙位取出的首张牌；省略时按 replacement 抽牌。
@@ -254,7 +259,7 @@ export class MahjongRound {
     while (tile !== null) {
       if (isFlower(tile)) {
         player.melds.push({ type: MahjongSpecialMeld.Flower, tiles: [tile] });
-      } else if (isHonor(tile) && bank) {
+      } else if (bank && this.isBankHonor(tile)) {
         bank.tiles.push(tile);
       } else {
         player.hand.push(tile);
@@ -281,9 +286,9 @@ export class MahjongRound {
     if (player.opened) return;
     player.opened = true;
     if (!this.rules.datongHonors) return;
-    const honors = player.hand.filter(isHonor);
+    const honors = player.hand.filter(tile => this.isBankHonor(tile));
     if (honors.length < SET_SIZE) return;
-    player.hand = player.hand.filter(tile => !isHonor(tile));
+    player.hand = player.hand.filter(tile => !this.isBankHonor(tile));
     const slots = Math.floor(honors.length / SET_SIZE);
     player.melds.push({ type: MahjongSpecialMeld.HonorBank, tiles: honors, slots });
     for (let slot = 0; slot < slots; slot++) {
@@ -302,7 +307,11 @@ export class MahjongRound {
   legalActions(seat) {
     if (this.phase === MahjongPhase.Discard && this.turn.seat === seat) {
       if (!this.choices.has(seat)) {
-        this.choices.set(seat, turnChoices(this.players[seat], this.turn, this.rules, this.wildTile, this.canReplace));
+        const player = this.players[seat];
+        this.choices.set(seat, turnChoices(
+          player, this.turn, this.rules, this.wildTile, this.canReplace,
+          player.discardHistory.length === 0,
+        ));
       }
       return this.withWinDetails(seat, null, this.turn.drawnTile, this.choices.get(seat));
     }
@@ -347,6 +356,14 @@ export class MahjongRound {
         if (this.rules.allowRobKong) this.openOffer(seat, tile, type);
         else this.completeAddedKong(seat, tile);
         return;
+      case Action.HonorBankKong: {
+        const tiles = choice.tiles;
+        for (const tile of tiles) player.hand = withoutTile(player.hand, tile);
+        player.melds.push({ type: MahjongSpecialMeld.HonorBank, tiles, slots: 1 });
+        this.payKong(seat, MahjongSpecialMeld.HonorBank, null, tiles);
+        this.choices.delete(seat);
+        return;
+      }
       case Action.Discard:
       case Action.DeclareReady:
         player.hand = withoutTile(player.hand, tile);

@@ -23,12 +23,10 @@
  * @property {WinPolicies[keyof WinPolicies]} winPolicy 多家请求胡同一张牌时按座次、最高番或多人同时胡裁决。
  * @property {boolean} datongHonors 是否启用大同亮字、摸字补牌及其打牌和将牌限制。
  * @property {number} dealerRounds 庄位绕全桌几圈后比赛结束，取正整数。
- * @property {number} dealerWinMultiplier 首次坐庄的胡分倍数，至少为 1，每连庄一次加 1。
- * @property {number} baseScoreMultiplier 胡牌得失分的基础倍率，不影响杠分。
- * @property {number} nonDealerDiscardShare 非庄家点炮承担的罚分比例。
- * @property {number} dealerDiscardShare 庄家点炮承担的罚分比例。
- * @property {number} dealerOtherShare 他人点炮时庄家承担剩余罚分的比例。
- * @property {number} dealerSelfDrawShare 他人自摸时庄家承担的罚分比例。
+ * @property {number} baseScoreMultiplier 每番的基础胡分，独立于杠分。
+ * @property {number} discardSourceLossMultiplier 点炮胡时点炮者输分的倍数，抢杠胡时用于被抢杠者。
+ * @property {number} discardOtherLossMultiplier 点炮胡时其余未胡玩家输分的倍数。
+ * @property {number} selfDrawLossMultiplier 自摸胡时各未胡玩家输分的倍数。
  * @property {Record<string, number>} fan 番型 ID 对应番值；参见 JSON 的 fanNames。番值为 0 时关闭该项。
  * @property {Record<KongPaymentType, MahjongKongPaymentConfig>} kongPayments 明杠、暗杠、补杠和亮字杠各自的付款规则。
  */

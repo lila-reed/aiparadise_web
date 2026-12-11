@@ -11,6 +11,8 @@ const SUIT_STARTS = [0, 9, 18];
 const WINDS = [27, 28, 29, 30];
 const DRAGONS = [31, 32, 33];
 const SEATS = [0, 1, 2, 3];
+/** 庄家首局坐庄的胡分倍数，每连庄一局加一。 */
+const INITIAL_DEALER_MULTIPLIER = 2;
 /** 过程、胡法标记直接使用其对应的番型 ID。 */
 const CONTEXT_FANS = [
   Fan.selfDraw, Fan.heavenlyWin, Fan.robKong, Fan.heavenlyReady, Fan.heavenlyKong, Fan.consecutiveKong, Fan.declaredReady,
@@ -67,8 +69,10 @@ function waitPatterns(hand, melds, rules, wildTile, winningTile) {
 
 /** 文档将连七对与豪华七对列在同一番项。连续同门七对或含四张同牌均只计一次。 */
 function isLuxurySevenPairs(tiles) {
+  if (tiles.length !== 14) return false;
   const counts = new Map();
   for (const tile of tiles) counts.set(tile, (counts.get(tile) ?? 0) + 1);
+  if ([...counts.values()].some(count => count % 2 !== 0)) return false;
   if ([...counts.values()].some(count => count >= 4)) return true;
   const faces = [...counts.keys()].sort((a, b) => a - b);
   return faces.length === 7 && faces.every((tile, i) => isSuited(tile) && tile === faces[0] + i
@@ -127,10 +131,8 @@ function evaluateShape(shape, melds, fan, context, waits) {
     if (count && fan[id] > 0) patterns.push({ id, fan: count * fan[id] });
   }
   if (shape.kind === MahjongHandKind.ThirteenOrphans) add(Fan.thirteenOrphans);
-  if (shape.kind === MahjongHandKind.SevenPairs) {
-    add(Fan.sevenPairs);
-    if (isLuxurySevenPairs(shape.tiles)) add(Fan.luxurySevenPairs);
-  }
+  if (shape.kind === MahjongHandKind.SevenPairs) add(Fan.sevenPairs);
+  if (isLuxurySevenPairs(shape.tiles)) add(Fan.luxurySevenPairs);
   const tiles = [...shape.tiles, ...melds.flatMap(meld => meld.tiles)];
   const suits = new Set(tiles.filter(isSuited).map(tile => tile - tile % SUIT_SIZE));
   const honors = tiles.some(isHonor);
@@ -138,7 +140,7 @@ function evaluateShape(shape, melds, fan, context, waits) {
   const terminals = tiles.some(isTerminal);
   const pure = suits.size === 1 && !honors && !flowers;
   const mixed = suits.size === 1 && (honors || flowers);
-  if (!honors && !terminals) add(Fan.pureTerminals); // 文档“清幺九”的判据是不含幺九和字牌。
+  if (tiles.length > 0 && tiles.every(isTerminal)) add(Fan.pureTerminals);
   if (tiles.every(isHonor)) add(Fan.allHonors);
   if (suits.size === 2) add(Fan.missingSuit);
   if (pure) add(Fan.pureFlush);
@@ -199,38 +201,20 @@ export function scoreWin(hand, melds = [], rules = createMahjongRules(), wildTil
   return best;
 }
 
-/** 从剩余付款人中取出指定责任人并扣除其应付比例；只剩一人时承担全部余款。 */
-function chargeShare(scores, payers, seat, amount, share) {
-  const index = payers.indexOf(seat);
-  if (index < 0) return amount;
-  payers.splice(index, 1);
-  const payment = payers.length ? amount * share : amount;
-  scores[seat] -= payment;
-  return amount - payment;
-}
-
-/** wins 每项含 seat、fromSeat（自摸为 null）和 fan。按各自番数得分，仅未胜者承担罚分。 */
+/** 按赢家的番数逐笔计算各未胡玩家应付的胡分，再将实收分计入赢家得分。 */
 export function settleWins(wins, dealer, repeat, rules = createMahjongRules()) {
   const scores = SEATS.map(() => 0);
   const losers = SEATS.filter(seat => !wins.some(win => win.seat === seat));
   for (const { seat, fromSeat, fan } of wins) {
-    const award = fan * rules.baseScoreMultiplier * (seat === dealer ? rules.dealerWinMultiplier + repeat : 1);
-    scores[seat] += award;
-    const payers = [...losers];
-    let remaining = award;
-    if (fromSeat !== null) {
-      const share = fromSeat === dealer ? rules.dealerDiscardShare : rules.nonDealerDiscardShare;
-      remaining = chargeShare(scores, payers, fromSeat, remaining, share);
-    }
-    remaining = chargeShare(scores, payers, dealer, remaining,
-      fromSeat === null ? rules.dealerSelfDrawShare : rules.dealerOtherShare);
-    // 最后一位承担精确余数，避免非整数均分时逐人舍入。
-    const equalShare = payers.length ? remaining / payers.length : 0;
-    payers.forEach((payer, i) => {
-      const payment = i === payers.length - 1 ? remaining : equalShare;
+    const baseScore = fan * rules.baseScoreMultiplier;
+    for (const payer of losers) {
+      const lossMultiplier = fromSeat === null ? rules.selfDrawLossMultiplier
+        : payer === fromSeat ? rules.discardSourceLossMultiplier : rules.discardOtherLossMultiplier;
+      const dealerMultiplier = seat === dealer || payer === dealer ? INITIAL_DEALER_MULTIPLIER + repeat : 1;
+      const payment = baseScore * lossMultiplier * dealerMultiplier;
       scores[payer] -= payment;
-      remaining -= payment;
-    });
+      scores[seat] += payment;
+    }
   }
   return scores;
 }

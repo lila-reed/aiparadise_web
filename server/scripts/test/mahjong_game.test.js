@@ -258,15 +258,17 @@ test("胡先于碰吃，同张多人胡按各自番型、座次或最大番裁�
   for (const [policy, expected] of [
     [MahjongWinPolicy.Multiple, [1, 2]], [MahjongWinPolicy.Nearest, [1]], [MahjongWinPolicy.HighestFan, [2]],
   ]) {
-    const game = deal("basic", fixture, { winPolicy: policy, allowChi: true });
+    const game = deal("basic", fixture, { winPolicy: policy, allowChi: true, baseScoreMultiplier: 5 });
     game.submitAction(0, { type: A.Discard, tile: 7 });
     assert.ok(options(game, 1, A.Chi).length);
     assert.ok(options(game, 3, A.Peng).length);
     respond(game, { 1: { type: A.Win }, 2: { type: A.Win }, 3: { type: A.Peng } });
     const result = game.getState().result;
     assert.deepEqual(result.wins.map(win => win.seat), expected);
+    for (const win of result.wins) assert.equal(result.winScores[win.seat], win.fan * 5 * 2);
+    assert.equal(result.winScores[0], -result.wins.reduce((total, win) => total + win.fan * 5 * 2, 0));
+    assert.equal(result.winScores[3], 0);
     assert.equal(result.scores.reduce((a, b) => a + b, 0), 0);
-    if (policy === MahjongWinPolicy.Multiple) assert.ok(result.wins.every(win => result.scores[win.seat] === win.fan));
   }
 });
 
@@ -354,7 +356,7 @@ test("补杠可被抢胡，原碰保留且不收杠分；成功补杠向原碰�
     } else {
       assert.equal(game.getState(1).self.drawnTile, 32);
       assert.equal(game.getState().players[1].melds[0].type, A.AddedKong);
-      assert.deepEqual(game.getState().players.map(p => p.kongScore), [-4, 4, 0, 0]);
+      assert.deepEqual(game.getState().players.map(p => p.kongScore), [-8, 8, 0, 0]);
     }
   }
 });
@@ -370,11 +372,6 @@ test("大同首次打牌前亮字按余数补牌，后续摸字连续尾补，�
   assert.equal(state.self.hand.length, 11);
   assert.ok(state.self.hand.includes(15) && state.self.hand.includes(16));
   assert.deepEqual(state.players.map(p => p.kongScore), [0, 0, 0, 0]);
-  const legacyDataset = game.exportReplayDataset();
-  delete legacyDataset.rules.kongPayments.honorBank;
-  const legacyReplay = MahjongGame.createReplay(legacyDataset);
-  assert.equal(legacyReplay.advanceReplay(), true);
-  assert.deepEqual(legacyReplay.getState().players.map(p => p.kongScore), [6, -2, -2, -2]);
   game.submitAction(0, { type: A.Discard, tile: 16 });
   respond(game);
   for (const seat of [1, 2, 3]) {
@@ -394,10 +391,19 @@ test("同一副牌只有大同可用翻出的宝牌天胡，庄家胡后连庄",
   game.submitAction(0, { type: A.Win });
   const { wins, winScores } = game.getState().result;
   assert.ok(wins[0].patterns.some(p => p.id === "heavenlyWin"));
-  assert.equal(winScores[0], wins[0].fan * 2 * 3);
+  const firstPayment = wins[0].fan * 3 * 2;
+  assert.deepEqual(winScores, [firstPayment * 3, -firstPayment, -firstPayment, -firstPayment]);
   game.startNextRound(arrange(createMahjongRules("datong", { baseScoreMultiplier: 3 }), fixture));
   game.submitAction(0, { type: A.Win });
-  assert.equal(game.getState().result.winScores[0], wins[0].fan * 3 * 3);
+  const secondResult = game.getState().result;
+  const secondPayment = secondResult.wins[0].fan * 3 * 3;
+  assert.deepEqual(secondResult.winScores, [secondPayment * 3, -secondPayment, -secondPayment, -secondPayment]);
+
+  const dataset = game.exportReplayDataset();
+  assert.throws(() => MahjongGame.createReplay({ ...dataset, version: 2 }), /无效的麻将回放/);
+  const replay = MahjongGame.createReplay(dataset);
+  while (replay.advanceReplay()) { /* 重放两局并结算。 */ }
+  assert.deepEqual(replay.getState().result, secondResult);
 });
 
 test("大同碰出的字不会解锁亮字补牌；手里有字时只能先打字", () => {
@@ -516,4 +522,79 @@ test("末张先结算自摸与打牌响应，有人胡时不会提前流局", ()
     assert.equal(win.seat, selfDraw ? 3 : 2);
     assert.equal(win.patterns.some(p => p.id === "lastTileDraw"), selfDraw);
   }
+});
+
+test("大同机器人有宝牌亮字杠时必杠，即使也能自摸", async () => {
+  const game = deal("datong", {
+    hands: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 27, 28, 28]],
+    draws: [9], indicator: 27,
+  });
+  const bot = new MahjongGameBotContainer(new MahjongGameBotExample());
+  bot.registerToGame(game, 0);
+  try {
+    assert.ok(options(game, 0, A.Win).length);
+    assert.ok(options(game, 0, A.HonorBankKong).length);
+    assert.equal(await bot.takeTurn(), true);
+    assert.deepEqual(game.getState(0).players[0].melds[0].tiles, [28, 28, 27]);
+  } finally {
+    bot.unregister();
+  }
+});
+
+test("大同首次打牌前可选亮字杠，按最少字宝组成并保留手牌余宝", () => {
+  const game = deal("datong", {
+    hands: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 27, 28, 29]],
+    draws: [27], indicator: 27,
+  });
+  const state = game.getState(0);
+  assert.deepEqual(options(game, 0, A.HonorBankKong), [{ type: A.HonorBankKong, tiles: [28, 29, 27] }]);
+  assert.deepEqual(options(game, 0, A.Discard).map(({ tile }) => tile), [28, 29]);
+  assert.deepEqual(options(game, 1, A.HonorBankKong), []);
+  game.submitAction(0, { type: A.HonorBankKong });
+  const after = game.getState(0);
+  assert.deepEqual(after.players[0].melds[0].tiles, [28, 29, 27]);
+  assert.equal(after.self.hand.filter(tile => tile === 27).length, 1);
+  assert.equal(after.self.hand.length, state.self.hand.length - 3);
+  assert.throws(() => game.submitAction(0, { type: A.HonorBankKong }));
+
+  const dataset = game.exportReplayDataset();
+  assert.equal(dataset.version, 3);
+  const replay = MahjongGame.createReplay(dataset);
+  while (replay.advanceReplay()) { /* 重放发牌及可选亮字杠。 */ }
+  assert.deepEqual(replay.getState(0).self.hand, after.self.hand);
+  assert.deepEqual(replay.getState(0).players[0].melds, after.players[0].melds);
+});
+
+test("大同自然字满三张时自然亮杠并保留字宝，亮字后摸到字宝不补走", () => {
+  const game = deal("datong", {
+    hands: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 27, 28, 29, 30]],
+    draws: [11, 12, 13, 14, 27], indicator: 27,
+  });
+  const state = game.getState(0);
+  assert.deepEqual(state.players[0].melds[0].tiles, [28, 29, 30]);
+  assert.ok(state.self.hand.includes(27));
+  assert.equal(state.self.legalActions.some(choice => choice.type === A.HonorBankKong), false);
+  for (const seat of [0, 1, 2, 3]) {
+    game.submitAction(seat, options(game, seat, A.Discard)[0]);
+    respond(game);
+  }
+  const nextTurn = game.getState(0);
+  assert.equal(nextTurn.self.drawnTile, 27);
+  assert.equal(nextTurn.self.hand.filter(tile => tile === 27).length, 2);
+  assert.deepEqual(nextTurn.players[0].melds[0].tiles, [28, 29, 30]);
+});
+
+test("放弃首次可选亮字杠后不再提供", () => {
+  const game = deal("datong", {
+    hands: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 27, 28, 29]],
+    draws: [11], indicator: 27,
+  });
+  assert.ok(game.getState(0).self.legalActions.some(choice => choice.type === A.HonorBankKong));
+  game.submitAction(0, { type: A.Discard, tile: 28 });
+  respond(game);
+  for (const seat of [1, 2, 3]) {
+    game.submitAction(seat, options(game, seat, A.Discard)[0]);
+    respond(game);
+  }
+  assert.equal(game.getState(0).self.legalActions.some(choice => choice.type === A.HonorBankKong), false);
 });

@@ -30,6 +30,11 @@ const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
 const NO_STORE_CACHE_CONTROL = 'no-store';
+const LONG_LIVED_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const CACHE_VERSION_QUERY_PARAMETER = 'v';
+const LONG_LIVED_RESOURCE_PREFIXES = ['/image/mahjong/', '/audio/mahjong/', '/image/poker/'];
+const LONG_LIVED_RESOURCE_EXTENSIONS = new Set(['.png', '.wav']);
+const MAHJONG_BOT_PORTRAIT_PATH = /^\/image\/ai\/[^/]+\/game\/mahjong\.png$/;
 const NO_STORE_EXTENSIONS = new Set(['.js', '.css', '.html', '.htm', '.json']);
 
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
@@ -100,8 +105,10 @@ function streamResourceFile(filePath, response) {
 
 async function serveResource(request, response, realResourceRoot, mainConfig, extraResponseHeaders = {}) {
   let pathname;
+  let requestUrl;
   try {
-    pathname = decodeURIComponent(parseRequestUrl(request).pathname);
+    requestUrl = parseRequestUrl(request);
+    pathname = decodeURIComponent(requestUrl.pathname);
   } catch {
     response.writeHead(mainConfig.badRequestStatusCode).end(mainConfig.badRequestError);
     return;
@@ -167,6 +174,9 @@ async function serveResource(request, response, realResourceRoot, mainConfig, ex
   };
   if (NO_STORE_EXTENSIONS.has(extension)) {
     responseHeaders[HTTP_HEADER_CACHE_CONTROL] = NO_STORE_CACHE_CONTROL;
+  } else if (LONG_LIVED_RESOURCE_EXTENSIONS.has(extension) && requestUrl.searchParams.get(CACHE_VERSION_QUERY_PARAMETER) &&
+    (LONG_LIVED_RESOURCE_PREFIXES.some((prefix) => pathname.startsWith(prefix)) || MAHJONG_BOT_PORTRAIT_PATH.test(pathname))) {
+    responseHeaders[HTTP_HEADER_CACHE_CONTROL] = LONG_LIVED_CACHE_CONTROL;
   }
   response.writeHead(mainConfig.successStatusCode, responseHeaders);
 

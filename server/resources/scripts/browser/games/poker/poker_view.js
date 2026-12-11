@@ -8,9 +8,10 @@ import {
 } from "../../../common/games/poker/huolong/index.js";
 import { LOCAL_POSITION, MODE, MODES, PLAYER_TYPE } from "./poker_page_config.js";
 import { formatHuolongRank, huolongTeamName } from "./poker_huolong.js";
+import { gameMediaUrl } from "../game_media.js";
 
 const IMAGE_ROOT = new URL("../../../../image/poker/", import.meta.url);
-const BACK_IMAGE = new URL("back.png", IMAGE_ROOT).href;
+const BACK_IMAGE = cardImageUrl("back.png");
 const PREVIEW_CARDS = ["hearts_k", "spades_a", "diamonds_10"];
 const CARD_ORDER = new Map(createPokerDeck(true).map((card, index) => [card, index]));
 const AVERAGE_INITIAL_TRUMPS_PER_DECK = 5.25;
@@ -32,6 +33,17 @@ const COMBINATION_LABELS = {
   straight: "顺子", pairStraight: "连对", airplane: "飞机", airplaneSingles: "飞机带单",
   airplanePairs: "飞机带对", fourTwoSingles: "四带两单", fourTwoPairs: "四带两对", bomb: "炸弹", rocket: "王炸",
 };
+
+/** 为牌面和牌背文件生成版本化地址。 */
+function cardImageUrl(file) {
+  return gameMediaUrl(new URL(file, IMAGE_ROOT).href);
+}
+
+/** 列出所有扑克图片，包括大小王和牌底。 */
+export function pokerImageUrls() {
+  const faces = Array.from(CARD_ORDER.keys(), card => getPokerCard(card).imageFile);
+  return [BACK_IMAGE, ...["fore.png", "special.png", ...faces].map(cardImageUrl)];
+}
 
 /**
  * @param {string} type 斗地主的牌型标识。
@@ -127,7 +139,7 @@ function makeCard(cardId, showIndex = false) {
   const art = create("img");
   art.alt = "";
   art.draggable = false;
-  art.src = new URL((getHuolongCard(cardId) ?? getPokerCard(cardId)).imageFile, IMAGE_ROOT).href;
+  art.src = cardImageUrl((getHuolongCard(cardId) ?? getPokerCard(cardId)).imageFile);
   face.append(art);
   if (showIndex) {
     const label = create("span", red ? "card-index card-index-red" : "card-index");

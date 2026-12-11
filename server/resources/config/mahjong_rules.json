@@ -7,7 +7,7 @@
     "action": {
       "Discard": "discard", "DeclareReady": "declareReady", "Win": "win", "Pass": "pass",
       "Chi": "chi", "Peng": "peng", "ExposedKong": "exposedKong",
-      "ConcealedKong": "concealedKong", "AddedKong": "addedKong"
+      "ConcealedKong": "concealedKong", "AddedKong": "addedKong", "HonorBankKong": "honorBankKong"
     },
     "phase": { "Ready": "ready", "Discard": "discard", "Response": "response", "RoundEnded": "roundEnded", "GameOver": "gameOver" },
     "specialMeld": { "HonorBank": "honorBank", "Flower": "flower" },
@@ -31,13 +31,11 @@
       "allowRobKong": true,
       "winPolicy": "multiple",
       "datongHonors": false,
-      "dealerRounds": 1,
-      "dealerWinMultiplier": 2,
+      "dealerRounds": 3,
       "baseScoreMultiplier": 10,
-      "nonDealerDiscardShare": 0.5,
-      "dealerDiscardShare": 1,
-      "dealerOtherShare": 1,
-      "dealerSelfDrawShare": 0.5,
+      "discardSourceLossMultiplier": 1,
+      "discardOtherLossMultiplier": 0,
+      "selfDrawLossMultiplier": 1,
       "fan": {
         "thirteenOrphans": 4, "sevenPairs": 4, "bigFourWinds": 16, "bigThreeDragons": 8,
         "pureTerminals": 1, "allHonors": 4, "missingSuit": 0, "pureFlush": 8, "halfFlush": 3,

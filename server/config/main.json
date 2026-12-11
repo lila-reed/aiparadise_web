@@ -27,7 +27,8 @@
     ".svg": "image/svg+xml",
     ".txt": "text/plain; charset=utf-8",
     ".webp": "image/webp",
-    ".webm": "video/webm"
+    ".webm": "video/webm",
+    ".wav": "audio/wav"
   },
   "badRequestStatusCode": 400,
   "forbiddenStatusCode": 403,

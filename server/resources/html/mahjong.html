@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=1">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
     <title>麻将牌室 · AI Paradise</title>
@@ -42,7 +43,7 @@
               <div id="mj-rule-fields" class="mj-rule-fields"></div>
               <div class="mj-rule-buttons">
                 <button class="mj-button" type="button" data-rule-dialog aria-haspopup="dialog" aria-controls="mj-more-rules">更多规则</button>
-                <button class="mj-button" type="button" data-rule-dialog aria-haspopup="dialog" aria-controls="mj-fans">番型分值</button>
+                <button class="mj-button" type="button" data-rule-dialog aria-haspopup="dialog" aria-controls="mj-fans">番型设置</button>
               </div>
             </fieldset>
           </form>
@@ -143,10 +144,11 @@
               <input id="mj-replay-file" type="file" accept=".json,application/json" hidden>
               <label class="mj-bot-delay">Bot 出牌延时
                 <select id="mj-bot-delay">
-                  <option value="500" selected>0.5 秒</option>
-                  <option value="1000">1 秒</option>
+                  <option value="500">0.5 秒</option>
+                  <option value="1000" selected>1 秒</option>
                   <option value="2000">2 秒</option>
-                  <option value="3000">3 秒</option></select>
+                  <option value="3000">3 秒</option>
+                </select>
               </label>
             </div>
             <div id="mj-replay-controls" class="mj-control-row mj-replay-controls" hidden>
@@ -168,7 +170,7 @@
         <div id="mj-advanced-rules" class="mj-rule-dialog-content"></div>
       </dialog>
       <dialog id="mj-fans" class="mj-panel mj-history mj-rule-dialog" aria-labelledby="mj-fans-title">
-        <header><h2 id="mj-fans-title">番型分值</h2><form method="dialog"><button class="mj-button" type="submit" autofocus>完成</button></form></header>
+        <header><h2 id="mj-fans-title">番型设置</h2><form method="dialog"><button class="mj-button" type="submit" autofocus>完成</button></form></header>
         <div id="mj-fan-rules" class="mj-rule-dialog-content mj-fan-grid"></div>
       </dialog>
       <dialog id="mj-ready-confirm" class="mj-panel mj-history mj-ready-dialog" aria-labelledby="mj-ready-title">

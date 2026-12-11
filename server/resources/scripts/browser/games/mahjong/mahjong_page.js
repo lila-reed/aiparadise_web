@@ -9,13 +9,14 @@ import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjon
 import { initializeUserBar } from "../../auth/user-bar.js";
 import { openAuthDialog } from "../../auth/auth_dialog.js";
 import { LOGIN_PAGE_PATH } from "../../auth/session.js";
-import { getMahjongVoice, MahjongAudio } from "./mahjong_audio.js";
+import { preloadGameMedia } from "../game_media.js";
+import { getMahjongVoice, MahjongAudio, mahjongSoundUrls } from "./mahjong_audio.js";
 import { initializeMahjongLayout } from "./mahjong_layout.js";
 import { MahjongOnline } from "./mahjong_online.js";
 import { MahjongSession } from "./mahjong_session.js";
 import { MahjongSettings, variantLabel } from "./mahjong_settings.js";
 import {
-  getScoredKongRecords, MahjongView, WINDS, formatScore, tileElement, winLabel,
+  getScoredKongRecords, MahjongView, WINDS, formatScore, mahjongImageUrls, tileElement, winLabel,
 } from "./mahjong_view.js";
 
 const MAX_REPLAY_BYTES = 8 * 1024 * 1024;
@@ -35,7 +36,7 @@ const HAND_KIND_LABELS = {
 };
 const KONG_LABELS = {
   [Action.ExposedKong]: "明杠", [Action.ConcealedKong]: "暗杠", [Action.AddedKong]: "补杠",
-  [Meld.HonorBank]: "亮字",
+  [Meld.HonorBank]: "亮字杠",
 };
 const byId = id => document.getElementById(id);
 const historyDialog = byId("mj-history");
@@ -197,7 +198,7 @@ function tableLabels(snapshot, names) {
   const caption = isReplay ? `回放 · 第 ${roundNumber} 局` : `第 ${roundNumber} 局 · ${WINDS[snapshot.dealer]}位坐庄`;
   if (result) return {
     turn: !result.wins.length ? "流局" : phase === Phase.GameOver ? "比赛结束" : "本局结束",
-    note: result.wins.length ? result.wins.map(win => `${names[win.seat]} ${winLabel(win)} · ${formatScore(win.fan)} 番`).join("、")
+    note: result.wins.length ? result.wins.map(win => `${names[win.seat]} ${winLabel(win)} · ${formatWinTotal(win.fan, result.winScores[win.seat])}`).join("、")
       : "牌墙已达预留张数",
     caption,
   };
@@ -314,7 +315,7 @@ function renderInfo(snapshot, names, viewer, labels) {
   result.hidden = !summary?.wins.length;
   result.textContent = summary?.wins.map(win => {
     const fans = win.patterns.filter(pattern => pattern.fan > 0).map(pattern => MAHJONG_FAN_NAMES[pattern.id] ?? pattern.id);
-    return `${names[win.seat]} ${win.fan} 番${fans.length ? `（${fans.join("、")}）` : ""}`;
+    return `${names[win.seat]} ${formatWinTotal(win.fan, summary.winScores[win.seat])}${fans.length ? `（${fans.join("、")}）` : ""}`;
   }).join(" · ") || "";
 }
 
@@ -451,7 +452,7 @@ function refresh() {
     modeLabel: variantLabel(snapshot?.variant ?? room?.variant ?? settings.variant),
   });
   const newResult = rememberResult(snapshot, seats.names);
-  if (newResult && snapshot.phase === Phase.GameOver && !snapshot.isReplay) openHistory("match");
+  if (newResult && !snapshot.isReplay) openHistory("river");
   else if (historyDialog.open) renderHistory(historyMode, snapshot, seats.names);
 }
 
@@ -459,28 +460,19 @@ function refresh() {
 function renderHistory(mode, snapshot, names) {
   const box = byId("mj-history-content");
   byId("mj-history-title").textContent = mode === "river" ? "各家牌河" : "对局历史";
-  const nodes = mode === "river" ? (snapshot?.players ?? []).map((player, seat) => {
-    const entry = document.createElement("div");
-    entry.className = "mj-history-entry";
-    const title = document.createElement("strong");
-    title.textContent = `${WINDS[seat]} · ${names[seat]}`;
-    const tiles = document.createElement("div");
-    const discards = player.discardHistory ?? player.discards;
-    tiles.append(...(discards.length ? discards.map(tile => tileElement(tile, snapshot.wildTile)) : ["暂无弃牌"]));
-    entry.append(title, tiles);
-    return entry;
-  }) : [...rounds].reverse().map(({ number, names: roundNames, result, wildTile }) => {
-    const entry = document.createElement("div");
-    entry.className = "mj-history-entry";
-    const header = document.createElement("strong");
-    header.textContent = `第 ${number} 局 · ${result.wins.length ? "胡牌" : "流局"}`;
-    const scores = document.createElement("p");
-    scores.textContent = result.scores.map((score, seat) => `${WINDS[seat]} ${formatScore(score, true)}`).join("　");
-    entry.append(header, scores, ...result.wins.map(win => renderHistoryWinner(win, roundNames[win.seat], wildTile)));
-    const kongHistory = renderHistoryKongs(result.kongRecords, roundNames, wildTile);
-    if (kongHistory) entry.append(kongHistory);
-    return entry;
-  });
+  const nodes = mode === "river" ? renderRoundRiver(snapshot, names)
+    : [...rounds].reverse().map(({ number, names: roundNames, result, wildTile }) => {
+      const entry = document.createElement("div");
+      entry.className = "mj-history-entry";
+      const header = document.createElement("strong");
+      header.textContent = `第 ${number} 局 · ${result.wins.length ? "胡牌" : "流局"}`;
+      const kongHistory = renderHistoryKongs(result.kongRecords, roundNames, wildTile);
+      entry.append(header, renderHistoryScores("本局净分", result.scores));
+      if (kongHistory && result.wins.length) entry.append(renderHistoryScores("胡牌净分", result.winScores));
+      entry.append(...result.wins.map(win => renderHistoryWinner(win, roundNames[win.seat], wildTile, result.winScores[win.seat])));
+      if (kongHistory) entry.append(kongHistory);
+      return entry;
+    });
   if (!nodes.length) {
     const note = document.createElement("p");
     note.className = "mj-note";
@@ -490,25 +482,81 @@ function renderHistory(mode, snapshot, names) {
   box.replaceChildren(...nodes);
 }
 
-/** 仅展示有玩家实际获分的杠，并注明获分玩家及每笔杠的分值。 */
-function renderHistoryKongs(records, names, wildTile) {
-  const scoredRecords = getScoredKongRecords(records ?? []);
-  if (!scoredRecords.length) return null;
+/** 活跃小局只展示弃牌，结算后在牌河上方展示四家手牌与该局计分。 */
+function renderRoundRiver(snapshot, names) {
+  if (!snapshot?.roundNumber) return [];
+  const { players, result, wildTile, roundNumber } = snapshot;
+  const seatNames = names.map((name, seat) => `${WINDS[seat]}位 · ${name}`);
+  const rivers = players.map((player, seat) => {
+    const entry = document.createElement("div");
+    entry.className = "mj-history-entry";
+    const title = document.createElement("strong");
+    title.textContent = `${seatNames[seat]}的牌河`;
+    const tiles = document.createElement("div");
+    const discards = player.discardHistory ?? player.discards;
+    tiles.append(...(discards.length ? discards.map(tile => tileElement(tile, wildTile)) : ["暂无弃牌"]));
+    entry.append(title, tiles);
+    return entry;
+  });
+  if (!result) return rivers;
+
+  const settlement = document.createElement("section");
+  settlement.className = "mj-history-entry mj-river-settlement";
+  const title = document.createElement("h3");
+  title.textContent = `第 ${roundNumber} 局 · ${result.wins.length ? "胡牌结算" : "流局"}`;
+  settlement.append(title, renderHistoryScores("本局净分", result.scores));
+  for (const player of players) {
+    const { seat } = player;
+    const win = result.wins.find(entry => entry.seat === seat);
+    if (win) {
+      settlement.append(renderHistoryWinner(win, seatNames[seat], wildTile, result.winScores[seat]));
+    } else {
+      const card = document.createElement("section");
+      card.className = "mj-history-win";
+      const heading = document.createElement("strong");
+      heading.textContent = seatNames[seat];
+      card.append(heading, renderHistoryHand(player.hand, player.melds, wildTile));
+      settlement.append(card);
+    }
+  }
+  settlement.append(renderHistoryKongs(result.kongRecords, names, wildTile, result.kongScores));
+  return [settlement, ...rivers];
+}
+
+/** 按东南西北展示每个座位的得失分。 */
+function renderHistoryScores(label, scores) {
+  const row = document.createElement("p");
+  row.textContent = `${label}　${scores.map((score, seat) => `${WINDS[seat]} ${formatScore(score, true)}`).join("　")}`;
+  return row;
+}
+
+/** 同时显示番数和赢家实际收到的胡分。 */
+function formatWinTotal(fan, score) {
+  return `${formatScore(fan)} 番 · 胡分 ${formatScore(score, true)}`;
+}
+
+/** 当前局可展示每家的杠分净额和所有杠；比赛历史展示有得分的记录。 */
+function renderHistoryKongs(records, names, wildTile, kongScores = null) {
+  const allRecords = records ?? [];
+  const listedRecords = kongScores ? allRecords : getScoredKongRecords(allRecords);
+  if (!kongScores && !listedRecords.length) return null;
   const section = document.createElement("section");
   section.className = "mj-history-kongs";
   const title = document.createElement("strong");
   title.textContent = "杠分记录";
-  const gains = WINDS.map((_, seat) => ({
-    seat,
-    score: scoredRecords.reduce((sum, record) => sum + Math.max(record.scores[seat], 0), 0),
-  })).filter(({ score }) => score > 0);
-  const summary = document.createElement("p");
+  const summary = kongScores ? renderHistoryScores("杠分净额", kongScores) : document.createElement("p");
   summary.className = "mj-history-kong-summary";
-  summary.textContent = `获分玩家：${gains.map(({ seat, score }) =>
-    `${names[seat] ?? `${WINDS[seat]}位`} +${formatScore(score)}`).join("、")}`;
+  if (!kongScores) {
+    const gains = WINDS.map((_, seat) => ({
+      seat,
+      score: listedRecords.reduce((sum, record) => sum + Math.max(record.scores[seat], 0), 0),
+    })).filter(({ score }) => score > 0);
+    summary.textContent = `获分玩家：${gains.map(({ seat, score }) =>
+      `${names[seat] ?? `${WINDS[seat]}位`} +${formatScore(score)}`).join("、")}`;
+  }
   const list = document.createElement("ul");
   list.className = "mj-history-kong-list";
-  for (const record of scoredRecords) {
+  for (const record of listedRecords) {
     const item = document.createElement("li");
     item.className = "mj-history-kong";
     const name = names[record.seat] ?? `${WINDS[record.seat]}位`;
@@ -521,21 +569,36 @@ function renderHistoryKongs(records, names, wildTile) {
     tiles.append(...record.tiles.map(tile => tileElement(tile, wildTile)));
     const transfers = document.createElement("small");
     transfers.textContent = record.scores.map((score, seat) => score === 0
-      ? null : `${names[seat] ?? `${WINDS[seat]}位`} ${formatScore(score, true)}`).filter(Boolean).join(" · ");
+      ? null : `${names[seat] ?? `${WINDS[seat]}位`} ${formatScore(score, true)}`).filter(Boolean).join(" · ") || "0 分";
     item.append(heading, tiles, transfers);
     list.append(item);
   }
-  section.append(title, summary, list);
+  section.append(title, summary, listedRecords.length ? list : "本局没有杠牌。");
   return section;
 }
 
 /** 用实体牌展示赢家的手牌和鸣牌，并列出采用的牌型和正番。 */
-function renderHistoryWinner(win, name, wildTile) {
+function renderHistoryWinner(win, name, wildTile, score) {
   const card = document.createElement("section");
   card.className = "mj-history-win";
   const title = document.createElement("strong");
   const shape = HAND_KIND_LABELS[win.shape?.kind];
-  title.textContent = `${name} · ${winLabel(win)} · ${formatScore(win.fan)} 番${shape ? ` · ${shape}` : ""}`;
+  title.textContent = `${name} · ${winLabel(win)} · ${formatWinTotal(win.fan, score)}${shape ? ` · ${shape}` : ""}`;
+  const fans = document.createElement("ul");
+  fans.className = "mj-history-win-fans";
+  fans.setAttribute("aria-label", "符合的番型");
+  for (const { id, fan } of win.patterns) {
+    if (fan <= 0) continue;
+    const item = document.createElement("li");
+    item.textContent = `${MAHJONG_FAN_NAMES[id] ?? id} ${formatScore(fan)} 番`;
+    fans.append(item);
+  }
+  card.append(title, renderHistoryHand(win.hand, win.melds, wildTile, win.winningTile), fans);
+  return card;
+}
+
+/** 展示手牌、独立的胡张和已公开的鸣牌。 */
+function renderHistoryHand(hand, melds, wildTile, winningTile = null) {
   const tiles = document.createElement("div");
   tiles.className = "mj-history-win-tiles";
   const group = (faces, label) => {
@@ -546,23 +609,13 @@ function renderHistoryWinner(win, name, wildTile) {
     span.append(...faces.map(tile => tileElement(tile, wildTile)));
     return span;
   };
-  const hand = [...(win.hand ?? win.shape?.tiles ?? [])];
-  const winningIndex = hand.lastIndexOf(win.winningTile);
-  if (winningIndex >= 0) hand.splice(winningIndex, 1);
-  tiles.append(group(hand.sort((a, b) => a - b), "手牌"));
-  if (winningIndex >= 0) tiles.append(group([win.winningTile], "胡张"));
-  for (const meld of win.melds ?? []) tiles.append(group(meld.tiles, "鸣牌"));
-  const fans = document.createElement("ul");
-  fans.className = "mj-history-win-fans";
-  fans.setAttribute("aria-label", "符合的番型");
-  for (const { id, fan } of win.patterns) {
-    if (fan <= 0) continue;
-    const item = document.createElement("li");
-    item.textContent = `${MAHJONG_FAN_NAMES[id] ?? id} ${formatScore(fan)} 番`;
-    fans.append(item);
-  }
-  card.append(title, tiles, fans);
-  return card;
+  const remaining = [...hand];
+  const winningIndex = remaining.lastIndexOf(winningTile);
+  if (winningIndex >= 0) remaining.splice(winningIndex, 1);
+  tiles.append(group(remaining.sort((a, b) => a - b), "手牌"));
+  if (winningIndex >= 0) tiles.append(group([winningTile], "胡张"));
+  for (const meld of melds) tiles.append(group(meld.tiles, "鸣牌"));
+  return tiles;
 }
 
 /** 打开历史窗口并使用当前牌桌视角。 */
@@ -571,6 +624,7 @@ function openHistory(mode) {
   const snapshot = online.room ? online.snapshot?.state : state;
   renderHistory(mode, snapshot, seatDisplay(snapshot).names);
   if (!historyDialog.open) historyDialog.showModal();
+  historyDialog.scrollTop = 0;
 }
 
 /** 生成浏览器下载，回放只在用户点击导出后写出。 */
@@ -645,6 +699,7 @@ byId("mj-replay-view").addEventListener("change", event => {
   session.setView(replayView);
 });
 initializeMahjongLayout();
+preloadGameMedia([...mahjongImageUrls(), ...mahjongSoundUrls()]);
 void initializeUserBar(account => {
   user = account;
   online.refreshAuthentication();

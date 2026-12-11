@@ -2,7 +2,6 @@ import { PokerGameRuntime } from "../poker/poker_game_runtime.js";
 import { Subscription } from "../snake01/runtime/subscription.js";
 import {
   MAHJONG_DEFAULT_PLAYER_IDS, MAHJONG_DEFAULT_VARIANT, MAHJONG_REPLAY_DEAL, MahjongAction, MahjongPhase,
-  MahjongSpecialMeld,
 } from "./mahjong_constants.js";
 import { createMahjongRules } from "./mahjong_rules.js";
 import { createWall } from "./mahjong_tiles.js";
@@ -11,7 +10,7 @@ import { SEAT_COUNT, nextSeat } from "./mahjong_turn.js";
 import { MahjongGameInput } from "./mahjong_game_input.js";
 import { MahjongGameOutput } from "./mahjong_game_output.js";
 
-const REPLAY_VERSION = 1;
+const REPLAY_VERSION = 3;
 /** Replay-only action used by opt-in local test sessions. */
 export const MAHJONG_REPLAY_TESTING_TILE_SWAP = "TESTING_TILE_SWAP";
 const ACTION_TYPES = new Set(Object.values(MahjongAction));
@@ -31,6 +30,7 @@ const INVALID_REPLAY = "无效的麻将回放。";
  * @property {string} type MahjongAction 中的操作类型。
  * @property {number} [tile] 打牌、报听、暗杠或补杠的牌面。
  * @property {number} [start] 叫吃时顺子的起点。
+ * @property {number[]} [tiles] 可选亮字杠使用的牌面预览，提交时由裁判重新确定。
  * @property {number} [fan] 合法胡牌选项预览的总番数。
  * @property {{id:string, fan:number}[]} [patterns] 合法胡牌选项预览的正番。
  */
@@ -325,25 +325,22 @@ export class MahjongGame {
   /** 导出从整墙原始牌序开始的裁判记录，包含所有座位的私有信息。 */
   exportReplayDataset() {
     return {
-      version: REPLAY_VERSION, variant: this.#variant, rules: structuredClone(this.#rules),
+      version: REPLAY_VERSION,
+      variant: this.#variant, rules: structuredClone(this.#rules),
       playerIds: [...this.#runtime.playerIds], actions: this.#runtime.exportActions(copyAction),
     };
   }
 
   /** 创建从发牌前开始的回放实例；每次 advanceReplay 重做一条真实已接受的操作。 */
   static createReplay(dataset) {
-    if (dataset?.version !== REPLAY_VERSION || !Array.isArray(dataset.actions) || !Array.isArray(dataset.playerIds)
+    if (dataset?.version !== REPLAY_VERSION
+      || !Array.isArray(dataset.actions) || !Array.isArray(dataset.playerIds)
       || !dataset.rules || typeof dataset.variant !== "string" || !dataset.variant.trim()) {
       throw new TypeError(INVALID_REPLAY);
     }
     const { variant, rules, playerIds } = dataset;
     // 回放保存的是完整规则。即使后来删除或更改玩法预设，回放也继续使用保存时的规则。
-    const replayRules = structuredClone(rules);
-    if (replayRules.kongPayments && !Object.hasOwn(replayRules.kongPayments, MahjongSpecialMeld.HonorBank)) {
-      const legacyPayment = replayRules.kongPayments[MahjongAction.ExposedKong];
-      if (legacyPayment) replayRules.kongPayments[MahjongSpecialMeld.HonorBank] = { ...legacyPayment };
-    }
-    const game = new MahjongGame({ rules: replayRules, playerIds });
+    const game = new MahjongGame({ rules, playerIds });
     game.#variant = variant;
     game.#runtime.loadReplay(dataset.actions, copyAction);
     return game;

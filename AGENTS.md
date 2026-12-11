@@ -21,11 +21,16 @@
 3. **实时竞技与 Bot 编程比赛（`snake01` 与 Agent 实验台）**：
    - `snake01`（贪吃蛇）纯 JS 引擎与回放数据结构位于 `server/resources/scripts/common/games/snake01/`；前端包含双人/回放页（`snake01.html`）、AI 比赛页（`snake01.match.html`）与实验台页（`agent_lab.html`）。
    - AI 编写 Bot 参加单人/双人对战与多席位编程比赛：后端 `server/scripts/agent_tools/mastra/agent_lab.ts` 调度 Mastra Agent 在受限工作区和倒计时内迭代编写 `bot.js`，并通过 `snake_simulation.ts` 与 `snake_bot_worker.mjs` 在 `worker_threads` + QuickJS 沙箱中执行固定种子对照测试与正式比赛。
-4. **LLM 聊天实验页面（`llm_chat`）**：前端 `server/resources/html/llm_chat.html`（`server/resources/scripts/browser/llm_chat.js`）对接服务端 `/api/llm-chat`，支持多模型切换与分支消息树对话。
+4. **麻将牌室（`mahjong`）**：支持基础麻将与大同麻将的单机和联机四人对局。
+   - 共用纯 JS 规则引擎、牌墙与胡牌/听口计算、番型计分、小局与整场庄位管理、输入/输出端口、Bot 容器及确定性示例 Bot 位于 `server/resources/scripts/common/games/mahjong/`；`server/resources/config/mahjong_rules.json` 集中定义玩法预设、规则默认值、可配置番型及语音默认值。
+   - 前端页面为 `server/resources/html/mahjong.html`，样式与浏览器模块位于 `server/resources/css/mahjong.css` 和 `server/resources/scripts/browser/games/mahjong/`。支持可编辑的玩法规则、计分和番型查看、听口/宝牌/牌河与结算展示、对局历史、回放导入导出及逐步/自动播放回放；本地单机由三位示例 Bot 陪打。
+   - 联机大厅与牌桌使用同源 WebSocket `/api/mahjong/rooms`。登录用户可创建 1–4 个真人席位的房间，空余席位由 Bot 补足；服务端权威校验操作并按座位推送私有状态，房主开始对局，真人玩家共同确认后开始下一小局，已结算小局可导出回放。服务端实现位于 `server/scripts/game/mahjong/mahjong_rooms.ts`。
+   - 页面采用粉色主题并适配桌面、移动端和横屏布局，提供可选全屏/横屏锁定、设备状态、分享与静音控制；牌面、操作及胡牌结算配有男女声语音，连续音效按序播放，单机 Bot 延迟可调。近期优化包括修正大同麻将的基础分与杠分配置、将亮字杠与普通杠分开处理、在历史结算中显示杠分，以及增强宝牌在普通和横屏牌桌中的可见性。
+5. **LLM 聊天实验页面（`llm_chat`）**：前端 `server/resources/html/llm_chat.html`（`server/resources/scripts/browser/llm_chat.js`）对接服务端 `/api/llm-chat`，支持多模型切换与分支消息树对话。
 
 本项目的客户端与游戏引擎均遵循以下设计约束：
 1. 所有游戏均支持对局回放导出与回放播放；客户端页面负责展示、统计与交互，玩法代码保持纯 JavaScript，以便未来复用到非浏览器客户端（如 Unity）。
-2. 客户端与服务端共用的请求协议、状态枚举等常量集中在 `server/resources/scripts/common/`（如 `agent_lab_protocol.js`、`llm_chat_protocol.js`、`poker_online_protocol.js`）。
+2. 客户端与服务端共用的请求协议、状态枚举等常量集中在 `server/resources/scripts/common/`（如 `agent_lab_protocol.js`、`llm_chat_protocol.js`、`poker_online_protocol.js`、`games/mahjong/mahjong_online_protocol.js`）。
 
 ## 项目结构
 
@@ -34,14 +39,15 @@
   - `agent_tools/mastra/`：基于 Mastra 的 `AgentManager`、配置校验、工作区/倒计时管理、`AgentLab`（`/api/agent-lab`）、沙箱评测及 `wrappers/` 能力封装。
   - `ai_user/`：AI 角色组别、基础资料与模型白名单配置管理（对应 `server/config/ai_user.json`）。
   - `game/poker/`：扑克联机房间管理（`poker_rooms.ts`）与服务端对局调度（`poker_match.ts`）。
+  - `game/mahjong/`：麻将联机房间管理（`mahjong_rooms.ts`），使用共用麻将引擎执行服务端权威对局。
   - `login/`：用户登录鉴权、会话管理与管理员操作接口。
   - `sqlite/`：SQLite 数据库管理（用户、会话、Agent 任务与事件、`LLMChatStore` 对话消息树）。
   - `utility/`：日志管理、文件上传与停机生命周期管理。
   - `test/`：单元测试、游戏规则测试、协议测试与 Mastra/LLM 冒烟测试。
 - `server/resources/`：静态资源与前后端共用代码：
   - `html/`、`css/`、`image/`、`audio/`、`config/`：静态页面、样式、媒体资源与前端静态配置（如 `deduction_rules.json`）。
-  - `scripts/browser/`：浏览器端业务脚本（认证管理、扑克、推理圆桌、贪吃蛇、Agent 实验台、LLM 聊天）。
-  - `scripts/common/`：服务端与浏览器共用的纯 JS 协议常量及 `games/` 下的各游戏核心逻辑（`poker/`、`deduction/`、`snake01/`）。
+  - `scripts/browser/`：浏览器端业务脚本（认证管理、扑克、推理圆桌、麻将、贪吃蛇、Agent 实验台、LLM 聊天）。
+  - `scripts/common/`：服务端与浏览器共用的纯 JS 协议常量及 `games/` 下的各游戏核心逻辑（`poker/`、`deduction/`、`mahjong/`、`snake01/`）。
 - `server/config/`：服务端运行配置文件，包括 `main.json`、`auth.json`、`llms.json`、`ai_user.json` 及 `agents/` 目录。
 - `doc/`：项目接口说明、规则文档与设计资料。
 

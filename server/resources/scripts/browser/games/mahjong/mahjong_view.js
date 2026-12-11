@@ -4,11 +4,14 @@ import {
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
 import { MahjongPhase as Phase, MahjongTurnSource as TurnSource } from "../../../common/games/mahjong/mahjong_constants.js";
 import { getMahjongDiscardWaitTiles } from "../../../common/games/mahjong/mahjong_wait_details.js";
+import { TILE_FLOWER_END } from "../../../common/games/mahjong/mahjong_tiles.js";
+import { gameMediaUrl } from "../game_media.js";
 import { getMahjongDiscardSound, getMahjongMeldSound, getMahjongWinSound } from "./mahjong_audio.js";
 import { fitMahjongHand, fitMahjongSeatTiles } from "./mahjong_table_fit.js";
 
 const IMAGE_DIR = new URL("../../../../image/mahjong/", import.meta.url);
 const BOT_PORTRAITS = ["claude", "chatgpt", "deepseek", "qwen"];
+const TILE_BACKGROUNDS = ["front.png", "back.png", "back_green.png"];
 const SUITS = ["wan", "tiao", "tong"];
 const SUIT_NAMES = ["万", "条", "筒"];
 export const WINDS = ["东", "南", "西", "北"];
@@ -22,6 +25,7 @@ const POSITIONS = ["self", "next", "opposite", "previous"];
 const INITIAL_DEAL_ACTION_COUNT = 1;
 const MELD_ACTION_GROUPS = [
   ["吃", [Action.Chi]], ["碰", [Action.Peng]], ["杠", [Action.ExposedKong, Action.ConcealedKong, Action.AddedKong]],
+  ["亮字", [Action.HonorBankKong]],
 ];
 const ACTION_GROUPS = [
   ...MELD_ACTION_GROUPS,
@@ -29,7 +33,7 @@ const ACTION_GROUPS = [
 ];
 const MELD_LABELS = {
   [Action.Chi]: "吃", [Action.Peng]: "碰", [Action.ExposedKong]: "明杠", [Action.ConcealedKong]: "暗杠",
-  [Action.AddedKong]: "补杠", [Meld.HonorBank]: "亮字", [Meld.Flower]: "补花",
+  [Action.AddedKong]: "补杠", [Action.HonorBankKong]: "亮字杠", [Meld.HonorBank]: "亮字", [Meld.Flower]: "补花",
 };
 const CALL_MS = 1750;
 const byId = id => document.getElementById(id);
@@ -46,6 +50,22 @@ function tileFace(tile) {
   return [TILE_SUFFIXES[index], HONOR_NAMES[index]];
 }
 
+/** 为麻将牌的图片文件生成版本化地址。 */
+function tileImageUrl(file) {
+  return gameMediaUrl(new URL(file, IMAGE_DIR).href);
+}
+
+/** 获取内置机器人头像地址。 */
+function botPortraitUrl(seat) {
+  return gameMediaUrl(`/image/ai/${BOT_PORTRAITS[seat]}/game/mahjong.png`);
+}
+
+/** 列出所有麻将牌面、牌底、牌背和内置机器人头像。 */
+export function mahjongImageUrls() {
+  const faces = Array.from({ length: TILE_FLOWER_END + 1 }, (_, tile) => `${tileFace(tile)[0]}.png`);
+  return [...TILE_BACKGROUNDS, ...faces].map(tileImageUrl).concat(BOT_PORTRAITS.map((_, seat) => botPortraitUrl(seat)));
+}
+
 /** 将空白牌面和透明牌字合成；暗杠用相同尺寸的牌背。 */
 export function tileElement(tile, wildTile = null) {
   const item = document.createElement("span");
@@ -57,7 +77,7 @@ export function tileElement(tile, wildTile = null) {
   if (!face) item.dataset.back = "";
   else {
     const image = new Image();
-    image.src = new URL(`${face[0]}.png`, IMAGE_DIR).href;
+    image.src = tileImageUrl(`${face[0]}.png`);
     image.alt = "";
     item.append(image);
     if (tile === wildTile) item.dataset.wild = "";
@@ -212,7 +232,7 @@ export class MahjongView {
     return { zone, portrait, wind, dealer, ready, name, roundScore, river, riverWin, melds, meldGroups, revealedHand };
   }
 
-  /** 为五种主要操作和过牌绑定持久按钮。 */
+  /** 为各类操作绑定持久按钮。 */
   #actionButton(label, types) {
     const button = document.createElement("button");
     button.type = "button";
@@ -287,7 +307,7 @@ export class MahjongView {
       item.name.textContent = name;
       item.name.title = name;
       item.wind.textContent = WINDS[seat];
-      const avatar = avatars[seat] ?? (bots.includes(seat) ? `/image/ai/${BOT_PORTRAITS[seat]}/game/mahjong.png` : null);
+      const avatar = avatars[seat] ?? (bots.includes(seat) ? botPortraitUrl(seat) : null);
       if (avatar && item.portrait.getAttribute("src") !== avatar) item.portrait.src = avatar;
       item.portrait.hidden = !avatar;
       item.wind.hidden = Boolean(avatar);
@@ -454,7 +474,7 @@ export class MahjongView {
       this.#openReadyConfirmation(choices);
       return;
     }
-    if (choices.length === 1) {
+    if (choices.length === 1 && !types.includes(Action.HonorBankKong)) {
       this.#submit(choices[0]);
       return;
     }
@@ -526,7 +546,7 @@ export class MahjongView {
     }
     for (const { button, types } of this.#buttons) {
       const available = choices.some(action => types.includes(action.type));
-      button.hidden = types.includes(Action.Pass) && !available;
+      button.hidden = (types.includes(Action.Pass) || types.includes(Action.HonorBankKong)) && !available;
       button.disabled = !available;
       button.setAttribute("aria-pressed", String(types === this.#group));
     }
@@ -538,12 +558,12 @@ export class MahjongView {
       item.type = "button";
       item.className = "mj-button";
       const tiles = action.type === Action.Chi ? [action.start, action.start + 1, action.start + 2]
-        : [action.tile ?? this.#data.state?.offer?.tile];
+        : action.type === Action.HonorBankKong ? action.tiles : [action.tile ?? this.#data.state?.offer?.tile];
       const label = MELD_LABELS[action.type];
       item.setAttribute("aria-label", `${label} ${tiles.map(tile => tileFace(tile)?.[1]).join(" ")}`);
       if (label && action.type !== Action.Chi) item.append(label);
       item.append(...tiles.map(tile => tileElement(tile, this.#data.state?.wildTile)));
-      item.addEventListener("click", () => this.#submit(action));
+      item.addEventListener("click", () => this.#submit(action.type === Action.HonorBankKong ? { type: action.type } : action));
       return item;
     }));
   }

@@ -1,8 +1,11 @@
 import {
-  getMahjongWaitDetails, MahjongAction as Action, MahjongFan as Fan, MahjongSpecialMeld as Meld,
+  getMahjongWaitDetails, MAHJONG_FAN_NAMES, MahjongAction as Action, MahjongFan as Fan, MahjongSpecialMeld as Meld,
 } from "../../../common/games/mahjong/index.js";
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
+import { MahjongPhase as Phase, MahjongTurnSource as TurnSource } from "../../../common/games/mahjong/mahjong_constants.js";
+import { getMahjongDiscardWaitTiles } from "../../../common/games/mahjong/mahjong_wait_details.js";
 import { getMahjongDiscardSound, getMahjongMeldSound, getMahjongWinSound } from "./mahjong_audio.js";
+import { fitMahjongHand, fitMahjongSeatTiles } from "./mahjong_table_fit.js";
 
 const IMAGE_DIR = new URL("../../../../image/mahjong/", import.meta.url);
 const BOT_PORTRAITS = ["claude", "chatgpt", "deepseek", "qwen"];
@@ -15,8 +18,13 @@ const TILE_SUFFIXES = [
 ];
 const HONOR_NAMES = [...WINDS, "中", "发", "白", "春", "夏", "秋", "冬", "梅", "兰", "竹", "菊"];
 const POSITIONS = ["self", "next", "opposite", "previous"];
-const ACTION_GROUPS = [
+/** 引擎将首次发牌记录为第一条操作。 */
+const INITIAL_DEAL_ACTION_COUNT = 1;
+const MELD_ACTION_GROUPS = [
   ["吃", [Action.Chi]], ["碰", [Action.Peng]], ["杠", [Action.ExposedKong, Action.ConcealedKong, Action.AddedKong]],
+];
+const ACTION_GROUPS = [
+  ...MELD_ACTION_GROUPS,
   ["听", [Action.DeclareReady]], ["胡", [Action.Win]],
 ];
 const MELD_LABELS = {
@@ -109,6 +117,8 @@ export class MahjongView {
   #buttons = [];
   #seatElements;
   #playSound;
+  #selectedIndex = null;
+  #discardWaitTiles = new Set();
   #waitRevision = null;
   #waits = [];
 
@@ -118,6 +128,7 @@ export class MahjongView {
     this.#playSound = playSound;
     this.#seatElements = WINDS.map(() => this.#makeSeat());
     byId("mj-seat-zones").append(...this.#seatElements.map(seat => seat.zone));
+    new ResizeObserver(() => this.#fitTiles()).observe(byId("mj-table"));
     byId("mj-table-emblem").append(...[0, 31, 19].map(tile => tileElement(tile)));
     this.#buttons = ACTION_GROUPS.map(([label, types]) => this.#actionButton(label, types));
     this.#buttons.push(this.#actionButton("过", [Action.Pass]));
@@ -156,14 +167,32 @@ export class MahjongView {
     ready.textContent = "报听";
     const name = document.createElement("span");
     name.className = "mj-seat-name";
-    avatar.append(portrait, wind, dealer, ready);
+    const roundScore = document.createElement("strong");
+    roundScore.className = "mj-seat-round-score";
+    roundScore.hidden = true;
+    avatar.append(portrait, wind, dealer, ready, roundScore);
     player.append(avatar, name);
     const river = document.createElement("div");
     river.className = "mj-river";
+    const riverWin = document.createElement("div");
+    riverWin.className = "mj-river-win";
+    riverWin.setAttribute("role", "status");
+    riverWin.tabIndex = 0;
+    riverWin.hidden = true;
     const melds = document.createElement("div");
     melds.className = "mj-melds";
-    zone.append(player, river, melds);
-    return { zone, portrait, wind, dealer, ready, name, river, melds };
+    const meldGroups = document.createElement("div");
+    meldGroups.className = "mj-meld-groups";
+    const revealedHand = document.createElement("div");
+    revealedHand.className = "mj-revealed-hand";
+    revealedHand.setAttribute("role", "group");
+    revealedHand.setAttribute("aria-label", "结算手牌");
+    melds.append(meldGroups, revealedHand);
+    const tiles = document.createElement("div");
+    tiles.className = "mj-seat-tiles";
+    tiles.append(river, melds);
+    zone.append(player, tiles);
+    return { zone, portrait, wind, dealer, ready, name, roundScore, river, riverWin, melds, meldGroups, revealedHand };
   }
 
   /** 为五种主要操作和过牌绑定持久按钮。 */
@@ -182,6 +211,9 @@ export class MahjongView {
     const revision = [data.identity, data.state?.actionCount, data.state?.self?.seat, data.canAct].join(":");
     if (revision !== this.#revision) {
       this.#group = null;
+      this.#selectedIndex = null;
+      this.#discardWaitTiles = new Set(data.canAct && !getMahjongAutomaticDiscard(data.state)
+        ? getMahjongDiscardWaitTiles(data.state, data.rules) : []);
       const dialog = byId("mj-ready-confirm");
       if (dialog.open) dialog.close();
       this.#revision = revision;
@@ -189,9 +221,18 @@ export class MahjongView {
     this.#data = data;
     this.#updateTable();
     this.#renderHand();
+    this.#renderSelection();
     this.#renderActions();
     this.#renderWaits();
+    this.#fitTiles();
     this.#notifyCalls(data.state, data.identity);
+    this.#renderPinnedCalls();
+  }
+
+  /** 画面旋转或换牌后，按未旋转的实际宽高重新适配。 */
+  #fitTiles() {
+    fitMahjongSeatTiles(byId("mj-table"), this.#seatElements);
+    fitMahjongHand(byId("mj-hand"));
   }
 
   /** 最后一次更新后的玩家名字和合法操作都来自当前视角。 */
@@ -202,18 +243,20 @@ export class MahjongView {
 
   /** 渲染当前座位映射、头像、实际可见的鸣牌及仍在各家牌河的弃牌。 */
   #updateTable() {
-    const { state, names, avatars, bots, viewer, turn, caption, modeLabel } = this.#data;
+    const { state, names, avatars, bots, viewer, turn, caption, modeLabel, scorePlayers } = this.#data;
     byId("mj-table-title").textContent = modeLabel;
     byId("mj-table-status").textContent = turn;
     byId("mj-round-caption").textContent = caption;
     byId("mj-table-emblem").hidden = Boolean(state?.roundNumber);
     // 响应期间仍指向供牌者，避免公开哪些座位有应答机会。
-    const activeSeat = state?.offer?.seat ?? state?.currentSeat;
+    const activeSeat = state?.result ? null : state?.offer?.seat ?? state?.currentSeat;
     const arrow = byId("mj-turn-arrow");
-    arrow.hidden = activeSeat == null;
-    byId("mj-table-core").hidden = !arrow.hidden;
+    byId("mj-turn-marker").hidden = activeSeat == null;
+    byId("mj-auto-discard-hint").hidden = !getMahjongAutomaticDiscard(state) || state.isReplay;
+    byId("mj-table-core").hidden = activeSeat != null;
     if (activeSeat != null) arrow.dataset.position = positionOf(activeSeat, viewer);
     const scores = [];
+    const roundScores = state?.result?.wins.length ? state.result.scores : null;
     for (let seat = 0; seat < WINDS.length; seat++) {
       const player = state?.players[seat];
       const item = this.#seatElements[seat];
@@ -230,44 +273,77 @@ export class MahjongView {
       item.wind.hidden = Boolean(avatar);
       item.dealer.hidden = seat !== (state?.dealer ?? 0);
       item.ready.hidden = !player?.declaredReady;
+      const delta = roundScores?.[seat];
+      item.roundScore.hidden = !Number.isFinite(delta);
+      item.roundScore.toggleAttribute("data-negative", delta < 0);
+      item.roundScore.toggleAttribute("data-zero", delta === 0);
+      item.roundScore.textContent = item.roundScore.hidden ? "" : formatScore(delta, true);
+      item.roundScore.title = item.roundScore.hidden ? "" : `本局得分 ${item.roundScore.textContent}`;
       item.river.setAttribute("aria-label", `${name}的牌河`);
       item.melds.setAttribute("aria-label", `${name}的鸣牌`);
       item.melds.hidden = seat === viewer;
+      const revealed = Boolean(state?.result && Array.isArray(player?.hand));
+      item.melds.toggleAttribute("data-revealed", revealed && seat !== viewer);
+      item.revealedHand.replaceChildren(...(revealed && seat !== viewer
+        ? [...player.hand].sort((a, b) => a - b).map(tile => this.#meldCell(tile, state.wildTile)) : []));
       item.river.replaceChildren(...(player?.discardHistory ?? player?.discards ?? []).map((tile, index) => {
+        const cell = document.createElement("span");
+        cell.className = "mj-river-cell";
         const node = tileElement(tile, state.wildTile);
         if (state.lastDiscard?.seat === seat && state.lastDiscard.index === index) {
-          node.dataset.latest = "";
+          cell.dataset.latest = "";
           node.setAttribute("aria-label", `最近出牌：${node.getAttribute("aria-label")}`);
         }
-        return node;
+        cell.append(node);
+        return cell;
       }));
-      item.melds.replaceChildren(...(player?.melds ?? []).map(meld => {
+      const win = seat === viewer ? null : state?.result?.wins.find(entry => entry.seat === seat);
+      item.riverWin.hidden = !win;
+      if (win) {
+        const title = document.createElement("strong");
+        title.textContent = `${winLabel(win)} · ${formatScore(win.fan)} 番`;
+        const patterns = document.createElement("small");
+        patterns.textContent = win.patterns.filter(({ fan }) => fan > 0)
+          .map(({ id, fan }) => `${MAHJONG_FAN_NAMES[id] ?? id} ${formatScore(fan)} 番`).join(" · ");
+        item.riverWin.replaceChildren(title, patterns);
+        item.river.append(item.riverWin);
+      }
+      item.meldGroups.replaceChildren(...(player?.melds ?? []).map(meld => {
         const group = document.createElement("span");
         group.className = "mj-meld";
         group.setAttribute("role", "group");
         group.title = MELD_LABELS[meld.type] ?? "";
         group.setAttribute("aria-label", group.title || "鸣牌");
-        group.append(...meld.tiles.map((tile, index) =>
-          tileElement(seat === viewer && meld.type === Action.ConcealedKong && index === 0 ? null : tile, state.wildTile)));
+        group.append(...meld.tiles.map((tile, index) => this.#meldCell(
+          !state.result && seat === viewer && meld.type === Action.ConcealedKong && index === 0 ? null : tile, state.wildTile,
+        )));
         return group;
       }));
       const score = document.createElement("div");
       const wind = document.createElement("dt");
       const points = document.createElement("dd");
       wind.textContent = WINDS[seat];
-      points.textContent = formatScore(player?.score ?? 0);
+      points.textContent = formatScore(scorePlayers?.[seat]?.score ?? player?.score ?? 0);
       score.append(wind, points);
       scores.push(score);
     }
     byId("mj-mini-scores").replaceChildren(...scores);
   }
 
-  /** 自动排序并分隔刚摸入牌。证实可打的牌可直接单击或用键盘打出。 */
+  /** 用同一牌格放置鸣牌和结算亮出的手牌，沿用各座位的朝向。 */
+  #meldCell(tile, wildTile) {
+    const cell = document.createElement("span");
+    cell.className = "mj-meld-cell";
+    cell.append(tileElement(tile, wildTile));
+    return cell;
+  }
+
+  /** 手牌排序并分隔摸入牌。可打出的牌支持鼠标、触控和键盘选中确认。 */
   #renderHand() {
     const hand = byId("mj-hand");
     const state = this.#data.state;
+    hand.toggleAttribute("data-revealed", Boolean(state?.result));
     const focusedIndex = hand.contains(document.activeElement) ? document.activeElement.dataset.index : null;
-    hand.style.removeProperty("--tile");
     if (!state?.self) {
       const note = document.createElement("span");
       note.className = "mj-hand-placeholder";
@@ -290,28 +366,54 @@ export class MahjongView {
       button.dataset.index = index;
       button.toggleAttribute("data-drawn", index === lastDraw);
       button.disabled = !discards.has(tile);
-      button.setAttribute("aria-label", `${button.disabled ? "" : "打出"}${tileFace(tile)[1]}${index === lastDraw ? "，摸入" : ""}`);
+      const suggestsWait = !button.disabled && this.#discardWaitTiles.has(tile);
+      button.toggleAttribute("data-wait-discard", suggestsWait);
+      button.setAttribute("aria-label", `${tileFace(tile)[1]}${index === lastDraw ? "，摸入" : ""}${suggestsWait ? "，打出后可听" : ""}`);
       button.toggleAttribute("data-blocked", button.disabled && discards.size > 0);
       button.append(tileElement(tile, state.wildTile));
-      if (!button.disabled) button.addEventListener("click", () => this.#submit(discards.get(tile)));
+      if (!button.disabled) button.addEventListener("click", () => this.#selectDiscard(index, tile));
       return button;
     });
-    const ownMelds = Number.isInteger(this.#data.viewer) ? this.#seatElements[this.#data.viewer]?.melds : null;
+    const ownMelds = Number.isInteger(this.#data.viewer) ? this.#seatElements[this.#data.viewer]?.meldGroups : null;
     const meldGroups = ownMelds ? [...ownMelds.children] : [];
-    const tileCount = items.length + meldGroups.reduce((count, group) => count + group.querySelectorAll(".mj-tile").length, 0);
-    const tileProbe = document.createElement("span");
-    tileProbe.className = "mj-tile";
-    tileProbe.style.cssText = "position: absolute; visibility: hidden";
-    hand.append(tileProbe);
-    const normalTileSize = tileProbe.getBoundingClientRect().width;
-    tileProbe.remove();
-    if (tileCount) {
-      const fittedTileSize = Math.min(normalTileSize, (hand.clientWidth - 24) / tileCount);
-      if (fittedTileSize < normalTileSize) hand.style.setProperty("--tile", `${fittedTileSize}px`);
-    }
     hand.setAttribute("aria-label", meldGroups.length ? "我的手牌与鸣牌" : "我的手牌");
     hand.replaceChildren(...meldGroups, ...items);
     if (focusedIndex != null) items.find(item => item.dataset.index === focusedIndex)?.focus({ preventScroll: true });
+  }
+
+  /** 仅带听牌提示的手牌需要二次确认，其余牌一次点击即打出。 */
+  #selectDiscard(index, tile) {
+    const discard = this.#legalActions.find(action => action.type === Action.Discard && action.tile === tile);
+    if (!discard || this.#data.state.self.hand[index] !== tile) return;
+    if (!this.#discardWaitTiles.has(tile) || index === this.#selectedIndex) {
+      this.#selectedIndex = null;
+      this.#renderSelection();
+      this.#submit(discard);
+      return;
+    }
+    this.#selectedIndex = index;
+    this.#renderSelection();
+  }
+
+  /** 高亮实体选中牌，并按普通弃牌预演听口，供确认之前查看。 */
+  #renderSelection() {
+    const { state, rules } = this.#data;
+    const selected = this.#selectedIndex !== null;
+    byId("mj-wait-guide").hidden = this.#discardWaitTiles.size === 0;
+    byId("mj-discard-hint").hidden = !selected;
+    for (const button of byId("mj-hand").querySelectorAll("[data-wait-discard]")) {
+      button.setAttribute("aria-pressed", String(selected && Number(button.dataset.index) === this.#selectedIndex));
+    }
+    const panel = byId("mj-discard-preview");
+    const tile = selected ? state.self.hand[this.#selectedIndex] : null;
+    panel.hidden = !this.#discardWaitTiles.has(tile);
+    if (panel.hidden) {
+      panel.replaceChildren();
+      return;
+    }
+    const title = document.createElement("strong");
+    title.textContent = `打出 ${tileFace(tile)[1]} 后听牌`;
+    panel.replaceChildren(title, waitCards(getMahjongWaitDetails(state, rules, tile, false), state.wildTile));
   }
 
   /** 报听一律通过确认框，其他操作在有唯一选项时直接提交。 */
@@ -367,6 +469,30 @@ export class MahjongView {
   /** 更新可用操作，展开时直接用牌图显示具体吃、杠的候选。 */
   #renderActions() {
     const choices = this.#legalActions;
+    const calls = MELD_ACTION_GROUPS.filter(([, types]) => choices.some(action => types.includes(action.type)))
+      .map(([label]) => `可${label}`).join("、");
+    const meldHint = byId("mj-meld-hint");
+    meldHint.hidden = !calls;
+    if (meldHint.textContent !== calls) meldHint.textContent = calls;
+    const win = choices.find(action => action.type === Action.Win);
+    const winHint = byId("mj-win-hint");
+    winHint.hidden = win?.fan == null;
+    winHint.replaceChildren();
+    if (!winHint.hidden) {
+      const total = document.createElement("strong");
+      total.textContent = `可胡 · ${formatScore(win.fan)} 番`;
+      if (this.#discardWaitTiles.size) {
+        const alternatives = document.createElement("small");
+        alternatives.className = "mj-win-alternatives";
+        const faces = [...this.#discardWaitTiles].map(tile => tileFace(tile)[1]);
+        alternatives.textContent = `过胡可打 ${faces.join("、")} 继续听牌`;
+        winHint.append(total, alternatives);
+      } else winHint.append(total);
+      const patterns = document.createElement("small");
+      patterns.textContent = (win.patterns ?? []).filter(({ fan }) => fan > 0)
+        .map(({ id, fan }) => `${MAHJONG_FAN_NAMES[id] ?? id} ${formatScore(fan)} 番`).join(" · ");
+      if (patterns.textContent) winHint.append(patterns);
+    }
     for (const { button, types } of this.#buttons) {
       const available = choices.some(action => types.includes(action.type));
       button.hidden = types.includes(Action.Pass) && !available;
@@ -402,24 +528,42 @@ export class MahjongView {
     const panel = byId("mj-mini-state");
     const remain = document.createElement("span");
     remain.textContent = `余牌 ${state?.remainingDraws ?? "—"} 张`;
-    const label = document.createElement("span");
-    label.textContent = this.#waits.length ? `听 ${this.#waits.length} 口` : "听口 —";
-    panel.replaceChildren(remain, label);
-    if (this.#waits.length) panel.append(waitCards(this.#waits, state?.wildTile));
+    panel.replaceChildren(remain);
+    const tableWaits = byId("mj-table-waits");
+    tableWaits.hidden = this.#waits.length === 0;
+    tableWaits.replaceChildren();
+    if (!tableWaits.hidden) {
+      const label = document.createElement("strong");
+      label.textContent = `听 ${this.#waits.length} 口`;
+      tableWaits.append(label, waitCards(this.#waits, state?.wildTile));
+    }
     const fullWaits = byId("mj-full-waits");
     if (fullWaits) fullWaits.replaceChildren(waitCards(this.#waits, state?.wildTile));
   }
 
-  /** 只为已执行操作播报。若多个座位同时胡牌，各自在头像旁显示。 */
+  /** 为刚执行的操作播报语音，以及短暂显示补花以外的特殊提示。 */
   #notifyCalls(state, identity) {
     const before = this.#previous?.identity === identity ? this.#previous.state : null;
     this.#previous = { state, identity };
     const overlay = byId("mj-announcements");
-    if (!before || !state || before.roundNumber !== state.roundNumber || before.actionCount > state.actionCount) {
+    if (!state) {
       overlay.replaceChildren();
       return;
     }
     if (state.isReplay) return;
+    if (!before) {
+      if (state.actionCount === INITIAL_DEAL_ACTION_COUNT) this.#playInitialHonorBankSounds(state);
+      return;
+    }
+    if (before.roundNumber !== state.roundNumber) {
+      overlay.replaceChildren();
+      this.#playInitialHonorBankSounds(state);
+      return;
+    }
+    if (before.actionCount > state.actionCount) {
+      overlay.replaceChildren();
+      return;
+    }
     if (before.actionCount === state.actionCount) return;
     for (const player of state.players) {
       const prior = before.players[player.seat];
@@ -434,9 +578,11 @@ export class MahjongView {
         const label = MELD_LABELS[meld.type];
         if (!old || old.type !== meld.type || old.tiles.length !== meld.tiles.length) {
           const sound = getMahjongMeldSound(meld.type);
-          if (sound) this.#playSound(sound, voice);
+          const repeats = meld.type === Meld.HonorBank && old?.type === Meld.HonorBank
+            ? Math.max(meld.tiles.length - old.tiles.length, 0) : 1;
+          for (let repeat = 0; sound && repeat < repeats; repeat++) this.#playSound(sound, voice);
         }
-        return label && meld.type !== Meld.Flower && old?.type !== meld.type
+        return label && meld.type === Meld.HonorBank && !old
           ? [label] : [];
       });
       if (player.declaredReady && !prior.declaredReady) {
@@ -444,19 +590,60 @@ export class MahjongView {
         this.#playSound("tingpai", voice);
       }
       const win = !before.result && state.result?.wins.find(entry => entry.seat === player.seat);
-      if (win || reports.length) {
-        if (win) this.#playSound(getMahjongWinSound(win, before.offer), voice);
-        const position = positionOf(player.seat, this.#data.viewer);
-        overlay.querySelector(`[data-position="${position}"]`)?.remove();
-        const item = document.createElement("span");
-        item.className = "mj-callout";
-        item.dataset.position = position;
-        item.toggleAttribute("data-win", Boolean(win));
-        item.textContent = win ? `${winLabel(win, before.offer)} · ${formatScore(win.fan)} 番` : reports.join(" · ");
-        item.setAttribute("aria-label", `${this.#data.names[player.seat]} ${item.textContent}`);
-        overlay.append(item);
-        setTimeout(() => item.remove(), CALL_MS);
+      if (win) this.#playSound(getMahjongWinSound(win, before.offer), voice);
+      if (reports.length && !state.result) this.#showCall(player.seat, reports.join(" · "), false, false);
+    }
+  }
+
+  /** 为新一局已经亮出的字牌播放杠牌音效。 */
+  #playInitialHonorBankSounds(state) {
+    const sound = getMahjongMeldSound(Meld.HonorBank);
+    if (!sound) return;
+    for (const player of state.players) {
+      if (player.melds.some(meld => meld.type === Meld.HonorBank)) {
+        this.#playSound(sound, this.#data.voices[player.seat]);
       }
     }
+  }
+
+  /** 吃碰杠保持到该家弃牌，胡牌保持到结算画面结束。 */
+  #renderPinnedCalls() {
+    const { state } = this.#data;
+    const calls = new Map();
+    for (const win of state?.result?.wins ?? []) {
+      if (win.seat !== this.#data.viewer) continue;
+      calls.set(win.seat, { label: `${winLabel(win)} · ${formatScore(win.fan)} 番`, winning: true });
+    }
+    if (!state?.result && (state?.phase === Phase.Discard || state?.offer?.type === Action.AddedKong)) {
+      const source = state.turnSource;
+      const label = source === TurnSource.Kong ? MELD_LABELS[state.turnMeld] ?? "杠" : MELD_LABELS[source];
+      if (label) calls.set(state.currentSeat, { label, winning: false });
+    }
+    for (const item of byId("mj-announcements").querySelectorAll("[data-pinned]")) {
+      if (!calls.has(Number(item.dataset.seat))) item.remove();
+    }
+    for (const [seat, { label, winning }] of calls) this.#showCall(seat, label, true, winning);
+  }
+
+  /** 固定播报位置随视角更新，同一提示只进入一次动画。 */
+  #showCall(seat, label, pinned, winning) {
+    const overlay = byId("mj-announcements");
+    const position = positionOf(seat, this.#data.viewer);
+    const previous = overlay.querySelector(`[data-seat="${seat}"]`);
+    if (previous?.textContent === label && previous.hasAttribute("data-pinned") === pinned) {
+      previous.dataset.position = position;
+      return;
+    }
+    previous?.remove();
+    const item = document.createElement("span");
+    item.className = "mj-callout";
+    item.dataset.seat = seat;
+    item.dataset.position = position;
+    item.toggleAttribute("data-pinned", pinned);
+    item.toggleAttribute("data-win", winning);
+    item.textContent = label;
+    item.setAttribute("aria-label", `${this.#data.names[seat]} ${label}`);
+    overlay.append(item);
+    if (!pinned) setTimeout(() => item.remove(), CALL_MS);
   }
 }

@@ -5,7 +5,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { MahjongGame, MahjongGameBotExample, MahjongPhase } from '../../../resources/scripts/common/games/mahjong/index.js';
 import { MAHJONG_DEFAULT_PLAYER_IDS } from '../../../resources/scripts/common/games/mahjong/mahjong_constants.js';
 import { createMahjongRules, getMahjongVariants } from '../../../resources/scripts/common/games/mahjong/mahjong_rules.js';
-import { getMahjongAutomaticDiscard } from '../../../resources/scripts/common/games/mahjong/mahjong_turn.js';
+import {
+  getMahjongAutomaticDiscard, MAHJONG_AUTOMATIC_DISCARD_DELAY_MS,
+} from '../../../resources/scripts/common/games/mahjong/mahjong_turn.js';
 import { MAHJONG_EVENT, MAHJONG_REQUEST, MAHJONG_ROOM_PHASE, MAHJONG_SEAT_COUNT, MAHJONG_SOCKET_PATH } from '../../../resources/scripts/common/games/mahjong/mahjong_online_protocol.js';
 import { getLoginManager } from '../../login/login_manager';
 import type { LoginSessionRow } from '../../sqlite/user.data';
@@ -54,6 +56,8 @@ interface Room {
   matchId?: string;
   /** 各个已结算局的回放截止位置。此前的操作保留，以复现庄位和总分。 */
   replays: Array<{ matchId: string; actionCount: number }>;
+  /** 已准备继续下一小局的真人座位。 */
+  readySeats: Set<number>;
   /** 等待执行的下一次机器人调度。 */
   botTimer?: NodeJS.Timeout;
 }
@@ -166,8 +170,14 @@ export class MahjongRooms {
         this.scheduleBots(room);
         break;
       case MAHJONG_REQUEST.NextRound:
-        this.requireHost(room, client);
+        if (message.matchId !== room.matchId) throw new Error('当前麻将小局已变化。');
         if (!room.match || room.match.phase !== MahjongPhase.RoundEnded) throw new Error('当前小局尚未结束或整场已结束。');
+        room.readySeats.add(seat);
+        if (room.members.size !== room.readySeats.size) {
+          this.publishRoom(room);
+          break;
+        }
+        room.readySeats.clear();
         room.matchId = randomUUID();
         room.match.startNextRound();
         this.publishRoom(room);
@@ -178,6 +188,7 @@ export class MahjongRooms {
         if (!room.match || message.matchId !== room.matchId) throw new Error('当前麻将小局已变化。');
         const state = room.match.getState(seat);
         if (message.revision !== state.actionCount) throw new Error('操作已过期，请根据最新状态重试。');
+        if (getMahjongAutomaticDiscard(state)) throw new Error('报听摸切期间请等待自动出牌。');
         const legal = state.self?.legalActions as Decision[] | undefined;
         if (!legal?.some(action => sameDecision(action, message.decision))) throw new Error('该操作不在当前合法选项中。');
         room.match.submitAction(seat, message.decision as Decision);
@@ -210,7 +221,7 @@ export class MahjongRooms {
       let rules: Room['rules'];
       try { rules = createMahjongRules(variant, message.rules ?? {}); }
       catch (error) { throw new Error(error instanceof Error ? error.message : '麻将规则无效。'); }
-      room = { id: randomUUID(), host: client, variant, rules, humanCount: humanCount as number, members: new Map(), replays: [] };
+      room = { id: randomUUID(), host: client, variant, rules, humanCount: humanCount as number, members: new Map(), replays: [], readySeats: new Set() };
       this.rooms.set(room.id, room);
       seat = 0;
     } else {
@@ -235,7 +246,8 @@ export class MahjongRooms {
     for (const [seat, client] of room.members) this.send(client, {
       type: MAHJONG_EVENT.Room,
       room: { id: room.id, variant: room.variant, rules: room.rules, host: playerName(room.host), players: room.members.size, capacity: room.humanCount,
-        phase, seat, isHost: client === room.host, names, avatars, genders, humanCount: room.humanCount, matchId: room.matchId ?? null },
+        phase, seat, isHost: client === room.host, names, avatars, genders, humanCount: room.humanCount, matchId: room.matchId ?? null,
+        readySeats: [...room.readySeats].sort((left, right) => left - right) },
     });
     this.broadcastLobby();
   }
@@ -265,7 +277,7 @@ export class MahjongRooms {
     }
   }
 
-  /** 先提交无需选择的报听摸切，再调度机器人处理下一个操作。 */
+  /** 延时提交报听摸切，再调度机器人处理下一个操作。 */
   private scheduleBots(room: Room): void {
     if (room.botTimer) {
       clearTimeout(room.botTimer);
@@ -273,13 +285,22 @@ export class MahjongRooms {
     }
     const game = room.match;
     if (!game) return;
-    while (game.phase === MahjongPhase.Discard) {
+    if (game.phase === MahjongPhase.Discard) {
       const seat = game.getState().currentSeat;
-      if (seat === null || seat >= room.humanCount) break;
-      const decision = getMahjongAutomaticDiscard(game.getState(seat));
-      if (!decision) break;
-      game.submitAction(seat, decision);
-      this.publishMatch(room);
+      const decision = seat === null ? null : getMahjongAutomaticDiscard(game.getState(seat));
+      if (seat !== null && decision) {
+        const actionCount = game.getState().actionCount;
+        room.botTimer = setTimeout(() => {
+          room.botTimer = undefined;
+          if (room.match !== game || game.getState().actionCount !== actionCount
+            || game.getState().currentSeat !== seat || !getMahjongAutomaticDiscard(game.getState(seat))) return;
+          game.submitAction(seat, decision);
+          this.publishMatch(room);
+          this.scheduleBots(room);
+        }, MAHJONG_AUTOMATIC_DISCARD_DELAY_MS);
+        room.botTimer.unref();
+        return;
+      }
     }
     if (game.phase === MahjongPhase.RoundEnded || game.phase === MahjongPhase.GameOver) return;
     room.botTimer = setTimeout(() => {
@@ -288,7 +309,12 @@ export class MahjongRooms {
       if (!game || game.phase === MahjongPhase.RoundEnded || game.phase === MahjongPhase.GameOver) return;
       let progressed = false;
       for (let seat = room.humanCount; seat < MAHJONG_SEAT_COUNT; seat++) {
-        const decision = BOT.chooseAction(game.getState(seat));
+        const state = game.getState(seat);
+        if (getMahjongAutomaticDiscard(state)) {
+          this.scheduleBots(room);
+          return;
+        }
+        const decision = BOT.chooseAction(state);
         if (!decision) continue;
         game.submitAction(seat, decision);
         progressed = true;

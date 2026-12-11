@@ -4,7 +4,7 @@ export { MahjongGameOutput } from "./mahjong_game_output.js";
 export { MahjongGameBotContainer } from "./mahjong_game_bot_container.js";
 export { MahjongGameBotExample } from "./mahjong_game_bot_example.js";
 export {
-  MAHJONG_DEFAULT_VARIANT, MahjongAction, MahjongPhase, MahjongWinPolicy, MahjongKongPayer,
+  MAHJONG_DEFAULT_VARIANT, MAHJONG_BASE_FAN, MahjongAction, MahjongPhase, MahjongWinPolicy, MahjongKongPayer,
   MahjongSpecialMeld, MahjongTurnSource, MahjongGroupType, MahjongHandKind, MahjongTileFamily, MahjongFan,
 } from "./mahjong_constants.js";
 export { createMahjongRules, getMahjongVariants, getMahjongVariantDisplay, MAHJONG_FAN_NAMES } from "./mahjong_rules.js";

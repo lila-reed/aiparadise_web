@@ -30,6 +30,8 @@ const INVALID_REPLAY = "无效的麻将回放。";
  * @property {string} type MahjongAction 中的操作类型。
  * @property {number} [tile] 打牌、报听、暗杠或补杠的牌面。
  * @property {number} [start] 叫吃时顺子的起点。
+ * @property {number} [fan] 合法胡牌选项预览的总番数。
+ * @property {{id:string, fan:number}[]} [patterns] 合法胡牌选项预览的正番。
  */
 
 /**
@@ -65,6 +67,8 @@ const INVALID_REPLAY = "无效的麻将回放。";
  * @property {number} repeat 已连续坐庄次数，初次为 0。
  * @property {number} dealerChanges 到目前为止，庄位向下家移交的次数。
  * @property {number|null} currentSeat 当前打牌者或正在等待应答的出牌者。
+ * @property {string|null} turnSource 本次打牌机会来自吃、碰、杠或普通摸牌。
+ * @property {string|null} turnMeld 本次打牌前已完成的吃、碰或具体杠类型。
  * @property {number|null} wildTile 宝牌牌面。
  * @property {number} remainingDraws 尚可从墙头摸取的牌数。
  * @property {{type:string, seat:number, tile:number}|null} offer 大家正在响应的打牌或补杠。
@@ -283,15 +287,17 @@ export class MahjongGame {
   getState(targetPlayer = null) {
     const view = this.#runtime.resolveViewIndex(targetPlayer);
     const round = this.#round;
+    const revealHands = round?.result != null;
     const players = this.#runtime.playerIds.map((playerId, seat) => {
       const player = round?.players[seat];
       const melds = (player?.melds ?? []).map(meld =>
-        meld.type === MahjongAction.ConcealedKong && seat !== view && !this.#rules.showConcealedKong
+        meld.type === MahjongAction.ConcealedKong && !revealHands && seat !== view && !this.#rules.showConcealedKong
           ? { type: meld.type, tiles: meld.tiles.map(() => null) } : meld);
       return {
         playerId, seat, score: this.#scores[seat], kongScore: round?.kongScores[seat] ?? 0,
         handSize: player?.hand.length ?? 0, declaredReady: player?.waits != null,
         melds, discards: player?.discards ?? [], discardHistory: player?.discardHistory ?? [],
+        ...(revealHands ? { hand: player.hand } : {}),
       };
     });
     let self = null;
@@ -307,6 +313,7 @@ export class MahjongGame {
     return structuredClone({
       variant: this.#variant, phase: this.phase, roundNumber: this.#roundNumber, dealer: round?.dealer ?? 0,
       repeat: round?.repeat ?? 0, dealerChanges: this.#dealerChanges, currentSeat: round?.turn?.seat ?? null,
+      turnSource: round?.turn?.source ?? null, turnMeld: round?.turn?.meld ?? null,
       wildTile: round?.wildTile ?? null, remainingDraws: round?.wall.liveCount ?? 0, offer: round?.offer ?? null,
       lastDiscard: round?.lastDiscard ?? null,
       actionCount: this.#runtime.actionCount, isReplay: this.isReplay, isReplayFinished: this.isReplayFinished,

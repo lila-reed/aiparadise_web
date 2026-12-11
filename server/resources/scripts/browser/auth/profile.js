@@ -1,5 +1,6 @@
 import { bindPasswordWarning } from './password_warning.js';
-import { LOGIN_PAGE_PATH, logout } from './session.js';
+import { HOME_PAGE_PATH, logout } from './session.js';
+import { openAuthDialog } from './auth_dialog.js';
 
 const PROFILE_ENDPOINT = '/api/profile';
 const PASSWORD_ENDPOINT = '/api/profile/password';
@@ -19,12 +20,12 @@ const ROLE_NAMES = {
   other: '其他',
 };
 
-/** 请求账户接口，过期时跳转到登录页。 */
+/** 请求账户接口，过期时在本页重新登录。 */
 async function profileRequest(url, options = {}) {
   const response = await fetch(url, { credentials: 'same-origin', ...options });
   const result = await response.json().catch(() => null);
   if (response.status === EXPIRED_STATUS_CODE) {
-    window.location.replace(`${LOGIN_PAGE_PATH}?expired=1`);
+    void openAuthDialog({ required: true, message: '请登录后继续查看资料。' }).then(loadProfile);
     throw new Error(result?.error || '登录已过期，请重新登录。');
   }
   if (!response.ok || result === null) throw new Error(result?.error || '请求失败');
@@ -166,7 +167,7 @@ deleteForm.addEventListener('submit', async (event) => {
   showMessage('', false, messageId);
   try {
     await profileRequest(PROFILE_ENDPOINT, { method: METHOD_DELETE, headers: JSON_HEADERS, body: JSON.stringify(credentials) });
-    window.location.replace(LOGIN_PAGE_PATH);
+    window.location.replace(HOME_PAGE_PATH);
   } catch (error) {
     showMessage(error.message, true, messageId);
     submitButton.disabled = false;
@@ -176,7 +177,7 @@ deleteForm.addEventListener('submit', async (event) => {
 document.getElementById('profile-logout').addEventListener('click', async () => {
   try {
     await logout();
-    window.location.replace(LOGIN_PAGE_PATH);
+    window.location.replace(HOME_PAGE_PATH);
   } catch (error) { showMessage(error.message, true); }
 });
 

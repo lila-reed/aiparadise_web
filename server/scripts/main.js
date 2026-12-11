@@ -27,7 +27,6 @@ const HTTP_HEADER_CACHE_CONTROL = 'Cache-Control';
 const HTTP_HEADER_CONTENT_LENGTH = 'Content-Length';
 const HTTP_HEADER_CONTENT_TYPE = 'Content-Type';
 const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
-const HTTP_HEADER_LOCATION = 'Location';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
 const NO_STORE_CACHE_CONTROL = 'no-store';
@@ -99,7 +98,7 @@ function streamResourceFile(filePath, response) {
   fileStream.pipe(response);
 }
 
-async function serveResource(request, response, realResourceRoot, mainConfig) {
+async function serveResource(request, response, realResourceRoot, mainConfig, extraResponseHeaders = {}) {
   let pathname;
   try {
     pathname = decodeURIComponent(parseRequestUrl(request).pathname);
@@ -164,6 +163,7 @@ async function serveResource(request, response, realResourceRoot, mainConfig) {
     [HTTP_HEADER_CONTENT_LENGTH]: stats.size,
     [HTTP_HEADER_CONTENT_TYPE]: mainConfig.contentTypes[extension] || mainConfig.defaultContentType,
     [HTTP_HEADER_LAST_MODIFIED]: stats.mtime.toUTCString(),
+    ...extraResponseHeaders,
   };
   if (NO_STORE_EXTENSIONS.has(extension)) {
     responseHeaders[HTTP_HEADER_CACHE_CONTROL] = NO_STORE_CACHE_CONTROL;
@@ -466,19 +466,9 @@ async function startServer(startup) {
     const isResourceRequest = Object.hasOwn(mainConfig.contentTypes, requestedExtension) &&
       !mainConfig.pageFileExtensions.includes(requestedExtension);
     const isAuthPageRequest = authPagePaths.has(requestPath);
-    const isManagerPageRequest = requestPath === authConfig.managerPagePath;
     const isPageRequest = mainConfig.pageFileExtensions.includes(requestedExtension) ||
       (requestedExtension === '' && request.headers[HTTP_HEADER_ACCEPT]?.includes('text/html'));
-    if (expiredResponse !== undefined && isPageRequest && !isAuthPageRequest) {
-      response.writeHead(mainConfig.redirectStatusCode, {
-        [HTTP_HEADER_LOCATION]: isManagerPageRequest
-          ? authConfig.managerLoginExpiredPagePath
-          : authConfig.expiredLoginPagePath,
-        [HTTP_HEADER_SET_COOKIE]: `${authConfig.tokenCookieName}=; ${authConfig.cookieAttributes}; Max-Age=0`,
-      }).end();
-      return;
-    }
-    if (expiredResponse !== undefined && !isResourceRequest && !isAuthPageRequest) {
+    if (expiredResponse !== undefined && !isResourceRequest && !isPageRequest && !isAuthPageRequest) {
       sendLoginResponse(response, expiredResponse);
       return;
     }
@@ -488,9 +478,12 @@ async function startServer(startup) {
       return;
     }
 
+    const expiredPageHeaders = expiredResponse !== undefined && isPageRequest
+      ? { [HTTP_HEADER_SET_COOKIE]: `${authConfig.tokenCookieName}=; ${authConfig.cookieAttributes}; Max-Age=0` }
+      : {};
     const resourceResponse = requestPath.startsWith(mainConfig.uploadUrlPrefix)
       ? serveUploadedFile(request, response, uploadRoot, requestPath, mainConfig, uploadManager)
-      : serveResource(request, response, realResourceRoot, mainConfig);
+      : serveResource(request, response, realResourceRoot, mainConfig, expiredPageHeaders);
     resourceResponse.catch((error) => {
       logManager.error(LOG_SOURCE_FILE, '处理资源请求失败', { ...requestDetails, error });
       if (!response.headersSent) {

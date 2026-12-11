@@ -5,6 +5,7 @@ import { MahjongAction, MahjongPhase } from "../../resources/scripts/common/game
 import { createWall } from "../../resources/scripts/common/games/mahjong/mahjong_tiles.js";
 import { getMahjongAutomaticDiscard } from "../../resources/scripts/common/games/mahjong/mahjong_turn.js";
 import { MahjongSession } from "../../resources/scripts/browser/games/mahjong/mahjong_session.js";
+import { MahjongGame } from "../../resources/scripts/common/games/mahjong/mahjong_game.js";
 
 const BOT_RESPONSE_TIMEOUT_MS = 1_000;
 
@@ -92,7 +93,7 @@ test("local Bot responds from private legal actions when the discarder remains c
   }
 });
 
-test("ready player auto-discard is recorded as a normal action and replays identically", { timeout: 3_000 }, async () => {
+test("ready player auto-discard is delayed, locked against manual action, recorded, and replays identically", { timeout: 4_000 }, async () => {
   const rules = { includeHonors: false, includeFlowers: false, useWildTile: false, allowReady: true, reserveTiles: 16 };
   const session = new MahjongSession();
   session.start("basic", rules, 0, createReadyDiscardWall(rules));
@@ -100,14 +101,80 @@ test("ready player auto-discard is recorded as a normal action and replays ident
     const opening = session.state;
     assert.ok(opening.self.legalActions.some(action => action.type === MahjongAction.DeclareReady && action.tile === 26));
     assert.equal(session.move({ type: MahjongAction.DeclareReady, tile: 26 }), true);
-    const deadline = Date.now() + BOT_RESPONSE_TIMEOUT_MS;
-    while (session.dataset.actions.filter(action => action.type !== "deal").length < 5 && Date.now() < deadline) await wait(5);
+    const deadline = Date.now() + 3_000;
+    while (!session.automaticDiscardPending && Date.now() < deadline) await wait(5);
+    assert.equal(session.automaticDiscardPending, true, "the ready draw opens a timed lock");
+    const pendingAt = Date.now();
+    const actionCount = session.state.actionCount;
+    assert.equal(session.move({ type: MahjongAction.Discard, tile: session.state.self.drawnTile }), false);
+    await wait(200);
+    assert.equal(session.state.actionCount, actionCount, "manual submission cannot skip the timed discard");
+    while (session.state.actionCount === actionCount && Date.now() < pendingAt + 1_500) await wait(5);
     const actions = session.dataset.actions.filter(action => action.type !== "deal");
     const automatic = actions.find(action => action.seat === 0 && action.decision.type === MahjongAction.Discard && action.decision.tile === 19);
     assert.ok(automatic, `ready player's sole discard is submitted after passing bot responses: ${JSON.stringify(actions)}`);
+    assert.ok(Date.now() - pendingAt >= 750, "automatic discard preserves the one-second selection window");
     const replay = (await import("../../resources/scripts/common/games/mahjong/mahjong_game.js")).MahjongGame.createReplay(session.dataset);
     while (replay.advanceReplay()) { /* Replay each explicit automatic action. */ }
     assert.deepEqual(replay.getState(0), { ...session.state, isReplay: true, isReplayFinished: true });
+  } finally {
+    session.close();
+  }
+});
+
+test("a ready bot auto-discards from its own seat after the fixed delay", { timeout: 5_000 }, async () => {
+  const rules = { includeHonors: false, includeFlowers: false, useWildTile: false, allowReady: true, reserveTiles: 16 };
+  let seed = 4;
+  const prepared = new MahjongGame({
+    variant: "basic",
+    rules,
+    random: () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32,
+  });
+  prepared.start();
+  const wall = prepared.exportReplayDataset().actions[0].wall;
+  const errors = [];
+  const session = new MahjongSession(undefined, error => errors.push(error));
+  session.start("basic", rules, 0, wall);
+  try {
+    const openingDiscard = session.state.self.legalActions.find(action => action.type === MahjongAction.Discard && action.tile === 18);
+    assert.ok(openingDiscard, "fixed seed starts with the expected human discard");
+    assert.equal(session.move(openingDiscard), true);
+    let humanReadySubmitted = false;
+    const deadline = Date.now() + 3_000;
+    while (!session.automaticDiscardPending && Date.now() < deadline) {
+      const state = session.state;
+      const actions = state.self?.legalActions ?? [];
+      const pass = actions.find(action => action.type === MahjongAction.Pass);
+      const ready = actions.find(action => action.type === MahjongAction.DeclareReady && action.tile === 0);
+      const drawnDiscard = actions.find(action => action.type === MahjongAction.Discard && action.tile === state.self.drawnTile);
+      if (pass) session.move(pass);
+      else if (!humanReadySubmitted && ready) {
+        humanReadySubmitted = session.move(ready);
+      } else if (state.currentSeat === 0 && drawnDiscard) {
+        session.move(drawnDiscard);
+      }
+      await wait(5);
+    }
+    assert.equal(session.automaticDiscardPending, true, `bot seat two reaches a delayed ready draw: ${JSON.stringify({
+      state: { phase: session.state.phase, currentSeat: session.state.currentSeat, waits: session.state.players[2].declaredReady },
+      decisions: session.dataset.actions.filter(action => action.decision).map(action => [action.seat, action.decision]),
+      errors: errors.map(error => error.message),
+    })}`);
+    assert.equal(humanReadySubmitted, true, "the fixed seed allows the human to declare ready");
+    assert.equal(session.state.currentSeat, 2);
+    const pendingAt = Date.now();
+    const actionCount = session.state.actionCount;
+    await wait(200);
+    assert.equal(session.state.actionCount, actionCount, "the bot's draw remains locked for the selection window");
+    const discardDeadline = pendingAt + 1_500;
+    const automaticDiscard = () => session.dataset.actions.find(action =>
+      action.seat === 2 && action.decision?.type === MahjongAction.Discard && action.decision.tile === 22);
+    while (!automaticDiscard() && Date.now() < discardDeadline) await wait(5);
+    const automatic = automaticDiscard();
+    assert.equal(automatic?.seat, 2, "the delayed action is submitted as the ready bot's seat");
+    assert.equal(automatic?.decision.tile, 22);
+    assert.ok(Date.now() - pendingAt >= 750, "the bot keeps the full one-second delay");
+    assert.deepEqual(errors, []);
   } finally {
     session.close();
   }

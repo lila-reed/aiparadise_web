@@ -28,7 +28,7 @@ export function variantLabel(id) {
 
 /** 根据统一配置建立玩法和可选规则，管理联机房间生效的只读规则。 */
 export class MahjongSettings {
-  variant = MAHJONG_DEFAULT_VARIANT;
+  variant = getMahjongVariants()[1] ?? MAHJONG_DEFAULT_VARIANT;
   #fields = [];
   #local = null;
   #change;

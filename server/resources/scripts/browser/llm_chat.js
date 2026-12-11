@@ -1,6 +1,7 @@
 import { HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE } from '../common/agent_lab_protocol.js';
 import { LLM_CHAT_API, LLM_CHAT_LIMITS } from '../common/llm_chat_protocol.js';
 import { renderUserBar } from './auth/user-bar.js';
+import { onAuthSuccess } from './auth/auth_dialog.js';
 import { copyText } from './clipboard.js';
 
 const get = (id) => document.getElementById(id);
@@ -560,4 +561,5 @@ async function initialize() {
 }
 
 renderUserBar();
+onAuthSuccess(initialize);
 initialize();

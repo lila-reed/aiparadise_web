@@ -1,8 +1,8 @@
 :root {
   color-scheme: light;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-  color: #23332c;
-  background: #f0f4ee;
+  color: #493641;
+  background: #fff8fb;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   --snake-color-1: #267ad8;
@@ -45,17 +45,17 @@ button {
 
 .page-header h1 {
   margin: 2px 0 7px;
-  color: #1c3e2d;
+  color: #583846;
   font-size: clamp(2rem, 5vw, 2.8rem);
 }
 
 .page-header p {
   margin: 0;
-  color: #5f7066;
+  color: #806d78;
 }
 
 .page-header .eyebrow {
-  color: #3a7651;
+  color: #b65b7d;
   font-size: 0.85rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -72,7 +72,7 @@ button {
 .settings-panel,
 .board-panel,
 .info-panel {
-  border: 1px solid #d5dfd4;
+  border: 1px solid #efd8e1;
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 8px 24px rgb(34 61 43 / 8%);
@@ -86,7 +86,7 @@ button {
 
 .settings-panel h2 {
   margin: 0;
-  color: #1c3e2d;
+  color: #583846;
   font-size: 1.08rem;
 }
 
@@ -101,7 +101,7 @@ button {
 }
 
 .setting-field label {
-  color: #304c38;
+  color: #654655;
   font-size: 0.88rem;
   font-weight: 700;
 }
@@ -110,23 +110,23 @@ button {
 .setting-field select {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #b7c8b9;
+  border: 1px solid #e5c7d2;
   border-radius: 6px;
-  color: #23332c;
+  color: #493641;
   background: #fff;
   font: inherit;
 }
 
 .setting-field input:focus-visible,
 .setting-field select:focus-visible {
-  outline: 3px solid #f0bb58;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
 .setting-field input:disabled,
 .setting-field select:disabled {
-  background: #f2f6f0;
-  color: #66756a;
+  background: #fff4f7;
+  color: #887782;
   cursor: not-allowed;
 }
 
@@ -145,7 +145,7 @@ button {
 }
 
 .player-type-field label {
-  color: #304c38;
+  color: #654655;
   font-size: 0.88rem;
   font-weight: 700;
 }
@@ -153,27 +153,27 @@ button {
 .player-type-field select {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #b7c8b9;
+  border: 1px solid #e5c7d2;
   border-radius: 6px;
-  color: #23332c;
+  color: #493641;
   background: #fff;
   font: inherit;
 }
 
 .player-type-field select:focus-visible {
-  outline: 3px solid #f0bb58;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
 .player-type-field select:disabled {
-  background: #f2f6f0;
-  color: #66756a;
+  background: #fff4f7;
+  color: #887782;
   cursor: not-allowed;
 }
 
 .settings-hint {
   margin: 2px 0 0;
-  color: #657369;
+  color: #887782;
   font-size: 0.84rem;
   line-height: 1.5;
 }
@@ -200,7 +200,7 @@ button {
 .game-status {
   min-height: 1.5em;
   margin: 0 0 12px;
-  color: #315f42;
+  color: #a84469;
   font-weight: 650;
 }
 
@@ -211,9 +211,9 @@ button {
   margin: 0 auto;
   overflow: hidden;
   aspect-ratio: 1;
-  border: 4px solid #344d39;
+  border: 4px solid #704858;
   border-radius: 5px;
-  background: #c9d6c6;
+  background: #f7e3eb;
 }
 
 .game-cell {
@@ -270,7 +270,7 @@ button {
 }
 
 .button:focus-visible {
-  outline: 3px solid #f0bb58;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
@@ -281,21 +281,21 @@ button {
 
 .button-primary {
   color: #fff;
-  background: #34764b;
+  background: #c45b83;
 }
 
 .button-primary:hover:not(:disabled) {
-  background: #285d3b;
+  background: #a84469;
 }
 
 .button-secondary {
-  border-color: #b7c8b9;
-  color: #31533b;
-  background: #f7faf6;
+  border-color: #e5c7d2;
+  color: #765363;
+  background: #fffafd;
 }
 
 .button-secondary:hover {
-  background: #eaf2e9;
+  background: #fff0f5;
 }
 
 .settings-row {
@@ -305,7 +305,7 @@ button {
   justify-content: center;
   gap: 8px 12px;
   margin-top: 14px;
-  color: #53665a;
+  color: #806d78;
   font-size: 0.9rem;
 }
 
@@ -316,15 +316,15 @@ button {
 .settings-row select {
   min-width: 150px;
   padding: 8px 10px;
-  border: 1px solid #b7c8b9;
+  border: 1px solid #e5c7d2;
   border-radius: 6px;
-  color: #304c38;
+  color: #654655;
   background: #fff;
   font: inherit;
 }
 
 .settings-row select:focus-visible {
-  outline: 3px solid #f0bb58;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
@@ -332,9 +332,9 @@ button {
   width: min(720px, calc(100% - 32px));
   max-width: 720px;
   padding: 22px;
-  border: 1px solid #b7c8b9;
+  border: 1px solid #e5c7d2;
   border-radius: 12px;
-  color: #23332c;
+  color: #493641;
   box-shadow: 0 16px 48px rgb(22 43 29 / 24%);
 }
 
@@ -344,12 +344,12 @@ button {
 
 .replay-export-dialog h2 {
   margin: 0 0 8px;
-  color: #1c3e2d;
+  color: #583846;
 }
 
 .replay-export-dialog p {
   margin: 0 0 12px;
-  color: #5f7066;
+  color: #806d78;
 }
 
 .replay-export-dialog textarea {
@@ -358,16 +358,16 @@ button {
   min-height: 260px;
   margin-bottom: 14px;
   padding: 12px;
-  border: 1px solid #b7c8b9;
+  border: 1px solid #e5c7d2;
   border-radius: 7px;
-  color: #23332c;
-  background: #f7faf6;
+  color: #493641;
+  background: #fffafd;
   font: 0.82rem/1.45 Consolas, "Cascadia Code", monospace;
   resize: vertical;
 }
 
 .replay-export-dialog textarea:focus-visible {
-  outline: 3px solid #f0bb58;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
@@ -393,24 +393,24 @@ button {
   gap: 4px;
   padding: 12px;
   border-radius: 8px;
-  background: #f2f6f0;
+  background: #fff4f7;
 }
 
 .summary-item span,
 .player-card dt {
-  color: #657369;
+  color: #887782;
   font-size: 0.88rem;
 }
 
 .summary-item strong {
-  color: #244e33;
+  color: #654454;
   font-size: 1.4rem;
 }
 
 .player-card {
   --player-color: var(--snake-color-1);
   padding: 13px;
-  border: 1px solid #dce5da;
+  border: 1px solid #f0dfe6;
   border-left: 5px solid var(--player-color);
   border-radius: 8px;
 }
@@ -424,14 +424,14 @@ button {
   display: grid;
   gap: 8px;
   padding: 13px;
-  border: 1px solid #dce5da;
+  border: 1px solid #f0dfe6;
   border-radius: 8px;
-  background: #fbfcfa;
+  background: #fffafd;
 }
 
 .important-event-card h2 {
   margin: 0;
-  color: #244e33;
+  color: #654454;
   font-size: 1.05rem;
 }
 
@@ -440,7 +440,7 @@ button {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 10px;
-  border: 1px solid #dce5da;
+  border: 1px solid #f0dfe6;
   border-radius: 6px;
   background: #fff;
   scrollbar-gutter: stable;
@@ -449,7 +449,7 @@ button {
 .important-event-entry,
 .important-event-empty {
   margin: 0;
-  color: #53665a;
+  color: #806d78;
   font-size: 0.84rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -458,11 +458,11 @@ button {
 .important-event-entry + .important-event-entry {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid #edf1eb;
+  border-top: 1px solid #f6eaf0;
 }
 
 .important-event-empty {
-  color: #849087;
+  color: #a18d97;
 }
 
 .player-card h2 {
@@ -475,7 +475,7 @@ button {
 }
 
 .player-controls {
-  color: #66756a;
+  color: #887782;
   font-size: 0.78rem;
   font-weight: 500;
 }
@@ -492,7 +492,7 @@ button {
   flex: none;
   width: 12px;
   height: 12px;
-  border: 1px solid #647568;
+  border: 1px solid #b8a2ad;
   border-radius: 50%;
   background: var(--player-color);
   box-shadow: 0 0 0 1px #fff;
@@ -524,14 +524,14 @@ button {
 }
 
 .player-card dd {
-  color: #304c38;
+  color: #654655;
   font-weight: 700;
 }
 
 noscript {
   display: block;
   margin-top: 16px;
-  color: #9b352d;
+  color: #a23d55;
 }
 
 @media (max-width: 1080px) {
@@ -577,4 +577,25 @@ noscript {
   .summary-card {
     grid-column: auto;
   }
+}
+
+body .site-topbar {
+  --topbar-line: #efd8e1;
+  --topbar-accent: #c45b83;
+}
+
+body .site-topbar-brand {
+  color: #493641;
+}
+
+body .site-topbar-page {
+  color: #806d78;
+}
+
+body .site-topbar .profile-link {
+  color: #a84469;
+}
+
+body .site-topbar .profile-link img {
+  background: #fff0f5;
 }

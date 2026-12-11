@@ -26,8 +26,21 @@ const NO_WINNING_SHAPE = "胡牌必须有合法的拆解。";
  */
 
 /**
+ * @typedef {object} MahjongWin
+ * @property {number} seat 赢家座位。
+ * @property {number|null} fromSeat 供牌者座位，自摸为 null。
+ * @property {number} winningTile 胡张的实际牌面。
+ * @property {boolean} robKong 是否抢杠胡。
+ * @property {number[]} hand 包含胡张的实际手牌。
+ * @property {MahjongMeld[]} melds 赢家已完成的鸣牌。
+ * @property {number} fan 包含底番的最终番数。
+ * @property {{id:string, fan:number}[]} patterns 所采用拆解的全部正番。
+ * @property {object} shape 得分最高的牌型拆解。
+ */
+
+/**
  * @typedef {object} MahjongRoundResult
- * @property {object[]} wins 每个赢家的座位、供牌者、胡张、胡法信息、番及最高番拆解。
+ * @property {MahjongWin[]} wins 每个赢家的胡牌结算。
  * @property {number[]} winScores 按座位排列的胡牌净分，已经应用庄家倍率。
  * @property {number[]} kongScores 按座位排列的额外杠分，流局也结算。
  * @property {number[]} scores 每个座位的本局总净分。
@@ -142,7 +155,7 @@ export class MahjongRound {
         this.drawIntoHand(seat, true);
       }
     }
-    this.beginDraw(dealer, false);
+    this.beginDraw(dealer);
   }
 
   /** 按当前回合的有效摸牌顺序返回剩余牌面计数。 */
@@ -242,16 +255,16 @@ export class MahjongRound {
   }
 
   /** 摸牌并进入打牌阶段，自摸和补杠仅在有摸入牌的回合开放。 */
-  beginDraw(seat, afterKong) {
-    const drawnTile = this.drawIntoHand(seat, afterKong);
-    if (drawnTile !== null) this.beginTurn(seat, drawnTile, afterKong ? MahjongTurnSource.Kong : null);
+  beginDraw(seat, kong = null) {
+    const drawnTile = this.drawIntoHand(seat, kong !== null);
+    if (drawnTile !== null) this.beginTurn(seat, drawnTile, kong ? MahjongTurnSource.Kong : null, kong);
   }
 
   /** 开始该座位的打牌机会，在首次打牌前处理大同亮字。 */
-  beginTurn(seat, drawnTile, source) {
+  beginTurn(seat, drawnTile, source, meld = source) {
     this.phase = MahjongPhase.Discard;
     this.choices.clear();
-    this.turn = { seat, drawnTile, source };
+    this.turn = { seat, drawnTile, source, meld };
     const player = this.players[seat];
     if (player.opened) return;
     player.opened = true;
@@ -276,10 +289,21 @@ export class MahjongRound {
       if (!this.choices.has(seat)) {
         this.choices.set(seat, turnChoices(this.players[seat], this.turn, this.rules, this.wildTile, this.canReplace));
       }
-      return this.choices.get(seat);
+      return this.withWinDetails(seat, null, this.turn.drawnTile, this.choices.get(seat));
     }
-    if (this.phase === MahjongPhase.Response && !this.answers.has(seat)) return this.choices.get(seat) ?? [];
+    if (this.phase === MahjongPhase.Response && !this.answers.has(seat)) {
+      return this.withWinDetails(seat, this.offer.seat, this.offer.tile, this.choices.get(seat) ?? []);
+    }
     return [];
+  }
+
+  /** 给当前可胡选项附加裁判计算的番型预览，不改变实际提交动作。 */
+  withWinDetails(seat, fromSeat, winningTile, choices) {
+    return choices.map(choice => {
+      if (choice.type !== Action.Win) return choice;
+      const { fan, patterns } = this.win(seat, fromSeat, winningTile);
+      return { ...choice, fan, patterns };
+    });
   }
 
   /** 先验证操作属于当前座位的选项，再改变手牌或应答记录。 */
@@ -371,7 +395,7 @@ export class MahjongRound {
         return;
       }
     }
-    this.beginDraw(nextSeat(seat), false);
+    this.beginDraw(nextSeat(seat));
   }
 
   /** 一次性取走弃牌及对应手牌。吃碰后由叫牌者继续出牌。 */
@@ -415,7 +439,7 @@ export class MahjongRound {
       this.players[seat].history.consecutiveKong = true;
     }
     this.payKong(seat, type, fromSeat);
-    this.beginDraw(seat, true);
+    this.beginDraw(seat, type);
   }
 
   /** 使用真实的摸打/杠上下文计算每名赢家的最佳番型与得分。 */
@@ -431,7 +455,10 @@ export class MahjongRound {
     const hand = selfDraw ? player.hand : [...player.hand, winningTile];
     const score = scoreWin(hand, player.melds, this.rules, this.wildTile, context);
     if (!score) throw new Error(NO_WINNING_SHAPE);
-    return { seat, fromSeat, winningTile, robKong: context.robKong, ...score };
+    return {
+      seat, fromSeat, winningTile, robKong: context.robKong,
+      hand: [...hand], melds: player.melds.map(meld => ({ ...meld, tiles: [...meld.tiles] })), ...score,
+    };
   }
 
   /** 结算胡分和已经发生的杠分，停止向各座位提供操作。 */

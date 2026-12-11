@@ -13,6 +13,9 @@ export const KONG_SIZE = 4;
 /** 每门数牌的点数个数。 */
 const SUIT_SIZE = 9;
 
+/** 报听后只需摸切时保留一秒操作提示。 */
+export const MAHJONG_AUTOMATIC_DISCARD_DELAY_MS = 1000;
+
 /** 大同开局亮出的字牌和补出的花牌分开保存，各自有独立的占面子规则。 */
 export const HONOR_BANK = MahjongSpecialMeld.HonorBank;
 export const FLOWER = MahjongSpecialMeld.Flower;

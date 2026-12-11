@@ -112,7 +112,8 @@ export function initializePokerLandscape(updateGamePanels) {
   /** 用当前用户手势申请全屏，再按浏览器能力锁定横屏方向。 */
   async function requestLandscapeFullscreen(panel = null) {
     if (requestingFullscreen || document.fullscreenElement || !document.fullscreenEnabled
-      || !page.hasAttribute("data-landscape") || !touchDevice.matches || typeof page.requestFullscreen !== "function") return;
+      || !page.hasAttribute("data-landscape") || !touchDevice.matches || typeof page.requestFullscreen !== "function"
+      || document.querySelector("dialog[open]")) return;
 
     requestingFullscreen = true;
     try {

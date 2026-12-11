@@ -100,7 +100,8 @@ export function initializeMahjongLayout() {
   });
   page.addEventListener("click", event => {
     const target = event.target;
-    if (!event.isTrusted || !(target instanceof Element) || toggle.contains(target) || share.contains(target) || target.closest("a")) return;
+    if (!event.isTrusted || event.defaultPrevented || !(target instanceof Element) || toggle.contains(target)
+      || share.contains(target) || target.closest("a, dialog")) return;
     const drawer = target.closest("[popovertargetaction]") ? null : target.closest(":popover-open");
     void enterFullscreen(drawer);
   });

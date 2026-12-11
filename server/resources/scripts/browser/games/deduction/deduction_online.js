@@ -1,6 +1,7 @@
 import { DEDUCTION_EVENT, DEDUCTION_REQUEST, DEDUCTION_SOCKET_PATH } from "../../../common/games/deduction/deduction_online_protocol.js";
 import { button, byId, element } from "./deduction_dom.js";
 import { MODES } from "./deduction_page_config.js";
+import { openAuthDialog } from "../../auth/auth_dialog.js";
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -123,6 +124,10 @@ export class DeductionOnline {
     else if (!lobby.authenticated) {
       const login = element("a", "", "登录");
       login.href = "./login.html";
+      login.addEventListener("click", event => {
+        event.preventDefault();
+        void openAuthDialog({ required: true }).then(() => location.reload());
+      });
       status.append("请先", login, "后创建或加入房间。");
     } else status.textContent = lobby.rooms.length ? "选择空闲房间加入。" : "暂无房间。";
 

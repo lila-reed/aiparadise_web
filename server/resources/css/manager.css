@@ -86,3 +86,39 @@
 .ai-info-portrait.is-missing { visibility: hidden; }
 @media(max-width:700px){.ai-info-layout{grid-template-columns:1fr}.ai-info-portrait{width:min(100%,260px);justify-self:center}}
 @media(max-width:700px){.ai-detail-dialog{padding:18px}.ai-gallery-layout{grid-template-columns:1fr}.ai-resource-list{max-height:150px;flex-flow:row wrap}.ai-resource-button{flex:0 0 auto}.ai-resource-stage{min-height:260px}.ai-detail-info{grid-template-columns:100px minmax(0,1fr)}}
+
+:root { color: #493641; background: #fff8fb; }
+.manager-login-page { background: radial-gradient(ellipse at 15% 10%, #f6dce6, transparent 36%), #fff8fb; }
+.manager-login-card { border-color: #efd8e1; box-shadow: 0 20px 60px #713d5318; }
+.manager-login-card h1,.manager-header h1 { color: #583846; }
+.manager-login-card>p:not(.manager-eyebrow),.manager-action-card p { color: #806d78; }
+.manager-eyebrow,.manager-header a,.user-profile-link { color: #b34f76; }
+.manager-login-card input,.profile-card select,.profile-card textarea,.user-role-editor select,
+.user-profile-editor select,.user-profile-editor textarea { border-color: #e5c7d2; }
+.manager-login-card button,.user-action-button,.profile-upload { background: #c45b83; }
+.manager-login-card button:hover,.user-action-button:hover { background: #a84469; }
+.manager-sidebar { background: #603b4d; }
+.manager-tab { color: #f7e8ee; }
+.manager-tab:hover,.manager-tab.is-active { color: #fff; background: #ffffff24; }
+.manager-panel { border-color: #efd8e1; box-shadow: 0 8px 24px #713d5310; }
+th,td { border-bottom-color: #f0e2e8; }
+th,.readonly-profile dt { color: #806d78; }
+.profile-back { color: #a84469; }
+.profile-back:hover,.profile-tabs { background: #fff0f5; }
+.profile-tabs button { color: #a84469; }
+.profile-tabs button[aria-selected="true"] { background: #a84469; }
+.profile-avatar-row img,.user-list-avatar,.view-profile-avatar { background: #fff0f5; }
+.ai-logo-image,.ai-portrait-thumbnail,.ai-chibi-thumbnail,.ai-info-portrait { border-color: #efd8e1; background: #fffafd; }
+.ai-gender-icon { background: #fff0f5; color: #a84469; }
+.ai-detail-dialog { border-color: #efd8e1; color: #493641; box-shadow: 0 24px 80px #38232d40; }
+.ai-detail-dialog::backdrop { background: #38232db3; }
+.dialog-close-button { color: #654655; background: #fff0f5; }
+.ai-detail-tabs { border-bottom-color: #f0e2e8; }
+.ai-detail-tab { color: #806d78; }
+.ai-detail-tab:hover,.ai-detail-tab.is-active { background: #c45b83; }
+.ai-detail-info dt,.ai-detail-info dd { border-bottom-color: #f6eaf0; }
+.ai-resource-button { border-color: #efd8e1; color: #654655; background: #fffafd; }
+.ai-resource-button:hover,.ai-resource-button.is-active,.ai-group-toggle:hover { border-color: #c45b83; color: #fff; background: #c45b83; }
+.ai-resource-stage { border-color: #f0dfe6; background: #fffafd; }
+.ai-group-toggle { border-color: #e5c7d2; color: #a84469; background: #fff8fb; }
+.ai-group-toggle:hover { color: #fff; }

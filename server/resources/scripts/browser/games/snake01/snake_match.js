@@ -1,5 +1,5 @@
-import { LOGIN_PAGE_PATH, verifyLogin } from '../../auth/session.js';
-import { renderUserBar } from '../../auth/user-bar.js';
+import { openAuthDialog } from '../../auth/auth_dialog.js';
+import { requireUserBar } from '../../auth/user-bar.js';
 import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, COMPETITION_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE,
   MAX_REPLAY_PLAYERS, REPLAY_FILE_EXTENSION } from '../../../common/agent_lab_protocol.js';
 import { findSnakeRuleError, SNAKE_RULE_FIELDS } from '../../../common/games/snake01/snake_rules.js';
@@ -87,7 +87,11 @@ async function request(url, body) {
     throw new Error('连接服务器失败，请检查网络后重试。');
   }
   if (response.ok) return response;
-  if (response.status === HTTP_STATUS.unauthorized) window.location.replace(LOGIN_PAGE_PATH);
+  if (response.status === HTTP_STATUS.unauthorized) {
+    void openAuthDialog({ required: true }).then(() => {
+      if (matchId) schedulePoll(0);
+    });
+  }
   const data = await response.json().catch(() => ({}));
   const error = new Error(data.error ?? '请求失败，请稍后重试。');
   error.status = response.status;
@@ -698,14 +702,7 @@ view.rawDialog.addEventListener('close', () => { if (!view.rawDialog.open) rawSe
 
 /** 登录后初始化回放和比赛选项，支持从页面地址恢复比赛。 */
 async function initialize() {
-  let user;
-  try { user = await verifyLogin(); }
-  catch { window.location.replace(LOGIN_PAGE_PATH); return; }
-  if (!user.valid) {
-    window.location.replace(LOGIN_PAGE_PATH);
-    return;
-  }
-  renderUserBar(user);
+  await requireUserBar();
   replay = new SnakeReplayPage();
   replay.resetReplay();
   element('clear-replay').addEventListener('click', () => replay.resetReplay(rules?.width, rules?.height));
@@ -726,5 +723,4 @@ async function initialize() {
   }
 }
 
-renderUserBar();
 void initialize();

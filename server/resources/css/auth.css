@@ -1,14 +1,14 @@
 :root {
   color-scheme: light;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-  color: #213c30;
-  background: #f0f4ee;
+  color: #493641;
+  background: #fff8fb;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --auth-green: #34764b;
-  --auth-green-dark: #285d3b;
-  --auth-muted: #68776d;
-  --auth-border: #d8e2d7;
+  --auth-green: #c45b83;
+  --auth-green-dark: #a84469;
+  --auth-muted: #786b73;
+  --auth-border: #efd8e1;
 }
 
 * {
@@ -27,9 +27,9 @@ body {
   place-items: center;
   padding: 24px;
   background:
-    radial-gradient(ellipse at 12% 10%, rgb(201 221 195 / 56%), transparent 35%),
-    radial-gradient(ellipse at 90% 88%, rgb(201 221 195 / 45%), transparent 32%),
-    #f0f4ee;
+    radial-gradient(ellipse at 12% 10%, rgb(242 194 211 / 54%), transparent 35%),
+    radial-gradient(ellipse at 90% 88%, rgb(242 194 211 / 42%), transparent 32%),
+    #fff8fb;
 }
 
 .login-card,
@@ -39,7 +39,7 @@ body {
   border: 1px solid var(--auth-border);
   border-radius: 18px;
   background: rgb(255 255 255 / 94%);
-  box-shadow: 0 18px 55px rgb(34 61 43 / 10%);
+  box-shadow: 0 18px 55px rgb(123 65 88 / 10%);
 }
 
 .login-brand,
@@ -65,7 +65,7 @@ body {
 
 .login-card h1 {
   margin: 0;
-  color: #203d2b;
+  color: #583846;
   font-size: 2rem;
 }
 
@@ -91,9 +91,9 @@ body {
   width: 100%;
   min-height: 48px;
   padding: 0 13px;
-  border: 1px solid #c7d5c7;
+  border: 1px solid #e5c7d2;
   border-radius: 8px;
-  color: #213c30;
+  color: #493641;
   background: #fff;
   font: inherit;
 }
@@ -103,7 +103,7 @@ body {
 .auth-secondary-button:focus-visible,
 .profile-back:focus-visible,
 .profile-tabs button:focus-visible {
-  outline: 3px solid #e8b95c;
+  outline: 3px solid #df91ae;
   outline-offset: 2px;
 }
 
@@ -143,7 +143,7 @@ body {
 }
 
 .auth-secondary-button:hover {
-  background: #f0f4ee;
+  background: #fff3f7;
 }
 
 .auth-status {
@@ -188,7 +188,7 @@ body {
 }
 
 .profile-back:hover {
-  background: #edf3eb;
+  background: #fff0f5;
 }
 
 .profile-tabs {
@@ -196,7 +196,7 @@ body {
   gap: 4px;
   padding: 4px;
   border-radius: 9px;
-  background: #edf3eb;
+  background: #fff0f5;
 }
 
 .profile-tabs button {

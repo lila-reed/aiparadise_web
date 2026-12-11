@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getMahjongWaitDetails } from '../../resources/scripts/common/games/mahjong/mahjong_wait_details.js';
+import { getMahjongDiscardWaitTiles, getMahjongWaitDetails } from '../../resources/scripts/common/games/mahjong/mahjong_wait_details.js';
 import { createMahjongRules } from '../../resources/scripts/common/games/mahjong/mahjong_rules.js';
 import { MahjongGame } from '../../resources/scripts/common/games/mahjong/mahjong_game.js';
+import { MahjongAction } from '../../resources/scripts/common/games/mahjong/mahjong_constants.js';
 import { createWall } from '../../resources/scripts/common/games/mahjong/mahjong_tiles.js';
 import { scoreWin } from '../../resources/scripts/common/games/mahjong/mahjong_score.js';
 
@@ -64,6 +65,24 @@ test('works with an authoritative game snapshot where melds live on the seat vie
   assert.deepEqual(getMahjongWaitDetails(state, rules, 8).map(({ tile }) => tile), [27]);
 });
 
+test('ordinary discard previews follow legal discards and omit the declaration bonuses', () => {
+  const withoutDeclaration = createMahjongRules('basic', { allowReady: false, fan: { heavenlyReady: 4 } });
+  const positions = [0, 1, 2, 3, 16, 17, 18, 19, 32, 33, 34, 35, 48];
+  const assignments = waitingHand.map((tile, index) => [positions[index], tile]);
+  assignments.push([52, 8]);
+  const game = new MahjongGame({ rules: withoutDeclaration });
+  game.start(arrangeWall(withoutDeclaration, assignments));
+  const state = game.getState(0);
+  const candidates = getMahjongDiscardWaitTiles(state, withoutDeclaration);
+  assert.ok(candidates.includes(8));
+  assert.deepEqual(getMahjongDiscardWaitTiles({ ...state, self: { ...state.self, legalActions: [] } }, withoutDeclaration), []);
+  const [ordinary] = getMahjongWaitDetails(state, withoutDeclaration, 8, false);
+  const [declared] = getMahjongWaitDetails(state, withoutDeclaration, 8);
+  assert.equal(ordinary.tile, 27);
+  assert.equal(ordinary.remaining, 3);
+  assert.equal(declared.minFan - ordinary.minFan, 4);
+});
+
 test('remaining copies subtract hand, live discards, and melds without reusing discard history', () => {
   const state = makeState();
   state.players[1].discards.push(27);
@@ -103,6 +122,16 @@ test('locked waits survive the draw tile and the tile remains included in visibl
   } });
   assert.deepEqual(getMahjongWaitDetails(state, rules).map(({ tile }) => tile), [27]);
   assert.equal(getMahjongWaitDetails(state, rules)[0].remaining, 2);
+});
+
+test('a declared player can preview the discard that preserves waits instead of winning', () => {
+  const state = makeState();
+  state.self.hand = [...waitingHand, 27];
+  state.self.waits = [27];
+  state.self.drawnTile = 27;
+  state.self.legalActions = [{ type: MahjongAction.Win }, { type: MahjongAction.Discard, tile: 27 }];
+  assert.deepEqual(getMahjongDiscardWaitTiles(state, rules), [27]);
+  assert.deepEqual(getMahjongWaitDetails(state, rules, 27, false).map(details => details.tile), [27]);
 });
 
 test('minimum fan compares ordinary discard and usual self draw, including ready context', () => {

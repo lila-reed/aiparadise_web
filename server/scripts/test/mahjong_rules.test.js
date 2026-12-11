@@ -115,9 +115,12 @@ test('仅在 JSON 增加规则预设即可从主体创建玩法、抓牌和回�
   assert.deepEqual(replay.getState(0), { ...game.getState(0), isReplay: true, isReplayFinished: true });
 });
 
-test('Chinese fan names map exactly to the configurable fan ids', () => {
+test('Chinese fan names cover configurable fan ids and the fixed base fan', () => {
   const fanIds = Object.keys(createMahjongRules('basic').fan).sort();
-  assert.deepEqual(Object.keys(MAHJONG_FAN_NAMES).sort(), fanIds);
+  const { [MahjongFan.baseFan]: baseFanName, ...configurableNames } = MAHJONG_FAN_NAMES;
+  assert.equal(baseFanName, '底番');
+  assert.deepEqual(Object.keys(configurableNames).sort(), fanIds);
+  assert.throws(() => createMahjongRules('basic', { fan: { [MahjongFan.baseFan]: 0 } }), /fan\.baseFan/);
   assert.equal(Object.isFrozen(MAHJONG_FAN_NAMES), true);
   assert.equal(MAHJONG_FAN_NAMES.pureTerminals, '清幺九');
   assert.equal(MAHJONG_FAN_NAMES.noTerminals, '断幺九');

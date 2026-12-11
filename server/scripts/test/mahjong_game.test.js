@@ -339,10 +339,15 @@ test("补杠可被抢胡，原碰保留且不收杠分；成功补杠向原碰�
     for (const seat of [2, 3, 0]) discardDraw(game, seat);
     game.submitAction(1, { type: A.AddedKong, tile: 7 });
     if (allowRobKong) {
-      assert.deepEqual(options(game, 2, A.Win), [{ type: A.Win }]);
+      const [winOption] = options(game, 2, A.Win);
+      assert.equal(winOption.fan, winOption.patterns.reduce((sum, pattern) => sum + pattern.fan, 0));
+      assert.ok(winOption.patterns.some(pattern => pattern.id === "baseFan"));
       respond(game, { 2: { type: A.Win } });
       const { result, players } = game.getState();
       assert.ok(result.wins[0].patterns.some(p => p.id === "robKong"));
+      assert.deepEqual(result.wins[0].hand, [...MIXED_WAIT, 7]);
+      assert.equal(result.wins[0].shape.tiles.length, result.wins[0].hand.length);
+      assert.ok(result.wins[0].melds);
       assert.equal(result.wins[0].fromSeat, 1);
       assert.deepEqual(result.kongScores, [0, 0, 0, 0]);
       assert.equal(players[1].melds[0].type, A.Peng);
@@ -429,7 +434,9 @@ test("流局连庄；牌墙、选项和结算均可按实际操作逐步复现",
   }
   assert.deepEqual(game.getState().result.wins, []);
   assert.equal(game.getState().remainingDraws, 0);
+  assert.ok(game.getState().players.every(player => Array.isArray(player.hand)));
   game.startNextRound(arrange(createMahjongRules("basic", rules)));
+  assert.ok(game.getState().players.every(player => !Object.hasOwn(player, "hand")));
   assert.equal(game.getState().dealer, 0);
   assert.equal(game.getState().repeat, 1);
   const dataset = JSON.parse(JSON.stringify(game.exportReplayDataset()));

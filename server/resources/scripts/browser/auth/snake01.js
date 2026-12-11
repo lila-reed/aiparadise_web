@@ -1,24 +1,10 @@
-import { LOGIN_PAGE_PATH, verifyLogin } from './session.js';
-import { renderUserBar } from './user-bar.js';
+import { requireUserBar } from './user-bar.js';
 
 const GAME_SCRIPT_PATH = '../games/snake01/snake01.js';
 const GAME_STATUS_SELECTOR = '#game-status';
 
 async function requireLogin() {
-  let result;
-  try {
-    result = await verifyLogin();
-  } catch {
-    window.location.replace(LOGIN_PAGE_PATH);
-    return;
-  }
-
-  if (!result.valid) {
-    window.location.replace(LOGIN_PAGE_PATH);
-    return;
-  }
-
-  renderUserBar(result);
+  const result = await requireUserBar();
 
   try {
     const { initializeSnake01Page } = await import(GAME_SCRIPT_PATH);
@@ -32,5 +18,4 @@ async function requireLogin() {
   }
 }
 
-renderUserBar();
 requireLogin();

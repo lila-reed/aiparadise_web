@@ -1,11 +1,11 @@
-const MANAGER_LOGIN_PATH = '/html/manager-login.html';
+import { openAuthDialog } from './auth_dialog.js';
 const TOKEN_EXPIRED_STATUS = 401;
 const FORBIDDEN_STATUS = 403;
 const METHOD_NOT_ALLOWED_STATUS = 405;
 const JSON_CONTENT_TYPE = 'application/json';
 
 /** 请求管理接口，处理登录状态以及非 JSON 错误响应。 */
-export async function managerRequest(url, options = {}) {
+export async function managerRequest(url, options = {}, retried = false) {
   const response = await fetch(url, { credentials: 'same-origin', ...options });
   const contentType = response.headers.get('Content-Type') || '';
   const result = contentType.includes(JSON_CONTENT_TYPE) ? await response.json().catch(() => null) : null;
@@ -15,8 +15,10 @@ export async function managerRequest(url, options = {}) {
       ? '登录已过期，请重新登录管理界面。'
       : '当前 Token 没有管理员权限，请重新登录管理界面。';
     const message = result?.error || fallback;
-    window.alert(message);
-    window.location.replace(MANAGER_LOGIN_PATH);
+    if (!retried) {
+      await openAuthDialog({ required: true, manager: true, message });
+      return managerRequest(url, options, true);
+    }
     throw new Error(message);
   }
   if (response.status === METHOD_NOT_ALLOWED_STATUS) {

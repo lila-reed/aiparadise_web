@@ -1,6 +1,7 @@
 {
   "constants": {
     "defaultVariant": "basic",
+    "baseFan": 1,
     "winPolicy": { "Multiple": "multiple", "Nearest": "nearest", "HighestFan": "highestFan" },
     "kongPayer": { "All": "all", "Source": "source" },
     "action": {
@@ -69,7 +70,7 @@
     }
   },
   "fanNames": {
-    "thirteenOrphans": "十三幺", "sevenPairs": "七对", "bigFourWinds": "大四喜", "bigThreeDragons": "大三元",
+    "baseFan": "底番", "thirteenOrphans": "十三幺", "sevenPairs": "七对", "bigFourWinds": "大四喜", "bigThreeDragons": "大三元",
     "pureTerminals": "清幺九", "allHonors": "字一色", "missingSuit": "缺一门", "pureFlush": "清一色",
     "halfFlush": "混一色", "allPungs": "碰碰胡", "purePungs": "清碰", "halfPungs": "混碰",
     "bigFour": "大吊车", "singlePairHand": "手把一", "dragon": "龙", "luxurySevenPairs": "连七对",

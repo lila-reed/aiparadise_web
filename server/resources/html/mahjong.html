@@ -27,8 +27,8 @@
             <label id="mj-human-row" class="mj-field">
               <span>真人席位</span>
               <select id="mj-human-count" aria-label="真人席位">
-                <option value="1">1 位</option><option value="2" selected>2 位</option>
-                <option value="3">3 位</option><option value="4">4 位</option>
+                <option value="1">1 位</option><option value="2">2 位</option>
+                <option value="3">3 位</option><option value="4" selected>4 位</option>
               </select>
             </label>
             <button id="mj-create-room" class="mj-button mj-wide" type="button" disabled>创建房间</button>
@@ -81,8 +81,23 @@
               <div id="mj-table-emblem" class="mj-table-emblem" aria-hidden="true"></div>
               <strong id="mj-table-status">等待开局</strong>
               <span id="mj-round-caption">四人麻将</span>
+              <button id="mj-next-round" class="mj-button mj-primary" type="button" data-start hidden>下一局</button>
+              <span id="mj-next-status" role="status" hidden></span>
             </div>
-            <div id="mj-turn-arrow" class="mj-turn-arrow" aria-hidden="true" hidden></div>
+            <div id="mj-turn-marker" class="mj-turn-marker" hidden>
+              <small id="mj-wait-guide" class="mj-discard-hint mj-wait-guide" role="status" hidden>点击箭头所指的牌，查看听口详情。</small>
+              <div id="mj-turn-arrow" class="mj-turn-arrow" aria-hidden="true"></div>
+              <div class="mj-turn-notes">
+                <small id="mj-meld-hint" class="mj-discard-hint" role="status" hidden></small>
+                <small id="mj-discard-hint" class="mj-discard-hint" role="status" hidden>再次点击选中的牌可以出牌</small>
+                <small id="mj-auto-discard-hint" class="mj-discard-hint" role="status" hidden>即将自动打出摸入牌</small>
+                <div class="mj-turn-feedback">
+                  <div id="mj-win-hint" class="mj-win-hint" role="status" hidden></div>
+                  <div id="mj-discard-preview" class="mj-discard-preview" role="status" hidden></div>
+                  <div id="mj-table-waits" class="mj-discard-preview" hidden></div>
+                </div>
+              </div>
+            </div>
             <div id="mj-announcements" class="mj-announcements" aria-live="polite"></div>
             <div id="mj-table-error" class="mj-error" role="alert" hidden></div>
             <div id="mj-mini-state" class="mj-mini-state" aria-label="简要局况"></div>
@@ -102,7 +117,7 @@
             <dl id="mj-match-stats" class="mj-stats"></dl>
           </section>
           <section class="mj-panel-section">
-            <div class="mj-section-heading"><h2>玩家积分</h2><span class="mj-note">总分</span></div>
+            <div class="mj-section-heading"><h2>玩家积分</h2><span id="mj-score-caption" class="mj-note">总分</span></div>
             <ul id="mj-score-list" class="mj-score-list"></ul>
             <div id="mj-result" class="mj-result" hidden></div>
           </section>
@@ -121,7 +136,10 @@
               <button id="mj-import" class="mj-button" type="button">导入回放</button>
               <input id="mj-replay-file" type="file" accept=".json,application/json" hidden>
               <label class="mj-bot-delay">Bot 出牌延时
-                <select id="mj-bot-delay"><option value="1000" selected>1 秒</option><option value="2000">2 秒</option>
+                <select id="mj-bot-delay">
+                  <option value="500" selected>0.5 秒</option>
+                  <option value="1000">1 秒</option>
+                  <option value="2000">2 秒</option>
                   <option value="3000">3 秒</option></select>
               </label>
             </div>

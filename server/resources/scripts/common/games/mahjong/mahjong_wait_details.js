@@ -1,7 +1,18 @@
 import { findWaits } from "./mahjong_hand.js";
 import { scoreWin } from "./mahjong_score.js";
-import { MahjongSpecialMeld } from "./mahjong_constants.js";
+import { MahjongAction, MahjongSpecialMeld } from "./mahjong_constants.js";
 import { isHonor, tileKinds } from "./mahjong_tiles.js";
+import { withoutTile } from "./mahjong_turn.js";
+
+/** 返回普通弃牌后能听牌的合法牌面，即使规则关闭了报听。 */
+export function getMahjongDiscardWaitTiles(state, rules) {
+  const self = state?.self;
+  const melds = state?.players?.[self?.seat]?.melds;
+  if (!rules || !self || !melds) return [];
+  return self.legalActions.filter(action => action.type === MahjongAction.Discard
+    && findWaits(withoutTile(self.hand, action.tile), melds, rules, state.wildTile).length > 0)
+    .map(action => action.tile);
+}
 
 /**
  * 统计对当前玩家可见的实体牌。弃牌仅使用尚未被鸣牌取走的 discards，避免重复扣除 discardHistory。
@@ -31,10 +42,11 @@ function countKnownTiles(state, hand, discardTile) {
  * 计算本家当前听口、剩余可见张数和该口最低可得番数。此函数只读取输入快照。
  * @param {object} state MahjongGame 状态快照。
  * @param {import("./mahjong_rules.config.js").MahjongRuleConfig} rules 当前对局规则。
- * @param {number|null} [discardTile] 报听确认的预演弃牌。
+ * @param {number|null} [discardTile] 预演的弃牌。
+ * @param {boolean} [declareReady] 预演弃牌是否同时报听。
  * @returns {{tile:number, remaining:number, minFan:number|null}[]} 按牌面升序排列的听口详情；锁定听口已无有效拆解时番数为 null。
  */
-export function getMahjongWaitDetails(state, rules, discardTile = null) {
+export function getMahjongWaitDetails(state, rules, discardTile = null, declareReady = true) {
   const self = state?.self;
   const selfMelds = self?.melds ?? state?.players?.[self?.seat]?.melds;
   if (!self || !Array.isArray(self.hand) || !Array.isArray(selfMelds) || !rules) return [];
@@ -73,12 +85,13 @@ export function getMahjongWaitDetails(state, rules, discardTile = null) {
   const known = countKnownTiles(state, knownHand, discardTile);
   const copies = new Map(tileKinds(rules).map(({ tile, copies: count }) => [tile, count]));
   const waitContext = self.waitContext ?? {};
+  const declaring = discardTile !== null && declareReady;
+  const declared = self.waits != null;
   const contextBase = {
     ...waitContext,
-    declaredReady: discardTile !== null || self.waits != null,
-    heavenlyReady: waitContext.heavenlyReady || (discardTile !== null && waitContext.beforeFirstDiscard),
-    readyAfter: discardTile !== null ? (waitContext.readyAfter ?? waitContext.pendingReadyAfter ?? null)
-      : waitContext.readyAfter ?? null,
+    declaredReady: declaring || declared,
+    heavenlyReady: (declared && waitContext.heavenlyReady) || (declaring && waitContext.beforeFirstDiscard),
+    readyAfter: declaring ? waitContext.pendingReadyAfter ?? null : declared ? waitContext.readyAfter ?? null : null,
   };
   const hasHonorBank = selfMelds.some(meld => meld.type === MahjongSpecialMeld.HonorBank);
 

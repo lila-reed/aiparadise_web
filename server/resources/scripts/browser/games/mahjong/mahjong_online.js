@@ -54,6 +54,16 @@ export class MahjongOnline {
     });
   }
 
+  /** 新登录的 Cookie 需要通过新连接发送给房间服务。 */
+  refreshAuthentication() {
+    clearTimeout(this.#retry);
+    const socket = this.#socket;
+    this.#socket = null;
+    socket?.close();
+    this.#clear();
+    this.connect();
+  }
+
   /** @returns {boolean} WebSocket 连接当前是否可发送请求。 */
   get connected() {
     return this.#socket?.readyState === WebSocket.OPEN;

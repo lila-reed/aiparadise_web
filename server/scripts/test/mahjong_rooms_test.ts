@@ -10,6 +10,7 @@ import authConfig from '../../config/auth.json';
 import { createWall, MahjongAction, MahjongGame, MahjongPhase } from '../../resources/scripts/common/games/mahjong/index.js';
 import { MAHJONG_REPLAY_TESTING_TILE_SWAP } from '../../resources/scripts/common/games/mahjong/mahjong_game.js';
 import { MAHJONG_SOCKET_PATH } from '../../resources/scripts/common/games/mahjong/mahjong_online_protocol.js';
+import { getMahjongAutomaticDiscard } from '../../resources/scripts/common/games/mahjong/mahjong_turn.js';
 import { MahjongRooms } from '../game/mahjong/mahjong_rooms';
 import { initializeLoginManager } from '../login/login_manager';
 import { getSqliteManager, initializeSqliteManager } from '../sqlite/sqlite_manager';
@@ -36,7 +37,7 @@ function readyWall(): number[] {
   return wall.map(tile => tile ?? pool.pop()!);
 }
 
-test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 15_000 }, async t => {
+test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 30_000 }, async t => {
   initializeSqliteManager(':memory:');
   initializeUploadManager(resolve('.bin/uploads'));
   initializeLoginManager();
@@ -67,6 +68,7 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
           const { value, done } = await messages.next();
           if (done) throw new Error(`连接在收到 ${type} 前关闭。`);
           const frame = JSON.parse(value[0].toString());
+          if (type !== 'error' && frame.type === 'error') throw new Error(`麻将房间操作失败：${frame.message}`);
           if (frame.type === type && predicate(frame)) return frame;
         }
       },
@@ -92,6 +94,8 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
     const initial = await player.next('state');
     assert.equal(initial.state.self.seat, 0);
     assert.ok(initial.state.self.hand.length > 0);
+    player.send({ type: 'nextRound', roomId, matchId: initial.matchId });
+    assert.match((await player.next('error')).message, /尚未结束/);
 
     player.send({ type: 'move', roomId, matchId: initial.matchId, revision: initial.revision - 1, decision: initial.state.self.legalActions[0] });
     assert.match((await player.next('error')).message, /过期/);
@@ -123,6 +127,7 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
     }
     hostPlayer.send({ type: 'start', roomId: sharedId });
     let views = await Promise.all(players.map(client => client.next('state')));
+    assert.ok(views.every(frame => frame.state.players.every((entry: object) => !Object.hasOwn(entry, 'hand'))));
     const firstMatch = views[0].matchId;
     for (let round = 1; round <= 2; round++) {
       for (let steps = 0; !views[0].state.result; steps++) {
@@ -140,10 +145,33 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
       assert.equal(views[0].state.roundNumber, round);
       assert.equal(views[0].state.phase, MahjongPhase.RoundEnded);
       assert.ok(views.every((frame, seat) => frame.state.self.seat === seat
-        && frame.state.players.every((entry: object) => !Object.hasOwn(entry, 'hand'))));
+        && frame.state.players.every((entry: { hand?: number[] }) => Array.isArray(entry.hand))));
       if (round === 1) {
-        hostPlayer.send({ type: 'nextRound', roomId: sharedId });
+        guests[0].send({ type: 'nextRound', roomId: sharedId, matchId: 'old-match' });
+        assert.match((await guests[0].next('error')).message, /小局已变化/);
+        hostPlayer.send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        let roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
+          && frame.room.readySeats.length === 1 && frame.room.readySeats[0] === 0)));
+        assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0], [0], [0], [0]]);
+        hostPlayer.send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
+          && frame.room.readySeats.length === 1 && frame.room.readySeats[0] === 0)));
+        assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0], [0], [0], [0]]);
+        guests[0].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
+          && frame.room.readySeats.length === 2 && frame.room.readySeats[0] === 0 && frame.room.readySeats[1] === 1)));
+        assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0, 1], [0, 1], [0, 1], [0, 1]]);
+        guests[1].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.phase === 'roundEnded'
+          && frame.room.readySeats.length === 3 && frame.room.readySeats[2] === 2)));
+        assert.deepEqual(roomViews.map(frame => frame.room.readySeats), [[0, 1, 2], [0, 1, 2], [0, 1, 2], [0, 1, 2]]);
+        guests[1].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        guests[2].send({ type: 'nextRound', roomId: sharedId, matchId: firstMatch });
+        roomViews = await Promise.all(players.map(client => client.next('room', frame => frame.room.matchId !== firstMatch)));
+        assert.ok(roomViews.every(frame => frame.room.readySeats.length === 0));
         views = await Promise.all(players.map(client => client.next('state', frame => frame.matchId !== firstMatch)));
+        assert.equal(views[0].state.roundNumber, 2);
+        assert.ok(views.every(frame => frame.state.players.every((entry: object) => !Object.hasOwn(entry, 'hand'))));
       }
     }
     const finalView = views[0];
@@ -172,8 +200,14 @@ test('麻将房间校验登录、裁判合法动作和断线清理', { timeout: 
     assert.ok(readyDecision);
     readyPlayer.send({ type: 'move', roomId: readyRoomId, matchId: readyInitial.matchId,
       revision: readyInitial.revision, decision: readyDecision });
-    // 自己只提交报听，下一次摸切由服务端追加并推送，观察者可以定位出牌记录中的该牌。
+    const pending = await readyPlayer.next('state', frame => Boolean(getMahjongAutomaticDiscard(frame.state)));
+    const pendingAt = performance.now();
+    readyPlayer.send({ type: 'move', roomId: readyRoomId, matchId: pending.matchId,
+      revision: pending.revision, decision: getMahjongAutomaticDiscard(pending.state) });
+    assert.match((await readyPlayer.next('error')).message, /自动出牌/);
+    // 由服务端追加摸切并推送，等待期间的手动请求不会推进回合。
     const automatic = await readyPlayer.next('state', frame => frame.state.players[0].discardHistory.length === 2);
+    assert.ok(performance.now() - pendingAt >= 750, 'the room keeps the one-second timer after rejecting input');
     // Bot claims can change which wall tile the ready player draws next.
     assert.equal(automatic.state.players[0].discardHistory[0], 33);
     assert.equal(automatic.state.players[0].discardHistory.length, 2);

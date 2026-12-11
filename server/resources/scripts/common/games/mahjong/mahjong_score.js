@@ -1,6 +1,6 @@
 import {
   MahjongAction, MahjongFan as Fan, MahjongGroupType, MahjongHandKind, MahjongKongPayer, MahjongSpecialMeld,
-  MahjongTurnSource,
+  MahjongTurnSource, MAHJONG_BASE_FAN,
 } from "./mahjong_constants.js";
 import { findWinningHands, findWaits } from "./mahjong_hand.js";
 import { createMahjongRules } from "./mahjong_rules.js";
@@ -179,6 +179,7 @@ function evaluateShape(shape, melds, fan, context, waits) {
   if (context.lastDraw && context.selfDraw) add(Fan.lastTileDraw);
   const readyPattern = READY_FANS.get(context.readyAfter);
   if (readyPattern) add(readyPattern);
+  patterns.push({ id: Fan.baseFan, fan: MAHJONG_BASE_FAN });
   return { fan: patterns.reduce((total, pattern) => total + pattern.fan, 0), patterns };
 }
 

@@ -1,10 +1,11 @@
-import { MAHJONG_FAN_NAMES, MahjongPhase as Phase } from "../../../common/games/mahjong/index.js";
+import { MAHJONG_FAN_NAMES, MahjongHandKind as HandKind, MahjongPhase as Phase } from "../../../common/games/mahjong/index.js";
 import {
   MAHJONG_REQUEST as Request, MAHJONG_ROOM_PHASE as RoomPhase,
 } from "../../../common/games/mahjong/mahjong_online_protocol.js";
 import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
-import { renderUserBar } from "../../auth/user-bar.js";
-import { LOGIN_PAGE_PATH, verifyLogin } from "../../auth/session.js";
+import { initializeUserBar } from "../../auth/user-bar.js";
+import { openAuthDialog } from "../../auth/auth_dialog.js";
+import { LOGIN_PAGE_PATH } from "../../auth/session.js";
 import { getMahjongVoice, MahjongAudio } from "./mahjong_audio.js";
 import { initializeMahjongLayout } from "./mahjong_layout.js";
 import { MahjongOnline } from "./mahjong_online.js";
@@ -22,6 +23,11 @@ const ROOM_LABELS = {
   [RoomPhase.Waiting]: "等待开局", [RoomPhase.Playing]: "对局中",
   [RoomPhase.RoundEnded]: "小局结算", [RoomPhase.Finished]: "已结束",
 };
+const HAND_KIND_LABELS = {
+  [HandKind.Standard]: "四副一对",
+  [HandKind.SevenPairs]: "七对",
+  [HandKind.ThirteenOrphans]: "十三幺",
+};
 const byId = id => document.getElementById(id);
 const historyDialog = byId("mj-history");
 const swapButton = byId("mj-test-swap");
@@ -35,6 +41,8 @@ let revision = 0;
 let replayLength = null;
 let replayView = 0;
 let roomId = null;
+let lastOnlineScore = null;
+let preparingMatchId = null;
 let downloadedReplay = null;
 let requestedReplay = false;
 let errorTimer = null;
@@ -55,12 +63,15 @@ const online = new MahjongOnline({
   joined: room => {
     settings.lock(room);
     roomId = room.id;
-    downloadedReplay = null;
-    resetHistory();
+    fileRequest++;
+    requestedReplay = false;
     session.close();
   },
   change: refresh,
-  error: showError,
+  error: error => {
+    preparingMatchId = null;
+    showError(error);
+  },
   replay: dataset => {
     downloadedReplay = dataset;
     if (requestedReplay) {
@@ -103,10 +114,17 @@ function resetHistory() {
 /** 开始本地比赛或继续当前房间或本地比赛的小局。 */
 function start() {
   let started = false;
-  if (online.room) {
-    const command = online.room.phase === RoomPhase.RoundEnded ? Request.NextRound : Request.Start;
-    online.send(command);
-    started = true;
+  const room = online.room;
+  if (room) {
+    if (room.phase === RoomPhase.RoundEnded && room.matchId !== preparingMatchId && !room.readySeats?.includes(room.seat)) {
+      online.send(Request.NextRound, { matchId: room.matchId });
+      preparingMatchId = room.matchId;
+      renderControls(online.snapshot?.state);
+      started = true;
+    } else if (room.phase === RoomPhase.Waiting && room.isHost && room.players === room.capacity) {
+      online.send(Request.Start);
+      started = true;
+    }
   } else if (state?.phase === Phase.RoundEnded && !state.isReplay) {
     started = session.nextRound();
   } else if (!state || state.isReplay || state.phase === Phase.GameOver) {
@@ -120,6 +138,7 @@ function start() {
 function startLocal() {
   const rules = settings.read();
   resetHistory();
+  lastOnlineScore = null;
   effectiveRules = rules;
   downloadedReplay = null;
   session.start(settings.variant, rules, Number(byId("mj-bot-delay").value));
@@ -175,11 +194,11 @@ function tableLabels(snapshot, names) {
   };
   // 牌桌向各家显示同一个行牌座位。应答机会由各自的操作栏提供。
   const activeSeat = offer?.seat ?? currentSeat;
-  const canDiscard = phase === Phase.Discard && self?.seat === activeSeat && !isReplay
-    && !getMahjongAutomaticDiscard(snapshot);
+  const myTurn = phase === Phase.Discard && self?.seat === activeSeat && !isReplay;
+  const automaticDiscard = myTurn && getMahjongAutomaticDiscard(snapshot);
   return {
-    turn: canDiscard ? "轮到你出牌" : `${names[activeSeat]}出牌`,
-    note: canDiscard ? "单击手牌出牌" : "",
+    turn: myTurn ? "轮到你出牌" : `${names[activeSeat]}出牌`,
+    note: automaticDiscard ? "即将自动打出摸入牌" : myTurn ? "单击出牌，带听牌箭头的牌需再次点击确认" : "",
     caption,
   };
 }
@@ -202,7 +221,11 @@ function renderLobby() {
     const login = document.createElement("a");
     login.href = LOGIN_PAGE_PATH;
     login.textContent = "登录";
-    status.replaceChildren(login, "后可创建或加入房间");
+    login.addEventListener("click", event => {
+      event.preventDefault();
+      void openAuthDialog();
+    });
+    status.replaceChildren(login, "后可创建或加入房间。也可以直接点击开始游戏，与机器人对战。");
   } else status.textContent = lobby.rooms.length ? "" : "暂无房间";
   const list = byId("mj-room-list");
   list.hidden = Boolean(room) || !lobby?.rooms.length;
@@ -247,8 +270,11 @@ function renderInfo(snapshot, names, viewer, labels) {
     }
     return [term, detail];
   }));
-  byId("mj-score-list").replaceChildren(...names.map((name, seat) => {
-    const player = snapshot?.players[seat];
+  const archived = snapshot ? null : lastOnlineScore;
+  const scoreNames = archived ? archived.names : names;
+  byId("mj-score-caption").textContent = archived ? "上场总分" : "总分";
+  byId("mj-score-list").replaceChildren(...scoreNames.map((name, seat) => {
+    const player = snapshot?.players[seat] ?? archived?.players[seat];
     const item = document.createElement("li");
     item.className = "mj-score-item";
     item.toggleAttribute("data-active", seat === snapshot?.currentSeat);
@@ -261,10 +287,12 @@ function renderInfo(snapshot, names, viewer, labels) {
     nameBlock.append(name);
     const status = document.createElement("small");
     const states = [];
-    if (seat === viewer) states.push("当前视角");
-    if (seat === (snapshot?.dealer ?? 0)) states.push("庄家");
-    if (player?.declaredReady) states.push("已报听");
-    if (!states.length) states.push(snapshot ? "在局" : "等待开局");
+    if (!archived) {
+      if (seat === viewer) states.push("当前视角");
+      if (seat === (snapshot?.dealer ?? 0)) states.push("庄家");
+      if (player?.declaredReady) states.push("已报听");
+      if (!states.length) states.push(snapshot ? "在局" : "等待开局");
+    }
     status.textContent = states.join(" · ");
     nameBlock.append(status);
     const points = document.createElement("strong");
@@ -273,9 +301,10 @@ function renderInfo(snapshot, names, viewer, labels) {
     return item;
   }));
   const result = byId("mj-result");
-  result.hidden = !snapshot?.result;
-  result.textContent = snapshot?.result?.wins.map(win => {
-    const fans = win.patterns.map(pattern => MAHJONG_FAN_NAMES[pattern.id] ?? pattern.id);
+  const summary = snapshot?.result ?? archived?.result;
+  result.hidden = !summary?.wins.length;
+  result.textContent = summary?.wins.map(win => {
+    const fans = win.patterns.filter(pattern => pattern.fan > 0).map(pattern => MAHJONG_FAN_NAMES[pattern.id] ?? pattern.id);
     return `${names[win.seat]} ${win.fan} 番${fans.length ? `（${fans.join("、")}）` : ""}`;
   }).join(" · ") || "";
 }
@@ -284,11 +313,22 @@ function renderInfo(snapshot, names, viewer, labels) {
 function renderControls(snapshot) {
   const room = online.room;
   const inReplay = Boolean(snapshot?.isReplay);
-  const isNext = room ? room.phase === RoomPhase.RoundEnded : snapshot?.phase === Phase.RoundEnded && !inReplay;
-  const canStart = room ? room.isHost && (isNext || (room.phase === RoomPhase.Waiting && room.players === room.capacity))
-    : !snapshot || inReplay || [Phase.RoundEnded, Phase.GameOver].includes(snapshot.phase);
+  const isNext = !inReplay && snapshot?.phase === Phase.RoundEnded && (!room || room.phase === RoomPhase.RoundEnded);
+  const readySeats = room?.readySeats ?? [];
+  const alreadyReady = Boolean(room && readySeats.includes(room.seat));
+  const preparing = Boolean(room && room.matchId === preparingMatchId);
+  const canStart = isNext ? !alreadyReady && !preparing : room
+    ? room.isHost && room.phase === RoomPhase.Waiting && room.players === room.capacity
+    : !snapshot || inReplay || snapshot.phase === Phase.GameOver;
+  const next = byId("mj-next-round");
+  next.hidden = !isNext;
+  next.textContent = alreadyReady ? "已准备" : isNext && preparing ? "正在准备…" : "下一局";
+  const nextStatus = byId("mj-next-status");
+  nextStatus.hidden = !isNext || !room;
+  nextStatus.textContent = nextStatus.hidden ? "" : `真人已准备 ${readySeats.length} / ${room.humanCount}`;
   byId("mj-start-label").textContent = isNext ? "下一局" : "开始游戏";
-  byId("mj-quick-start").textContent = isNext ? "下一局" : "开始";
+  byId("mj-quick-start").hidden = room ? room.phase !== RoomPhase.Waiting || !room.isHost
+    : Boolean(snapshot && !inReplay && snapshot.phase !== Phase.GameOver);
   for (const button of document.querySelectorAll("[data-start]")) button.disabled = !canStart;
   byId("mj-restart").disabled = Boolean(room) || !snapshot || inReplay;
   byId("mj-import").disabled = Boolean(room);
@@ -365,10 +405,11 @@ function rememberResult(snapshot, names) {
     finishedKeys = new Set(rounds.map(round => round.key));
   }
   if (!snapshot.result) return;
-  const key = `${online.room?.matchId ?? revision}/${snapshot.roundNumber}`;
+  const key = `${online.room?.id ?? revision}/${snapshot.roundNumber}`;
   if (finishedKeys.has(key)) return;
   finishedKeys.add(key);
-  rounds.push({ key, names, number: snapshot.roundNumber, result: snapshot.result });
+  rounds.push({ key, names, number: snapshot.roundNumber, result: snapshot.result, wildTile: snapshot.wildTile });
+  return true;
 }
 
 /** 刷新当前对局及由玩法、房间状态控制的界面。 */
@@ -379,20 +420,30 @@ function refresh() {
     requestedReplay = false;
   }
   const room = online.room;
+  if (!room || room.matchId !== preparingMatchId || room.readySeats?.includes(room.seat)) preparingMatchId = null;
   const snapshot = room ? online.snapshot?.state ?? null : state;
   const seats = seatDisplay(snapshot);
+  if (room && snapshot?.roundNumber) {
+    if (lastOnlineScore?.roomId !== room.id) {
+      resetHistory();
+      downloadedReplay = null;
+    }
+    lastOnlineScore = { roomId: room.id, names: seats.names, players: snapshot.players, result: snapshot.result };
+  }
   const labels = tableLabels(snapshot, seats.names);
   renderLobby();
   renderInfo(snapshot, seats.names, seats.viewer, labels);
   renderControls(snapshot);
   view.render({
     ...seats, ...labels, state: snapshot, rules: room ? room.rules : effectiveRules,
+    scorePlayers: snapshot?.players ?? lastOnlineScore?.players,
     identity: room ? `${room.id}/${room.matchId}` : revision,
     canAct: !snapshot?.isReplay && !online.pending,
     modeLabel: variantLabel(snapshot?.variant ?? room?.variant ?? settings.variant),
   });
-  rememberResult(snapshot, seats.names);
-  if (historyDialog.open) renderHistory(historyMode, snapshot, seats.names);
+  const newResult = rememberResult(snapshot, seats.names);
+  if (newResult && snapshot.phase === Phase.GameOver && !snapshot.isReplay) openHistory("match");
+  else if (historyDialog.open) renderHistory(historyMode, snapshot, seats.names);
 }
 
 /** 显示各家的弃牌或已结算小局和各座位得失分。 */
@@ -409,15 +460,14 @@ function renderHistory(mode, snapshot, names) {
     tiles.append(...(discards.length ? discards.map(tile => tileElement(tile, snapshot.wildTile)) : ["暂无弃牌"]));
     entry.append(title, tiles);
     return entry;
-  }) : [...rounds].reverse().map(({ number, names: roundNames, result }) => {
+  }) : [...rounds].reverse().map(({ number, names: roundNames, result, wildTile }) => {
     const entry = document.createElement("div");
     entry.className = "mj-history-entry";
     const header = document.createElement("strong");
-    header.textContent = `第 ${number} 局 · ${result.wins.length ? result.wins.map(win =>
-      `${roundNames[win.seat]} ${winLabel(win)} ${win.fan} 番`).join("、") : "流局"}`;
+    header.textContent = `第 ${number} 局 · ${result.wins.length ? "胡牌" : "流局"}`;
     const scores = document.createElement("p");
     scores.textContent = result.scores.map((score, seat) => `${WINDS[seat]} ${formatScore(score, true)}`).join("　");
-    entry.append(header, scores);
+    entry.append(header, scores, ...result.wins.map(win => renderHistoryWinner(win, roundNames[win.seat], wildTile)));
     return entry;
   });
   if (!nodes.length) {
@@ -427,6 +477,42 @@ function renderHistory(mode, snapshot, names) {
     nodes.push(note);
   }
   box.replaceChildren(...nodes);
+}
+
+/** 用实体牌展示赢家的手牌和鸣牌，并列出采用的牌型和正番。 */
+function renderHistoryWinner(win, name, wildTile) {
+  const card = document.createElement("section");
+  card.className = "mj-history-win";
+  const title = document.createElement("strong");
+  const shape = HAND_KIND_LABELS[win.shape?.kind];
+  title.textContent = `${name} · ${winLabel(win)} · ${formatScore(win.fan)} 番${shape ? ` · ${shape}` : ""}`;
+  const tiles = document.createElement("div");
+  tiles.className = "mj-history-win-tiles";
+  const group = (faces, label) => {
+    const span = document.createElement("span");
+    span.className = "mj-history-win-group";
+    span.setAttribute("role", "group");
+    span.setAttribute("aria-label", label);
+    span.append(...faces.map(tile => tileElement(tile, wildTile)));
+    return span;
+  };
+  const hand = [...(win.hand ?? win.shape?.tiles ?? [])];
+  const winningIndex = hand.lastIndexOf(win.winningTile);
+  if (winningIndex >= 0) hand.splice(winningIndex, 1);
+  tiles.append(group(hand.sort((a, b) => a - b), "手牌"));
+  if (winningIndex >= 0) tiles.append(group([win.winningTile], "胡张"));
+  for (const meld of win.melds ?? []) tiles.append(group(meld.tiles, "鸣牌"));
+  const fans = document.createElement("ul");
+  fans.className = "mj-history-win-fans";
+  fans.setAttribute("aria-label", "符合的番型");
+  for (const { id, fan } of win.patterns) {
+    if (fan <= 0) continue;
+    const item = document.createElement("li");
+    item.textContent = `${MAHJONG_FAN_NAMES[id] ?? id} ${formatScore(fan)} 番`;
+    fans.append(item);
+  }
+  card.append(title, tiles, fans);
+  return card;
 }
 
 /** 打开历史窗口并使用当前牌桌视角。 */
@@ -508,13 +594,10 @@ byId("mj-replay-view").addEventListener("change", event => {
   replayView = Number(event.target.value);
   session.setView(replayView);
 });
-renderUserBar(null);
-verifyLogin({ notifyExpired: false }).then(account => {
-  if (!account.valid) return;
-  user = account;
-  renderUserBar(user);
-  refresh();
-}).catch(() => { /* 联机会显示大厅连接状态，单机继续可用。 */ });
 initializeMahjongLayout();
-online.connect();
+void initializeUserBar(account => {
+  user = account;
+  online.refreshAuthentication();
+  refresh();
+});
 refresh();

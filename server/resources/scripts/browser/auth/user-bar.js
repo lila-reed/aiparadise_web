@@ -1,4 +1,5 @@
 import { HOME_PAGE_PATH, LOGIN_PAGE_PATH, verifyLogin } from './session.js';
+import { onAuthSuccess, openAuthDialog } from './auth_dialog.js';
 import { bindPageShare } from '../page_share.js';
 
 const USER_BAR_HOST_ID = 'user-bar-host';
@@ -39,6 +40,11 @@ function createTopbar(host) {
   page.className = 'site-topbar-page';
   page.textContent = host.dataset.pageName;
   profileLink.className = PROFILE_LINK_CLASS_NAME;
+  profileLink.addEventListener('click', event => {
+    if (!profileLink.hasAttribute('data-auth-guest')) return;
+    event.preventDefault();
+    void openAuthDialog();
+  });
   avatar.alt = '';
   nickname.className = NICKNAME_CLASS_NAME;
   profileLink.append(avatar, nickname);
@@ -50,38 +56,56 @@ function createTopbar(host) {
 /** 根据当前用户更新账户入口，保留顶栏布局与链接焦点。 */
 function renderUserBar(userInfo) {
   const host = document.getElementById(USER_BAR_HOST_ID);
+  if (!host) return;
   const profileLink = host.querySelector(`.${PROFILE_LINK_CLASS_NAME}`) ?? createTopbar(host);
   const avatar = profileLink.querySelector('img');
   const nickname = profileLink.querySelector(`.${NICKNAME_CLASS_NAME}`);
   avatar.src = userInfo?.avatarPath || DEFAULT_AVATAR_PATH;
   nickname.textContent = userInfo?.nickname || '登录';
   profileLink.href = userInfo ? PROFILE_PAGE_PATH : LOGIN_PAGE_PATH;
+  profileLink.toggleAttribute('data-auth-guest', !userInfo);
   profileLink.setAttribute('aria-label', userInfo ? '个人资料' : '登录');
 }
 
 /** 为允许访客访问的页面读取用户信息。 */
-async function initializeUserBar() {
+async function initializeUserBar(onUserChange = () => {}) {
   renderUserBar();
+  let authChanged = false;
+  onAuthSuccess(user => {
+    authChanged = true;
+    onUserChange(user);
+  });
+  let user = null;
   try {
-    const user = await verifyLogin();
-    if (user.valid) renderUserBar(user);
+    const session = await verifyLogin({ notifyExpired: false });
+    if (session.valid) user = session;
   } catch {
     // 会话查询暂时不可用时保留登录入口。
   }
+  if (!authChanged) {
+    renderUserBar(user);
+    onUserChange(user);
+  }
+  return user;
 }
 
-/** 加载必需的登录会话，验证失败时进入登录页。 */
+onAuthSuccess(renderUserBar);
+
+/** 加载必需的登录会话，验证失败时在本页等待用户登录。 */
 async function loadRequiredUser() {
+  const main = document.querySelector('main');
+  if (main) main.inert = true;
   let user;
   try {
     user = await verifyLogin({ notifyExpired: false });
   } catch {
-    // 当前会话无法验证，交由登录页处理。
+    // 当前会话无法验证时允许在弹窗内重试。
   }
   if (!user?.valid) {
-    window.location.replace(LOGIN_PAGE_PATH);
-    return null;
+    renderUserBar();
+    user = await openAuthDialog({ required: true });
   }
+  if (main) main.inert = false;
   renderUserBar(user);
   return user;
 }

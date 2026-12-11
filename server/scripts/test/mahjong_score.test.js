@@ -22,6 +22,15 @@ test('scores seven pairs and adds the luxury seven pairs pattern once', () => {
   assert.ok(result.patterns.some(({ id }) => id === 'selfDraw'));
 });
 
+test('every legal winning hand includes the fixed base fan even when all configured patterns are disabled', () => {
+  const disabledFans = Object.fromEntries(Object.keys(rules.fan).map(id => [id, 0]));
+  const noPatternRules = createMahjongRules('basic', { fan: disabledFans });
+  const hand = join([0, 1, 2], [9, 10, 11], [18, 19, 20], [3, 4, 5], [6, 6]);
+  const result = scoreWin(hand, [], noPatternRules);
+  assert.equal(result.fan, 1);
+  assert.deepEqual(result.patterns, [{ id: 'baseFan', fan: 1 }]);
+});
+
 test('scores additive big three dragons, all pungs, and a simple hand', () => {
   const dragons = join(Array(3).fill(31), Array(3).fill(32), Array(3).fill(33), [0, 1, 2], [5, 5]);
   const dragonResult = scoreWin(dragons, [], rules, null, {});

@@ -3,7 +3,9 @@ import { MahjongGameBotContainer } from "../../../common/games/mahjong/mahjong_g
 import { MahjongGameBotExample } from "../../../common/games/mahjong/mahjong_game_bot_example.js";
 import { MahjongGameInput } from "../../../common/games/mahjong/mahjong_game_input.js";
 import { MahjongGameOutput } from "../../../common/games/mahjong/mahjong_game_output.js";
-import { getMahjongAutomaticDiscard } from "../../../common/games/mahjong/mahjong_turn.js";
+import {
+  getMahjongAutomaticDiscard, MAHJONG_AUTOMATIC_DISCARD_DELAY_MS,
+} from "../../../common/games/mahjong/mahjong_turn.js";
 
 const SEAT_COUNT = 4;
 const DEFAULT_BOT_DELAY = 1000;
@@ -36,7 +38,7 @@ export class MahjongSession {
   #playing = false;
   #generation = 0;
   #lastDecision = null;
-  #autoDiscardQueued = false;
+  #autoDiscardTimer = null;
 
   /** @param {(state: object|null) => void} onChange State-change callback. @param {(error: Error) => void} onError Error callback. */
   constructor(onChange = () => {}, onError = () => {}) {
@@ -64,8 +66,12 @@ export class MahjongSession {
 
   /** @returns {{tile:number, count:number}[]} 单机玩家本回合可换入的牌及其在牌堆中的张数。 */
   get testingSwapOptions() {
+    if (this.automaticDiscardPending || this.#automaticDiscard()) return [];
     return this.#game?.getTestingSwapOptions(0) ?? [];
   }
+
+  /** @returns {boolean} 报听摸切延迟期间是否锁定操作。 */
+  get automaticDiscardPending() { return this.#autoDiscardTimer !== null; }
 
   /**
    * @param {number} handTile 要换出的手牌牌面。
@@ -73,7 +79,7 @@ export class MahjongSession {
    * @returns {boolean} 是否成功交换。
    */
   swapTileForTesting(handTile, wallTile) {
-    if (!this.#game || this.#replayDataset) return false;
+    if (!this.#game || this.#replayDataset || this.automaticDiscardPending || this.#automaticDiscard()) return false;
     try {
       this.#game.swapTileForTesting(0, handTile, wallTile);
       this.#syncLastDecision();
@@ -144,7 +150,8 @@ export class MahjongSession {
 
   /** Submit the user's selected legal decision through the registered output port. */
   move(decision) {
-    if (!this.#game || this.#replayDataset || !this.#output) return false;
+    if (!this.#game || this.#replayDataset || !this.#output
+      || this.automaticDiscardPending || this.#automaticDiscard()) return false;
     try {
       this.#output.submitAction(decision);
       this.#syncLastDecision();
@@ -276,6 +283,8 @@ export class MahjongSession {
     this.#stopReplayPlayback();
     if (this.#botTimer !== null) clearTimeout(this.#botTimer);
     this.#botTimer = null;
+    if (this.#autoDiscardTimer !== null) clearTimeout(this.#autoDiscardTimer);
+    this.#autoDiscardTimer = null;
     for (const bot of this.#bots) bot.unregister();
     this.#bots = [];
     for (const subscription of this.#subscriptions.splice(0).reverse()) subscription.cancel();
@@ -284,7 +293,12 @@ export class MahjongSession {
     this.#game = null;
     this.#replayDataset = null;
     this.#lastDecision = null;
-    this.#autoDiscardQueued = false;
+  }
+
+  /** 返回当前自动摸切决策，在计时期间拒绝所有手动提交。 */
+  #automaticDiscard() {
+    const seat = this.#game?.getState().currentSeat;
+    return seat === null || seat === undefined ? null : getMahjongAutomaticDiscard(this.#game.getState(seat));
   }
 
   #releaseInput() {
@@ -300,20 +314,33 @@ export class MahjongSession {
 
   /** 用每个 Bot 的私有合法选项调度。应答阶段的 currentSeat 仍是刚供牌的座位。 */
   #scheduleBotTurn(generation, game) {
-    if (generation !== this.#generation || game !== this.#game || this.#replayDataset || this.#botTimer !== null) return;
-    const autoDiscard = getMahjongAutomaticDiscard(game.getState(0));
-    if (autoDiscard) {
-      if (this.#autoDiscardQueued) return;
-      this.#autoDiscardQueued = true;
-      // Let the current submitAction notification finish before submitting the next record.
-      queueMicrotask(() => {
-        if (generation !== this.#generation || game !== this.#game || this.#replayDataset) return;
-        this.#autoDiscardQueued = false;
-        const decision = getMahjongAutomaticDiscard(game.getState(0));
-        if (decision) this.move(decision);
-      });
+    if (generation !== this.#generation || game !== this.#game || this.#replayDataset
+      || this.automaticDiscardPending) return;
+    const seat = game.getState().currentSeat;
+    const decision = seat === null ? null : getMahjongAutomaticDiscard(game.getState(seat));
+    if (decision) {
+      clearTimeout(this.#botTimer);
+      this.#botTimer = null;
+      const actionCount = game.getState().actionCount;
+      this.#autoDiscardTimer = setTimeout(() => {
+        this.#autoDiscardTimer = null;
+        if (generation !== this.#generation || game !== this.#game || this.#replayDataset
+          || game.getState().actionCount !== actionCount) return;
+        const currentSeat = game.getState().currentSeat;
+        const currentDecision = currentSeat === null ? null : getMahjongAutomaticDiscard(game.getState(currentSeat));
+        if (!currentDecision) return;
+        try {
+          game.submitAction(currentSeat, currentDecision);
+          this.#syncLastDecision();
+          this.#notifyChange();
+          this.#scheduleBotTurn(generation, game);
+        } catch (error) {
+          this.#notifyError(error);
+        }
+      }, MAHJONG_AUTOMATIC_DISCARD_DELAY_MS);
       return;
     }
+    if (this.#botTimer !== null) return;
     const activeBot = () => this.#bots.find(bot => bot.getState().self?.legalActions.length);
     if (!activeBot()) return;
     this.#botTimer = setTimeout(async () => {

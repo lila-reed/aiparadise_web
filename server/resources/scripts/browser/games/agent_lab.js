@@ -1,6 +1,7 @@
 import { AGENT_EVENT, AGENT_LAB_API, AGENT_RUN_STATUS, HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE,
   MATCH_MODE, MAX_MATCH_SEED, REPLAY_FILE_EXTENSION, SNAKE01_MATCH } from '../../common/agent_lab_protocol.js';
 import { initializeUserBar, renderUserBar } from '../auth/user-bar.js';
+import { onAuthSuccess } from '../auth/auth_dialog.js';
 
 const OPTIONS_PATH = `/${AGENT_LAB_API.options}`;
 const RUNS_PATH = `/${AGENT_LAB_API.runs}`;
@@ -343,8 +344,14 @@ view.simulate.addEventListener('submit', async (event) => {
   }
 });
 
+/** 登录后重新载入实验台的选项与历史。 */
+async function loadLab() {
+  try {
+    const [, runs] = await Promise.all([loadOptions(), loadRuns()]);
+    if (runs.length) selectRun(runs[0].id, runs[0].status);
+  } catch (error) { showNotice(error.message); }
+}
+
 await initializeUserBar();
-try {
-  const [, runs] = await Promise.all([loadOptions(), loadRuns()]);
-  if (runs.length) selectRun(runs[0].id, runs[0].status);
-} catch (error) { showNotice(error.message); }
+onAuthSuccess(loadLab);
+await loadLab();

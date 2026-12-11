@@ -28,7 +28,8 @@ export function getMahjongMeldSound(type) {
     case "peng": return "peng";
     case "exposedKong":
     case "concealedKong":
-    case "addedKong": return "gang";
+    case "addedKong":
+    case "honorBank": return "gang";
     case "flower": return "buhua";
     default: return null;
   }
@@ -49,13 +50,12 @@ export function getMahjongVoice(gender, isBot) {
   return isBot || gender === "男" ? "male" : "female";
 }
 
-/** 播放麻将语音并在多个动作连续到达时按顺序排队。 */
+/** 每个麻将操作立刻播放独立语音，连续操作可以重叠播报。 */
 export class MahjongAudio {
   #button;
   #onError;
   #muted = false;
-  #queue = [];
-  #current = null;
+  #playing = new Set();
 
   /** @param {HTMLButtonElement} button 静音切换按钮。 @param {(error: Error) => void} onError 播放失败回调。 */
   constructor(button, onError = () => {}) {
@@ -65,22 +65,48 @@ export class MahjongAudio {
     this.#renderButton();
   }
 
-  /** 静音或恢复语音；静音时清空队列并立即停止当前音频。 */
+  /** 静音或恢复语音；静音时立即停止全部正在播放的语音。 */
   setMuted(muted) {
     this.#muted = Boolean(muted);
     if (this.#muted) {
-      this.#queue = [];
-      this.#current?.pause();
-      this.#current = null;
+      for (const audio of this.#playing) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      this.#playing.clear();
     }
     this.#renderButton();
   }
 
-  /** 将一条合法语音加入播放队列。 */
+  /** 立即开始播放一条合法语音，与其他操作声音独立。 */
   play(sound, voice) {
     if (this.#muted || !SOUND_FILES.has(sound) || !VOICES.has(voice)) return;
-    this.#queue.push({ sound, voice });
-    this.#playNext();
+    const audio = new Audio(`${AUDIO_PATH}${voice}/${sound}.wav`);
+    this.#playing.add(audio);
+    let completed = false;
+    const finish = () => {
+      if (completed) return;
+      completed = true;
+      audio.removeEventListener("ended", finish);
+      audio.removeEventListener("error", fail);
+      this.#playing.delete(audio);
+      audio.removeAttribute("src");
+      audio.load();
+    };
+    const fail = () => {
+      if (completed || !this.#playing.has(audio)) return;
+      this.#onError(new Error(`麻将音效播放失败：${voice}/${sound}.wav`));
+      finish();
+    };
+    audio.addEventListener("ended", finish, { once: true });
+    audio.addEventListener("error", fail, { once: true });
+    try {
+      const playback = audio.play();
+      if (playback && typeof playback.catch === "function") playback.catch(fail);
+    } catch {
+      fail();
+    }
   }
 
   #renderButton() {
@@ -89,33 +115,5 @@ export class MahjongAudio {
     this.#button.setAttribute("aria-label", label);
     this.#button.title = label;
     this.#button.setAttribute("aria-pressed", String(this.#muted));
-  }
-
-  #playNext() {
-    if (this.#muted || this.#current || !this.#queue.length) return;
-    const { sound, voice } = this.#queue.shift();
-    const audio = new Audio(`${AUDIO_PATH}${voice}/${sound}.wav`);
-    this.#current = audio;
-    let completed = false;
-    const finish = () => {
-      if (completed) return;
-      completed = true;
-      if (this.#current !== audio) return;
-      this.#current = null;
-      this.#playNext();
-    };
-    const reportError = error => {
-      if (this.#current !== audio) return;
-      this.#onError(new Error(`麻将音效播放失败：${error.message}`));
-      finish();
-    };
-    audio.addEventListener("ended", finish, { once: true });
-    audio.addEventListener("error", () => reportError(new Error(`${voice}/${sound}.wav`)), { once: true });
-    try {
-      const playback = audio.play();
-      if (playback && typeof playback.catch === "function") playback.catch(reportError);
-    } catch (error) {
-      reportError(error instanceof Error ? error : new Error(String(error)));
-    }
   }
 }

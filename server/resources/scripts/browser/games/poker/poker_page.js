@@ -6,7 +6,7 @@ import {
   HUOLONG_DEFAULT_DECK_COUNT, HUOLONG_MAX_DECK_COUNT, HUOLONG_MIN_DECK_COUNT, HuolongPhase,
 } from "../../../common/games/poker/huolong/index.js";
 import { POKER_MOVE, POKER_REQUEST, RANDOM_BIDDER } from "../../../common/games/poker/poker_online_protocol.js";
-import { requireUserBar } from "../../auth/user-bar.js";
+import { initializeUserBar } from "../../auth/user-bar.js";
 import { collapseGameControls, initializeGamePanels } from "../game_compact_panels.js";
 import { COMMAND, createSeats, LOCAL_POSITION, MODE, MODES, PLAYER_TYPE, SEAT_NAMES } from "./poker_page_config.js";
 import { isPokerHistoryOpen, openMatchHistory, openPlayHistory, updatePokerHistory } from "./poker_history.js";
@@ -48,6 +48,7 @@ const playerActions = byId("player-actions");
 let handGesture = null;
 let lastTap = null;
 let localUser = null;
+let hasReceivedInitialUser = false;
 let southType = PLAYER_TYPE.Human;
 let session = null;
 let timer = null;
@@ -95,7 +96,7 @@ function readSettings() {
     mode,
     types: MODES[mode].positions.map((position) => online.room
       ? seatSettings.querySelector(`select[data-seat="${position}"]`)?.value ?? roomSeat(position)?.type ?? PLAYER_TYPE.Human
-      : position === LOCAL_POSITION && localUser ? southType : PLAYER_TYPE.Bot),
+      : position === LOCAL_POSITION ? southType : PLAYER_TYPE.Bot),
     rule: mode === MODE.Huolong ? readHuolongRules()
       : mode === MODE.Hearts ? scoreLimit.valueAsNumber : firstBidder.value,
     botDelay: Number(botDelay.value),
@@ -118,7 +119,7 @@ function renderSettings() {
   seatSettings.replaceChildren(...MODES[mode].positions.map((position) => {
     const seat = roomSeat(position);
     const canChooseType = online.room ? online.room.host && position !== LOCAL_POSITION && !seat?.occupied
-      : position === LOCAL_POSITION && localUser !== null;
+      : position === LOCAL_POSITION;
     const label = document.createElement(canChooseType ? "label" : "div");
     label.className = "setting-row";
     const text = document.createElement("span");
@@ -139,7 +140,7 @@ function renderSettings() {
     }
     return label;
   }));
-  byId("seat-login-note").hidden = online.room !== null || localUser !== null;
+  byId("seat-login-note").hidden = true;
 }
 
 /** 将服务端房间或之前的单机规则填回设置栏。 */
@@ -1031,14 +1032,19 @@ for (let count = HUOLONG_MIN_DECK_COUNT; count <= HUOLONG_MAX_DECK_COUNT; count 
   huolongDecks.add(new Option(`${count} 副`, String(count)));
 }
 huolongDecks.value = String(HUOLONG_DEFAULT_DECK_COUNT);
-localUser = await requireUserBar();
-if (localUser) {
-  settings.elements.namedItem("poker-mode").value = MODE.Huolong;
+initializeUserBar((user) => {
+  const wasInitial = !hasReceivedInitialUser;
+  hasReceivedInitialUser = true;
+  localUser = user;
+  if (wasInitial && user && !session) settings.elements.namedItem("poker-mode").value = MODE.Huolong;
   renderSettings();
   refresh();
-  initializePokerLandscape(initializeGamePanels(null, true));
-  if (byId("game-settings").closest("main").hasAttribute("data-compact-game")) {
-    document.querySelector('.landscape-actions [popovertarget="game-settings"]').click();
-  }
-  online.connect();
+  online.refreshAuthentication();
+});
+renderSettings();
+refresh();
+initializePokerLandscape(initializeGamePanels(null, true));
+if (byId("game-settings").closest("main").hasAttribute("data-compact-game")) {
+  document.querySelector('.landscape-actions [popovertarget="game-settings"]').click();
 }
+online.connect();

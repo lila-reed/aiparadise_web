@@ -4,6 +4,8 @@ const constantConfig = config.constants;
 
 /** JSON 指定的默认玩法标识。 */
 export const MAHJONG_DEFAULT_VARIANT = constantConfig.defaultVariant;
+/** 所有合法胡牌都至少计入的底番。 */
+export const MAHJONG_BASE_FAN = constantConfig.baseFan;
 /** 多人叫胡时的裁决策略。 */
 export const MahjongWinPolicy = Object.freeze({ ...constantConfig.winPolicy });
 /** 杠牌罚分的支付范围。 */

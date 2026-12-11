@@ -132,7 +132,14 @@ test('登录注册、旧账户迁移、管理员权限与账户安全', async ()
     const registerPath = '/api/register';
     const registerPage = await fetch(base + '/html/register.html', { headers: { Cookie: 'aiparadise_token=expired' } });
     assert.equal(registerPage.status, 200);
+    assert.equal(registerPage.headers.get('location'), null);
+    assert.match(registerPage.headers.get('set-cookie') ?? '', /aiparadise_token=;.*Max-Age=0/);
     assert.match(await registerPage.text(), /name="confirmPassword"/);
+    const managerPage = await fetch(base + '/html/manager.html', { headers: { Cookie: 'aiparadise_token=expired' } });
+    assert.equal(managerPage.status, 200);
+    assert.equal(managerPage.headers.get('location'), null);
+    assert.match(managerPage.headers.get('set-cookie') ?? '', /aiparadise_token=;.*Max-Age=0/);
+    await call(base, '/api/manager/users', 401, undefined, 'aiparadise_token=expired', 'GET');
 
     assert.equal(readPasswordHash(filename, 'legacy-player'), null);
     assert.equal(readPasswordHash(filename, 'existing-player'), null);

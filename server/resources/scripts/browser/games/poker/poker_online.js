@@ -2,6 +2,7 @@ import {
   POKER_EVENT, POKER_REQUEST, POKER_SOCKET_PATH,
 } from "../../../common/games/poker/poker_online_protocol.js";
 import { MODES, SEAT_NAMES } from "./poker_page_config.js";
+import { openAuthDialog } from "../../auth/auth_dialog.js";
 
 const RECONNECT_DELAY_MS = 2000;
 
@@ -61,6 +62,21 @@ export class PokerOnline {
       this.#disconnect();
       this.#retry = setTimeout(() => this.connect(), RECONNECT_DELAY_MS);
     });
+  }
+
+  /** Reconnect with the browser's current login cookie without disturbing a local match. */
+  refreshAuthentication() {
+    clearTimeout(this.#retry);
+    this.#retry = null;
+    const socket = this.#socket;
+    this.#socket = null;
+    this.#lobby = null;
+    const room = this.room;
+    this.room = null;
+    if (room) this.#callbacks.left({ message: "登录状态已更新，已离开房间。" });
+    this.#render();
+    socket?.close();
+    this.connect();
   }
 
   /** 向大厅或当前所在房间发出操作。 */
@@ -125,9 +141,20 @@ export class PokerOnline {
       return;
     }
     this.#status.textContent = !lobby ? "联机大厅连接中…"
-      : !lobby.authenticated ? "登录后可以创建或加入房间。"
+      : !lobby.authenticated ? "登录后可以创建或加入房间。也可以直接点击开始游戏，与机器人对战。"
         : lobby.rooms.length ? "" : "当前没有房间。";
     this.#status.hidden = !this.#status.textContent;
+    if (lobby && !lobby.authenticated) {
+      const login = document.createElement("button");
+      login.className = "button";
+      login.type = "button";
+      login.textContent = "登录";
+      login.addEventListener("click", event => {
+        event.preventDefault();
+        void openAuthDialog();
+      });
+      this.#status.replaceChildren(login, "后可以创建或加入房间。也可以直接点击开始游戏，与机器人对战。");
+    }
     const previousChoices = new Map([...this.#list.querySelectorAll("select")].map(select => [select.dataset.room, select.value]));
     this.#list.replaceChildren(...(lobby?.rooms ?? []).map(entry => {
       const item = document.createElement("li");

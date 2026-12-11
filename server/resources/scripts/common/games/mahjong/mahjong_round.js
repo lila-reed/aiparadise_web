@@ -39,10 +39,20 @@ const NO_WINNING_SHAPE = "胡牌必须有合法的拆解。";
  */
 
 /**
+ * @typedef {object} MahjongKongRecord
+ * @property {number} seat 执行杠或亮字的座位。
+ * @property {string} type 杠牌类型。
+ * @property {number|null} fromSeat 供牌座位；补杠保留原碰来源，暗杠和亮字为 null。
+ * @property {number[]} tiles 该笔杠分对应的牌面。
+ * @property {number[]} scores 按座位排列的本笔杠分得失。
+ */
+
+/**
  * @typedef {object} MahjongRoundResult
  * @property {MahjongWin[]} wins 每个赢家的胡牌结算。
  * @property {number[]} winScores 按座位排列的胡牌净分，已经应用庄家倍率。
  * @property {number[]} kongScores 按座位排列的额外杠分，流局也结算。
+ * @property {MahjongKongRecord[]} kongRecords 本局逐笔杠分记录。
  * @property {number[]} scores 每个座位的本局总净分。
  */
 
@@ -123,6 +133,8 @@ export class MahjongRound {
     /** 各座位私有状态及杠分。 */
     this.players = Array.from({ length: SEAT_COUNT }, newPlayer);
     this.kongScores = Array(SEAT_COUNT).fill(0);
+    /** 每笔杠分的执行座位、牌面及逐座位净额。 */
+    this.kongRecords = [];
     /** 牌墙、公开宝牌及是否已有人打出首张牌。 */
     this.wall = new MahjongWall(tiles, rules);
     this.wildTile = rules.useWildTile ? this.wall.tiles[this.wall.indicator] : null;
@@ -274,7 +286,10 @@ export class MahjongRound {
     player.hand = player.hand.filter(tile => !isHonor(tile));
     const slots = Math.floor(honors.length / SET_SIZE);
     player.melds.push({ type: MahjongSpecialMeld.HonorBank, tiles: honors, slots });
-    for (let slot = 0; slot < slots; slot++) this.payKong(seat, Action.ExposedKong, null);
+    for (let slot = 0; slot < slots; slot++) {
+      const start = slot * SET_SIZE;
+      this.payKong(seat, MahjongSpecialMeld.HonorBank, null, honors.slice(start, start + SET_SIZE));
+    }
     const missing = honors.length % SET_SIZE;
     for (let n = 0; n < missing; n++) {
       const tile = this.drawIntoHand(seat, true);
@@ -326,7 +341,7 @@ export class MahjongRound {
         player.hand = withoutTile(player.hand, tile, KONG_SIZE);
         player.melds.push(repeatedMeld(type, tile, KONG_SIZE, null));
         player.history.heavenlyKong ||= this.beforeFirstDiscard;
-        this.completeKong(seat, type, null);
+        this.completeKong(seat, type, null, tile);
         return;
       case Action.AddedKong:
         if (this.rules.allowRobKong) this.openOffer(seat, tile, type);
@@ -413,7 +428,7 @@ export class MahjongRound {
       player.hand = withoutTile(player.hand, tile, count - 1);
       player.melds.push(repeatedMeld(choice.type, tile, count, fromSeat));
     }
-    if (choice.type === Action.ExposedKong) this.completeKong(seat, choice.type, fromSeat);
+    if (choice.type === Action.ExposedKong) this.completeKong(seat, choice.type, fromSeat, tile);
     else this.beginTurn(seat, null, choice.type);
   }
 
@@ -424,21 +439,22 @@ export class MahjongRound {
     player.hand = withoutTile(player.hand, tile);
     meld.type = Action.AddedKong;
     meld.tiles.push(tile);
-    this.completeKong(seat, meld.type, meld.fromSeat);
+    this.completeKong(seat, meld.type, meld.fromSeat, tile);
   }
 
   /** 记录每笔杠的零和净额，流局仍保留。 */
-  payKong(seat, type, fromSeat) {
+  payKong(seat, type, fromSeat, tiles = []) {
     const delta = settleKong(seat, type, fromSeat, this.dealer, this.rules);
     delta.forEach((amount, index) => { this.kongScores[index] += amount; });
+    this.kongRecords.push({ seat, type, fromSeat, tiles: [...tiles], scores: [...delta] });
   }
 
   /** 收杠分并从墙尾补牌，连杠只在同一座位的连续杠后产生。 */
-  completeKong(seat, type, fromSeat) {
+  completeKong(seat, type, fromSeat, tile) {
     if (this.turn.seat === seat && this.turn.source === MahjongTurnSource.Kong) {
       this.players[seat].history.consecutiveKong = true;
     }
-    this.payKong(seat, type, fromSeat);
+    this.payKong(seat, type, fromSeat, Array(KONG_SIZE).fill(tile));
     this.beginDraw(seat, type);
   }
 
@@ -465,7 +481,10 @@ export class MahjongRound {
   finish(wins) {
     const winScores = settleWins(wins, this.dealer, this.repeat, this.rules);
     const scores = winScores.map((amount, seat) => amount + this.kongScores[seat]);
-    this.result = { wins, winScores, kongScores: [...this.kongScores], scores };
+    const kongRecords = this.kongRecords.map(record => ({
+      ...record, tiles: [...record.tiles], scores: [...record.scores],
+    }));
+    this.result = { wins, winScores, kongScores: [...this.kongScores], kongRecords, scores };
     this.phase = MahjongPhase.RoundEnded;
     this.turn = null;
     this.offer = null;

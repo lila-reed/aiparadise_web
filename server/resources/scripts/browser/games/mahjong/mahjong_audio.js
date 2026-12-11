@@ -1,5 +1,11 @@
+import config from "../../../../config/mahjong_rules.json" with { type: "json" };
+
 const AUDIO_PATH = "/audio/mahjong/";
 const VOICES = new Set(["male", "female"]);
+const VOICE_DEFAULTS = config.voiceDefaults;
+if (!VOICE_DEFAULTS || !VOICES.has(VOICE_DEFAULTS.robotGender) || !VOICES.has(VOICE_DEFAULTS.humanGender)) {
+  throw new TypeError("麻将音效默认性别配置无效。");
+}
 const SOUND_FILES = new Set([
   "buhua", "chi", "feng_bei", "feng_dong", "feng_nan", "feng_xi", "gang", "haidilaoyue", "hua",
   "hule", "jian_bai", "jian_fa", "jian_zhong", "peng", "qianggang", "tingpai", "tiao_1", "tiao_2",
@@ -45,9 +51,12 @@ export function getMahjongWinSound(win, offer) {
   return "hule";
 }
 
-/** 机器人固定使用男声，其他性别资料均使用女声。 */
+/** 机器人使用配置默认声线；真人优先使用明确的性别资料，否则使用配置默认声线。 */
 export function getMahjongVoice(gender, isBot) {
-  return isBot || gender === "男" ? "male" : "female";
+  if (isBot) return VOICE_DEFAULTS.robotGender;
+  if (gender === "男") return "male";
+  if (gender === "女") return "female";
+  return VOICE_DEFAULTS.humanGender;
 }
 
 /** 每个麻将操作立刻播放独立语音，连续操作可以重叠播报。 */

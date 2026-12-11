@@ -86,6 +86,23 @@ export function formatScore(score, signed = false) {
   return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, signDisplay: signed ? "exceptZero" : "auto" }).format(score);
 }
 
+/** 结算时显示本局分数；流局也可能产生杠分。 */
+export function getRoundScoreDeltas(state) {
+  const result = state?.result;
+  if (!result || (!result.wins.length && !result.scores.some(score => score !== 0))) return null;
+  return result.scores;
+}
+
+/** 仅保留至少有一名玩家获得正杠分的杠牌记录。 */
+export function getScoredKongRecords(records) {
+  return records.filter(record => record.scores.some(score => score > 0));
+}
+
+/** 报听牌或宝牌必须二次点击确认打出。 */
+export function requiresDiscardConfirmation(tile, wildTile, waitTiles) {
+  return tile === wildTile || waitTiles.has(tile);
+}
+
 /** 将各个胡口的牌面与对应余牌、最低番数放在同一列。 */
 function waitCards(waits, wildTile) {
   const cards = document.createElement("span");
@@ -243,10 +260,13 @@ export class MahjongView {
 
   /** 渲染当前座位映射、头像、实际可见的鸣牌及仍在各家牌河的弃牌。 */
   #updateTable() {
-    const { state, names, avatars, bots, viewer, turn, caption, modeLabel, scorePlayers } = this.#data;
+    const { state, names, avatars, bots, viewer, turn, caption, modeLabel, scorePlayers, rules } = this.#data;
     byId("mj-table-title").textContent = modeLabel;
     byId("mj-table-status").textContent = turn;
     byId("mj-round-caption").textContent = caption;
+    byId("mj-wild-info").hidden = rules?.useWildTile !== true;
+    byId("mj-wild-tile").replaceChildren(state?.wildTile == null
+      ? document.createTextNode("开局后翻出") : tileElement(state.wildTile, state.wildTile));
     byId("mj-table-emblem").hidden = Boolean(state?.roundNumber);
     // 响应期间仍指向供牌者，避免公开哪些座位有应答机会。
     const activeSeat = state?.result ? null : state?.offer?.seat ?? state?.currentSeat;
@@ -256,7 +276,7 @@ export class MahjongView {
     byId("mj-table-core").hidden = activeSeat != null;
     if (activeSeat != null) arrow.dataset.position = positionOf(activeSeat, viewer);
     const scores = [];
-    const roundScores = state?.result?.wins.length ? state.result.scores : null;
+    const roundScores = getRoundScoreDeltas(state);
     for (let seat = 0; seat < WINDS.length; seat++) {
       const player = state?.players[seat];
       const item = this.#seatElements[seat];
@@ -368,7 +388,11 @@ export class MahjongView {
       button.disabled = !discards.has(tile);
       const suggestsWait = !button.disabled && this.#discardWaitTiles.has(tile);
       button.toggleAttribute("data-wait-discard", suggestsWait);
-      button.setAttribute("aria-label", `${tileFace(tile)[1]}${index === lastDraw ? "，摸入" : ""}${suggestsWait ? "，打出后可听" : ""}`);
+      const needsConfirmation = !button.disabled && requiresDiscardConfirmation(tile, state.wildTile, this.#discardWaitTiles);
+      button.toggleAttribute("data-confirm-discard", needsConfirmation);
+      button.setAttribute("aria-label", `${tileFace(tile)[1]}${index === lastDraw ? "，摸入" : ""}`
+        + `${suggestsWait ? "，打出后可听" : ""}${tile === state.wildTile ? "，宝牌" : ""}`
+        + `${needsConfirmation ? "，需再次点击确认" : ""}`);
       button.toggleAttribute("data-blocked", button.disabled && discards.size > 0);
       button.append(tileElement(tile, state.wildTile));
       if (!button.disabled) button.addEventListener("click", () => this.#selectDiscard(index, tile));
@@ -385,7 +409,7 @@ export class MahjongView {
   #selectDiscard(index, tile) {
     const discard = this.#legalActions.find(action => action.type === Action.Discard && action.tile === tile);
     if (!discard || this.#data.state.self.hand[index] !== tile) return;
-    if (!this.#discardWaitTiles.has(tile) || index === this.#selectedIndex) {
+    if (!requiresDiscardConfirmation(tile, this.#data.state.wildTile, this.#discardWaitTiles) || index === this.#selectedIndex) {
       this.#selectedIndex = null;
       this.#renderSelection();
       this.#submit(discard);
@@ -400,12 +424,19 @@ export class MahjongView {
     const { state, rules } = this.#data;
     const selected = this.#selectedIndex !== null;
     byId("mj-wait-guide").hidden = this.#discardWaitTiles.size === 0;
-    byId("mj-discard-hint").hidden = !selected;
-    for (const button of byId("mj-hand").querySelectorAll("[data-wait-discard]")) {
+    const hint = byId("mj-discard-hint");
+    hint.hidden = !selected;
+    const tile = selected ? state.self.hand[this.#selectedIndex] : null;
+    if (selected) {
+      const isWildTile = tile === state.wildTile;
+      hint.textContent = isWildTile
+        ? `这是宝牌${this.#discardWaitTiles.has(tile) ? "，打出后可听" : ""}，再次点击确认打出`
+        : "再次点击选中的牌可以出牌";
+    }
+    for (const button of byId("mj-hand").querySelectorAll("[data-confirm-discard]")) {
       button.setAttribute("aria-pressed", String(selected && Number(button.dataset.index) === this.#selectedIndex));
     }
     const panel = byId("mj-discard-preview");
-    const tile = selected ? state.self.hand[this.#selectedIndex] : null;
     panel.hidden = !this.#discardWaitTiles.has(tile);
     if (panel.hidden) {
       panel.replaceChildren();

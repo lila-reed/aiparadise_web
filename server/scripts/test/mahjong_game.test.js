@@ -369,7 +369,12 @@ test("大同首次打牌前亮字按余数补牌，后续摸字连续尾补，�
   assert.deepEqual(state.players[0].melds, [{ type: MahjongSpecialMeld.HonorBank, tiles: [27, 28, 29, 30, 31, 32], slots: 1 }]);
   assert.equal(state.self.hand.length, 11);
   assert.ok(state.self.hand.includes(15) && state.self.hand.includes(16));
-  assert.deepEqual(state.players.map(p => p.kongScore), [6, -2, -2, -2]);
+  assert.deepEqual(state.players.map(p => p.kongScore), [0, 0, 0, 0]);
+  const legacyDataset = game.exportReplayDataset();
+  delete legacyDataset.rules.kongPayments.honorBank;
+  const legacyReplay = MahjongGame.createReplay(legacyDataset);
+  assert.equal(legacyReplay.advanceReplay(), true);
+  assert.deepEqual(legacyReplay.getState().players.map(p => p.kongScore), [6, -2, -2, -2]);
   game.submitAction(0, { type: A.Discard, tile: 16 });
   respond(game);
   for (const seat of [1, 2, 3]) {
@@ -384,15 +389,15 @@ test("大同首次打牌前亮字按余数补牌，后续摸字连续尾补，�
 test("同一副牌只有大同可用翻出的宝牌天胡，庄家胡后连庄", () => {
   const fixture = { hands: [[0, 1, 2, 9, 10, 11, 18, 19, 20, 4, 5, 14, 14]], draws: [22], indicator: 22 };
   assert.deepEqual(options(deal("basic", fixture), 0, A.Win), []);
-  const game = deal("datong", fixture);
+  const game = deal("datong", fixture, { baseScoreMultiplier: 3 });
   assert.equal(game.getState().wildTile, 22);
   game.submitAction(0, { type: A.Win });
   const { wins, winScores } = game.getState().result;
   assert.ok(wins[0].patterns.some(p => p.id === "heavenlyWin"));
-  assert.equal(winScores[0], wins[0].fan * 2);
-  game.startNextRound(arrange(createMahjongRules("datong"), fixture));
+  assert.equal(winScores[0], wins[0].fan * 2 * 3);
+  game.startNextRound(arrange(createMahjongRules("datong", { baseScoreMultiplier: 3 }), fixture));
   game.submitAction(0, { type: A.Win });
-  assert.equal(game.getState().result.winScores[0], wins[0].fan * 3);
+  assert.equal(game.getState().result.winScores[0], wins[0].fan * 3 * 3);
 });
 
 test("大同碰出的字不会解锁亮字补牌；手里有字时只能先打字", () => {
@@ -450,6 +455,35 @@ test("流局连庄；牌墙、选项和结算均可按实际操作逐步复现",
   const historical = MahjongGame.createReplay({ ...dataset, variant: retiredVariant });
   while (historical.advanceReplay()) { /* 使用回放中的规则快照。 */ }
   assert.deepEqual(historical.getState(2), { ...replay.getState(2), variant: retiredVariant });
+});
+
+test("流局结果保留杠分并将本局分数累计到玩家状态", () => {
+  const game = deal("datong", { hands: [[0, 0, 0, 0]] }, {
+    allowReady: false, reserveTiles: 6, includeHonors: false, datongHonors: false,
+    kongPayments: { concealedKong: { amount: 2, payer: "all", dealerDouble: false } },
+  });
+  assert.ok(options(game, 0, A.ConcealedKong).length);
+  game.submitAction(0, { type: A.ConcealedKong, tile: 0 });
+
+  let steps = 0;
+  while (!game.getState().result) {
+    if (game.phase === Phase.Response) respond(game);
+    else {
+      const seat = game.getState().currentSeat;
+      game.submitAction(seat, options(game, seat, A.Discard)[0]);
+      respond(game);
+    }
+    assert.ok(++steps < 200);
+  }
+
+  const { result, players } = game.getState();
+  assert.deepEqual(result.wins, []);
+  assert.deepEqual(result.kongScores, [6, -2, -2, -2]);
+  assert.deepEqual(result.scores, [6, -2, -2, -2]);
+  assert.deepEqual(result.kongRecords, [{
+    seat: 0, type: A.ConcealedKong, fromSeat: null, tiles: [0, 0, 0, 0], scores: result.kongScores,
+  }]);
+  assert.deepEqual(players.map(player => player.score), result.scores);
 });
 
 test("庄家失胡后下家接庄，庄位走满配置圈数结束比赛", () => {

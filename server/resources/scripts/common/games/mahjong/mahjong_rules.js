@@ -1,6 +1,6 @@
 import config from "../../../../config/mahjong_rules.json" with { type: "json" };
 import {
-  MAHJONG_DEFAULT_VARIANT, MAHJONG_KONG_TYPES, MahjongKongPayer, MahjongWinPolicy,
+  MAHJONG_DEFAULT_VARIANT, MAHJONG_KONG_PAYMENT_TYPES, MahjongKongPayer, MahjongWinPolicy,
 } from "./mahjong_constants.js";
 
 const VALID_WIN_POLICIES = new Set(Object.values(MahjongWinPolicy));
@@ -12,7 +12,7 @@ const BOOLEAN_FIELDS = [
 const SHARE_FIELDS = [
   "nonDealerDiscardShare", "dealerDiscardShare", "dealerOtherShare", "dealerSelfDrawShare",
 ];
-const NUMBER_FIELDS = ["reserveTiles", "dealerRounds", "dealerWinMultiplier", ...SHARE_FIELDS];
+const NUMBER_FIELDS = ["reserveTiles", "dealerRounds", "dealerWinMultiplier", "baseScoreMultiplier", ...SHARE_FIELDS];
 const OVERRIDE_NAME = "overrides";
 const MIN_RESERVE_TILES = 6;
 const MAX_RESERVE_TILES = 16;
@@ -117,7 +117,7 @@ function validateRules(rules) {
       throw new TypeError(RULE_ERRORS.expectedNonNegative(`fan.${key}`));
     }
   }
-  for (const key of MAHJONG_KONG_TYPES) {
+  for (const key of MAHJONG_KONG_PAYMENT_TYPES) {
     const payment = rules.kongPayments[key];
     if (!Number.isFinite(payment.amount) || payment.amount < 0) {
       throw new TypeError(RULE_ERRORS.expectedNonNegative(`kongPayments.${key}.amount`));

@@ -2,6 +2,7 @@ import { PokerGameRuntime } from "../poker/poker_game_runtime.js";
 import { Subscription } from "../snake01/runtime/subscription.js";
 import {
   MAHJONG_DEFAULT_PLAYER_IDS, MAHJONG_DEFAULT_VARIANT, MAHJONG_REPLAY_DEAL, MahjongAction, MahjongPhase,
+  MahjongSpecialMeld,
 } from "./mahjong_constants.js";
 import { createMahjongRules } from "./mahjong_rules.js";
 import { createWall } from "./mahjong_tiles.js";
@@ -337,7 +338,12 @@ export class MahjongGame {
     }
     const { variant, rules, playerIds } = dataset;
     // 回放保存的是完整规则。即使后来删除或更改玩法预设，回放也继续使用保存时的规则。
-    const game = new MahjongGame({ rules, playerIds });
+    const replayRules = structuredClone(rules);
+    if (replayRules.kongPayments && !Object.hasOwn(replayRules.kongPayments, MahjongSpecialMeld.HonorBank)) {
+      const legacyPayment = replayRules.kongPayments[MahjongAction.ExposedKong];
+      if (legacyPayment) replayRules.kongPayments[MahjongSpecialMeld.HonorBank] = { ...legacyPayment };
+    }
+    const game = new MahjongGame({ rules: replayRules, playerIds });
     game.#variant = variant;
     game.#runtime.loadReplay(dataset.actions, copyAction);
     return game;

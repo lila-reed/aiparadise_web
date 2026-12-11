@@ -30,7 +30,7 @@ const HTTP_HEADER_LAST_MODIFIED = 'Last-Modified';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
 const NO_STORE_CACHE_CONTROL = 'no-store';
-const NO_STORE_EXTENSIONS = new Set(['.js', '.css', '.html', '.htm']);
+const NO_STORE_EXTENSIONS = new Set(['.js', '.css', '.html', '.htm', '.json']);
 
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
 const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';

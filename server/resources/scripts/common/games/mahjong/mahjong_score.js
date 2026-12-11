@@ -214,7 +214,7 @@ export function settleWins(wins, dealer, repeat, rules = createMahjongRules()) {
   const scores = SEATS.map(() => 0);
   const losers = SEATS.filter(seat => !wins.some(win => win.seat === seat));
   for (const { seat, fromSeat, fan } of wins) {
-    const award = fan * (seat === dealer ? rules.dealerWinMultiplier + repeat : 1);
+    const award = fan * rules.baseScoreMultiplier * (seat === dealer ? rules.dealerWinMultiplier + repeat : 1);
     scores[seat] += award;
     const payers = [...losers];
     let remaining = award;

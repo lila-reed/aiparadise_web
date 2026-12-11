@@ -33,6 +33,10 @@ export const MAHJONG_DEFAULT_PLAYER_IDS = Object.freeze([...constantConfig.defau
 export const MAHJONG_KONG_TYPES = Object.freeze([
   MahjongAction.ExposedKong, MahjongAction.ConcealedKong, MahjongAction.AddedKong,
 ]);
+/** 杠分结算类型还包含大同亮字；它不属于手牌中的四张杠牌类型。 */
+export const MAHJONG_KONG_PAYMENT_TYPES = Object.freeze([
+  ...MAHJONG_KONG_TYPES, MahjongSpecialMeld.HonorBank,
+]);
 /** 回放中记录发牌的操作类型。 */
 export const MAHJONG_REPLAY_DEAL = constantConfig.replayDeal;
 /** 计番明细的英文 ID 对应文档中的中文番型名。 */

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   getMahjongDiscardSound, getMahjongMeldSound, getMahjongVoice, getMahjongWinSound, MahjongAudio,
 } from "../../resources/scripts/browser/games/mahjong/mahjong_audio.js";
+import config from "../../resources/config/mahjong_rules.json" with { type: "json" };
 
 class FakeAudio {
   static instances = [];
@@ -100,9 +101,12 @@ test("meld and win voices follow the operation and winning context", () => {
   assert.equal(getMahjongWinSound({ fromSeat: 1, robKong: true }, null), "qianggang");
 });
 
-test("bots use male voice while only male profile gender selects male for other users", () => {
-  assert.equal(getMahjongVoice("女", true), "male");
+test("configured defaults select female voice for bots and unspecified human profiles", () => {
+  assert.deepEqual(config.voiceDefaults, { robotGender: "female", humanGender: "female" });
+  assert.equal(getMahjongVoice("男", true), "female");
+  assert.equal(getMahjongVoice(undefined, true), "female");
   assert.equal(getMahjongVoice("男", false), "male");
+  assert.equal(getMahjongVoice("女", false), "female");
   assert.equal(getMahjongVoice("其他", false), "female");
   assert.equal(getMahjongVoice(undefined, false), "female");
 });

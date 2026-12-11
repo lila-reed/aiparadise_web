@@ -1,6 +1,7 @@
 /** @typedef {typeof import("./mahjong_constants.js").MahjongWinPolicy} WinPolicies */
 /** @typedef {typeof import("./mahjong_constants.js").MahjongKongPayer} KongPayers */
-/** @typedef {typeof import("./mahjong_constants.js").MAHJONG_KONG_TYPES[number]} KongType */
+/** @typedef {typeof import("./mahjong_constants.js").MAHJONG_KONG_PAYMENT_TYPES[number]} KongPaymentType */
+/** @typedef {"male"|"female"} MahjongVoiceGender */
 
 /**
  * @typedef {object} MahjongKongPaymentConfig
@@ -23,19 +24,20 @@
  * @property {boolean} datongHonors 是否启用大同亮字、摸字补牌及其打牌和将牌限制。
  * @property {number} dealerRounds 庄位绕全桌几圈后比赛结束，取正整数。
  * @property {number} dealerWinMultiplier 首次坐庄的胡分倍数，至少为 1，每连庄一次加 1。
+ * @property {number} baseScoreMultiplier 胡牌得失分的基础倍率，不影响杠分。
  * @property {number} nonDealerDiscardShare 非庄家点炮承担的罚分比例。
  * @property {number} dealerDiscardShare 庄家点炮承担的罚分比例。
  * @property {number} dealerOtherShare 他人点炮时庄家承担剩余罚分的比例。
  * @property {number} dealerSelfDrawShare 他人自摸时庄家承担的罚分比例。
  * @property {Record<string, number>} fan 番型 ID 对应番值；参见 JSON 的 fanNames。番值为 0 时关闭该项。
- * @property {Record<KongType, MahjongKongPaymentConfig>} kongPayments 明杠、暗杠和补杠各自的付款规则。
+ * @property {Record<KongPaymentType, MahjongKongPaymentConfig>} kongPayments 明杠、暗杠、补杠和亮字杠各自的付款规则。
  */
 
 /**
- * 玩法预设或调用方提供的局部规则。番表和杠分也按字段覆盖，其余规则沿用继承值。
+ * 玩法预设或调用方提供的局部规则。胡分倍率、番表和杠分也按字段覆盖，其余规则沿用继承值。
  * @typedef {Partial<Omit<MahjongRuleConfig, "fan"|"kongPayments">> & {
  *   fan?: Partial<MahjongRuleConfig["fan"]>,
- *   kongPayments?: Partial<Record<KongType, Partial<MahjongKongPaymentConfig>>>,
+ *   kongPayments?: Partial<Record<KongPaymentType, Partial<MahjongKongPaymentConfig>>>,
  * }} MahjongRuleOverrides
  */
 
@@ -52,9 +54,28 @@
  */
 
 /**
- * @typedef {object} MahjongVariantConfig
- * @property {Record<string, MahjongVariantDefinition & MahjongRuleOverrides>} variants 按玩法 ID 保存规则和可选展示元数据。默认玩法填全，其余玩法按字段继承默认规则。
- * @property {Record<string, string>} fanNames 番型 ID 对应的中文名称，键名与默认玩法的 fan 对应。
+ * @typedef {object} MahjongConfigConstants
+ * @property {string} defaultVariant 默认玩法 ID。
+ * @property {number} baseFan 底番。
+ * @property {Record<string, string>} winPolicy 胡牌裁决策略标识。
+ * @property {Record<string, string>} kongPayer 杠分付款方标识。
+ * @property {Record<string, string>} action 操作标识。
+ * @property {Record<string, string>} phase 游戏阶段标识。
+ * @property {Record<string, string>} specialMeld 特殊鸣牌标识。
+ * @property {Record<string, string>} turnSource 行牌来源标识。
+ * @property {Record<string, string>} groupType 手牌拆组标识。
+ * @property {Record<string, string>} handKind 胡牌牌型标识。
+ * @property {Record<string, string>} tileFamily 牌面类别标识。
+ * @property {string[]} defaultPlayerIds 默认座位玩家标识。
+ * @property {string} replayDeal 回放发牌操作标识。
+ */
+
+/**
+ * @typedef {object} MahjongRulesFile
+ * @property {MahjongConfigConstants} constants 与客户端、服务端共用的标识和默认值。
+ * @property {Record<string, MahjongVariantDefinition & MahjongRuleOverrides>} variants 每种玩法的规则和可选展示元数据；默认玩法填全，其余玩法按字段继承。
+ * @property {{robotGender: MahjongVoiceGender, humanGender: MahjongVoiceGender}} voiceDefaults 机器人声线及真人资料缺失时的默认声线。
+ * @property {Record<string, string>} fanNames 番型 ID 对应的中文名称。
  */
 
 export {};

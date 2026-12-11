@@ -1,4 +1,7 @@
-import { MAHJONG_FAN_NAMES, MahjongHandKind as HandKind, MahjongPhase as Phase } from "../../../common/games/mahjong/index.js";
+import {
+  MAHJONG_FAN_NAMES, MahjongAction as Action, MahjongHandKind as HandKind, MahjongPhase as Phase,
+  MahjongSpecialMeld as Meld,
+} from "../../../common/games/mahjong/index.js";
 import {
   MAHJONG_REQUEST as Request, MAHJONG_ROOM_PHASE as RoomPhase,
 } from "../../../common/games/mahjong/mahjong_online_protocol.js";
@@ -11,7 +14,9 @@ import { initializeMahjongLayout } from "./mahjong_layout.js";
 import { MahjongOnline } from "./mahjong_online.js";
 import { MahjongSession } from "./mahjong_session.js";
 import { MahjongSettings, variantLabel } from "./mahjong_settings.js";
-import { MahjongView, WINDS, formatScore, tileElement, winLabel } from "./mahjong_view.js";
+import {
+  getScoredKongRecords, MahjongView, WINDS, formatScore, tileElement, winLabel,
+} from "./mahjong_view.js";
 
 const MAX_REPLAY_BYTES = 8 * 1024 * 1024;
 const LOCAL_BOTS = [1, 2, 3];
@@ -27,6 +32,10 @@ const HAND_KIND_LABELS = {
   [HandKind.Standard]: "四副一对",
   [HandKind.SevenPairs]: "七对",
   [HandKind.ThirteenOrphans]: "十三幺",
+};
+const KONG_LABELS = {
+  [Action.ExposedKong]: "明杠", [Action.ConcealedKong]: "暗杠", [Action.AddedKong]: "补杠",
+  [Meld.HonorBank]: "亮字",
 };
 const byId = id => document.getElementById(id);
 const historyDialog = byId("mj-history");
@@ -468,6 +477,8 @@ function renderHistory(mode, snapshot, names) {
     const scores = document.createElement("p");
     scores.textContent = result.scores.map((score, seat) => `${WINDS[seat]} ${formatScore(score, true)}`).join("　");
     entry.append(header, scores, ...result.wins.map(win => renderHistoryWinner(win, roundNames[win.seat], wildTile)));
+    const kongHistory = renderHistoryKongs(result.kongRecords, roundNames, wildTile);
+    if (kongHistory) entry.append(kongHistory);
     return entry;
   });
   if (!nodes.length) {
@@ -477,6 +488,45 @@ function renderHistory(mode, snapshot, names) {
     nodes.push(note);
   }
   box.replaceChildren(...nodes);
+}
+
+/** 仅展示有玩家实际获分的杠，并注明获分玩家及每笔杠的分值。 */
+function renderHistoryKongs(records, names, wildTile) {
+  const scoredRecords = getScoredKongRecords(records ?? []);
+  if (!scoredRecords.length) return null;
+  const section = document.createElement("section");
+  section.className = "mj-history-kongs";
+  const title = document.createElement("strong");
+  title.textContent = "杠分记录";
+  const gains = WINDS.map((_, seat) => ({
+    seat,
+    score: scoredRecords.reduce((sum, record) => sum + Math.max(record.scores[seat], 0), 0),
+  })).filter(({ score }) => score > 0);
+  const summary = document.createElement("p");
+  summary.className = "mj-history-kong-summary";
+  summary.textContent = `获分玩家：${gains.map(({ seat, score }) =>
+    `${names[seat] ?? `${WINDS[seat]}位`} +${formatScore(score)}`).join("、")}`;
+  const list = document.createElement("ul");
+  list.className = "mj-history-kong-list";
+  for (const record of scoredRecords) {
+    const item = document.createElement("li");
+    item.className = "mj-history-kong";
+    const name = names[record.seat] ?? `${WINDS[record.seat]}位`;
+    const label = KONG_LABELS[record.type] ?? "杠牌";
+    const heading = document.createElement("strong");
+    heading.textContent = `${name} · ${label}`;
+    const tiles = document.createElement("span");
+    tiles.className = "mj-history-kong-tiles";
+    tiles.setAttribute("aria-label", "杠牌");
+    tiles.append(...record.tiles.map(tile => tileElement(tile, wildTile)));
+    const transfers = document.createElement("small");
+    transfers.textContent = record.scores.map((score, seat) => score === 0
+      ? null : `${names[seat] ?? `${WINDS[seat]}位`} ${formatScore(score, true)}`).filter(Boolean).join(" · ");
+    item.append(heading, tiles, transfers);
+    list.append(item);
+  }
+  section.append(title, summary, list);
+  return section;
 }
 
 /** 用实体牌展示赢家的手牌和鸣牌，并列出采用的牌型和正番。 */

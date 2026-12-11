@@ -555,6 +555,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-hand > .mj-meld { align-self: flex-end; opacity: .56; pointer-events: none; }
 .mj-hand[data-revealed] > .mj-meld { opacity: 1; }
 .mj-hand > .mj-meld:last-of-type { margin-right: clamp(7px, 1cqw, 12px); }
+.mj-landscape-hud { display: none; }
 .mj-tile {
   display: inline-block;
   flex: none;
@@ -567,6 +568,30 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 .mj-tile img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .mj-tile[data-back] { background-image: url("../image/mahjong/back.png"); }
+.mj-tile[data-wild] {
+  z-index: 1;
+  outline: 2px solid #fff0a8;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px #b85b18, 0 0 12px 4px #ffd34b;
+}
+.mj-tile[data-wild]::before {
+  position: absolute;
+  z-index: 2;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: clamp(12px, 30%, 18px);
+  aspect-ratio: 1;
+  border: 1px solid #fff4ce;
+  border-radius: 50%;
+  color: #381705;
+  background: linear-gradient(145deg, #fff2a3, #ffbf30 62%, #db6c17);
+  box-shadow: 0 0 0 1px #63300e, 0 1px 4px #000c;
+  content: "宝";
+  font: 800 clamp(7px, 1.2cqw, 10px)/1 "Microsoft YaHei UI", sans-serif;
+  pointer-events: none;
+}
 .mj-tile[data-wild]::after { position: absolute; right: 7%; bottom: 7%; width: 19%; aspect-ratio: 1; border: 1px solid #fff3ce; border-radius: 50%; background: #bf7a1e; content: ""; }
 .mj-river-cell[data-latest] { z-index: 1; }
 .mj-river-win {
@@ -669,6 +694,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-history-win-tiles { display: flex; flex-wrap: wrap; gap: 5px; }
 .mj-history-win-group { display: inline-flex; gap: 0; }
 .mj-history-win-fans { display: flex; flex-wrap: wrap; gap: 2px 9px; margin: 0; padding: 0; list-style: none; color: var(--mj-gold); }
+.mj-history-kongs { display: grid; gap: 4px; margin-top: 8px; padding: 7px; border: 1px solid var(--mj-line); border-radius: 7px; background: var(--mj-well); }
+.mj-history-kongs > strong, .mj-history-kong-summary { color: var(--mj-gold); }
+.mj-history-kong-summary { margin: 0; }
+.mj-history-kong-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.mj-history-kong { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 4px; border-radius: 5px; background: #141c18; }
+.mj-history-kong-tiles { --tile: 18px; display: inline-flex; gap: 1px; }
+.mj-history-kong > small { grid-column: 1 / -1; color: var(--mj-muted); }
 .mj-rule-dialog-content { display: grid; gap: 3px; padding: 10px 14px 15px; }
 .mj-rule-dialog-content h3 { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mj-line); color: var(--mj-gold); font-size: 12px; }
 .mj-rule-dialog .mj-field { padding: 3px 7px; border-radius: 5px; background: var(--mj-well); }
@@ -840,7 +872,7 @@ body:has(.mj-page[data-landscape]) > .site-topbar,
 @media (pointer: coarse) {
   .mj-swap-tiles { --tile: 27px; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
 }
-.mj-page[data-landscape] :is(.mj-mini-scores, .mj-mini-state) {
+.mj-page[data-landscape] :is(.mj-landscape-hud, .mj-mini-state) {
   display: grid;
   position: absolute;
   z-index: 3;
@@ -850,7 +882,30 @@ body:has(.mj-page[data-landscape]) > .site-topbar,
   font-size: clamp(9px, 3.4cqh, 13px);
   font-variant-numeric: tabular-nums;
 }
-.mj-page[data-landscape] .mj-mini-scores { top: 5.3%; left: 1%; grid-template-columns: repeat(2, auto); }
+.mj-page[data-landscape] .mj-landscape-hud { top: 5.3%; left: 1%; display: flex; align-items: flex-start; gap: clamp(5px, 1.2cqw, 10px); }
+.mj-page[data-landscape] .mj-mini-scores {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 2px 7px;
+  margin: 0;
+}
+.mj-wild-info {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px;
+  border: 1px solid #ffdc79;
+  border-radius: 6px;
+  color: #fff1bd;
+  background: linear-gradient(145deg, #4a3215ed, #211e18ed);
+  box-shadow: 0 0 0 1px #754b20, 0 2px 8px #0009;
+  font-weight: 750;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.mj-wild-tile { --tile: clamp(20px, 7cqh, 30px); display: inline-flex; align-items: center; }
 .mj-mini-scores div { display: flex; gap: 3px; }
 .mj-mini-scores dt { color: var(--mj-gold); }
 .mj-mini-scores dd { margin: 0; }

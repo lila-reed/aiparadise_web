@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scoreWin, settleKong, settleWins } from '../../resources/scripts/common/games/mahjong/mahjong_score.js';
+import { MahjongAction, MahjongSpecialMeld } from '../../resources/scripts/common/games/mahjong/mahjong_constants.js';
 import { createMahjongRules } from '../../resources/scripts/common/games/mahjong/mahjong_rules.js';
 
 const rules = createMahjongRules('basic');
@@ -135,6 +136,21 @@ test('settles all-player and source-only kong payments, including dealer doublin
     kongPayments: { concealedKong: { amount: 1, payer: 'all', dealerDouble: true } },
   })), [-2, -1, 4, -1]);
   assert.equal(settleKong(2, 'exposedKong', null, 0, kongRules).reduce((a, b) => a + b, 0), 0);
+});
+
+test('亮字杠使用独立分值，普通明杠仍按原配置结算', () => {
+  const datongRules = createMahjongRules('datong');
+  assert.deepEqual(settleKong(0, MahjongSpecialMeld.HonorBank, null, 0, datongRules), [0, 0, 0, 0]);
+  assert.deepEqual(settleKong(0, MahjongAction.ExposedKong, null, 0, datongRules), [6, -2, -2, -2]);
+});
+
+test('胡牌得失分应用基础倍率但杠分保持原值', () => {
+  const scaledRules = createMahjongRules('datong', { baseScoreMultiplier: 3 });
+  const winScores = settleWins([{ seat: 3, fromSeat: 0, fan: 1 }], 0, 0, scaledRules);
+  const kongScores = settleKong(0, MahjongAction.ExposedKong, null, 0, scaledRules);
+  assert.deepEqual(winScores, [-3, 0, 0, 3]);
+  assert.deepEqual(kongScores, [6, -2, -2, -2]);
+  assert.equal(winScores.reduce((sum, score) => sum + score, 0), 0);
 });
 
 test('对倒需要两个口都能补刻，全胡需要一门九口齐全', () => {

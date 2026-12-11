@@ -12,7 +12,7 @@
     <script type="module" src="../scripts/browser/games/poker/poker_page.js"></script>
   </head>
   <body>
-    <header id="user-bar-host" class="site-topbar" data-page-name="扑克牌室"></header>
+    <header id="user-bar-host" class="site-topbar" data-page-name="扑克牌室" data-share-page></header>
     <main class="poker-page" hidden>
       <header class="page-heading">
         <h1>扑克牌室</h1>
@@ -113,7 +113,11 @@
                 <time id="poker-local-time" title="本地时间"></time>
                 <span id="poker-network-status" role="status"></span>
               </div>
-              <button id="toggle-landscape" class="button landscape-button" type="button" aria-pressed="false">横屏模式</button>
+              <div class="landscape-view-actions">
+                <button id="landscape-share" class="button" type="button" hidden>分享</button>
+                <button id="toggle-landscape" class="button landscape-button" type="button" aria-pressed="false">横屏模式</button>
+                <span id="landscape-share-status" class="page-share-status" role="status"></span>
+              </div>
             </header>
             <p id="poker-error" class="game-error board-error" role="alert" hidden></p>
             <p id="table-turn" class="table-turn compact-only" role="status"><span id="table-turn-state"></span><span id="table-turn-caption"></span></p>

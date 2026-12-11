@@ -1,6 +1,7 @@
 import { HTTP_METHOD, HTTP_STATUS, JSON_MEDIA_TYPE } from '../common/agent_lab_protocol.js';
 import { LLM_CHAT_API, LLM_CHAT_LIMITS } from '../common/llm_chat_protocol.js';
 import { renderUserBar } from './auth/user-bar.js';
+import { copyText } from './clipboard.js';
 
 const get = (id) => document.getElementById(id);
 const view = {
@@ -384,24 +385,10 @@ function forkChat(message) {
 /** 复制完整的消息正文，兼容没有异步剪贴板接口的 HTTP 页面。 */
 async function copyMessage(content) {
   try {
-    await navigator.clipboard.writeText(content);
+    await copyText(content);
   } catch {
-    const previousFocus = document.activeElement;
-    const buffer = document.createElement('textarea');
-    buffer.value = content;
-    buffer.readOnly = true;
-    buffer.style.cssText = 'position: fixed; inset: 0 auto auto 0; opacity: 0; pointer-events: none;';
-    document.body.append(buffer);
-    try {
-      buffer.select();
-      if (!document.execCommand('copy')) throw new Error('Copy failed');
-    } catch {
-      notice('无法复制文本，请选中消息后手动复制。', true);
-      return;
-    } finally {
-      buffer.remove();
-      previousFocus?.focus({ preventScroll: true });
-    }
+    notice('无法复制文本，请选中消息后手动复制。', true);
+    return;
   }
   notice('已复制消息文本。');
 }

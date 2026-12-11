@@ -10,6 +10,10 @@
 .profile-card #profile-logout { margin-top: 0; }
 .user-list-avatar,.view-profile-avatar { width: 48px; height: 48px; border-radius: 50%; background: #eaf2e9; object-fit: cover; }
 .user-profile-link { display: inline-block; margin-right: 10px; color: #34764b; font-weight: 700; white-space: nowrap; }
+.user-role-editor { display: flex; align-items: center; gap: 8px; }
+.user-role-editor select { min-height: 34px; padding: 4px 8px; border: 1px solid #cbd8ca; border-radius: 7px; color: inherit; background: #fff; font: inherit; }
+.user-role-editor .user-action-button { margin-right: 0; white-space: nowrap; }
+.user-role-editor .user-action-button:disabled,.manager-login-card button:disabled,.profile-card button:disabled { opacity: .65; cursor: default; }
 .readonly-profile-card { display: grid; gap: 14px; }
 .view-profile-avatar { width: 112px; height: 112px; }
 .readonly-profile { display: grid; grid-template-columns: 120px 1fr; gap: 12px; margin: 8px 0; }

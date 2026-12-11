@@ -99,7 +99,10 @@ body {
 }
 
 .login-form input:focus-visible,
-.auth-button:focus-visible {
+.auth-button:focus-visible,
+.auth-secondary-button:focus-visible,
+.profile-back:focus-visible,
+.profile-tabs button:focus-visible {
   outline: 3px solid #e8b95c;
   outline-offset: 2px;
 }
@@ -127,11 +130,110 @@ body {
   opacity: 0.72;
 }
 
+.auth-secondary-button {
+  display: grid;
+  min-height: 44px;
+  margin-top: 12px;
+  place-items: center;
+  border: 1px solid var(--auth-border);
+  border-radius: 8px;
+  color: var(--auth-green-dark);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.auth-secondary-button:hover {
+  background: #f0f4ee;
+}
+
+.auth-status {
+  margin: 2px 0 0;
+  color: var(--auth-green-dark);
+  font-size: 0.9rem;
+}
+
 .form-message {
   min-height: 1.4em;
   margin: 2px 0 0;
   color: #a23d32;
   font-size: 0.9rem;
+}
+
+.password-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #754715;
+  background: #fff2d8;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.password-warning:empty {
+  position: absolute;
+  padding: 0;
+}
+
+.profile-back {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--auth-green-dark);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.profile-back:hover {
+  background: #edf3eb;
+}
+
+.profile-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+  background: #edf3eb;
+}
+
+.profile-tabs button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--auth-green-dark);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.profile-tabs button[aria-selected="true"] {
+  color: #fff;
+  background: var(--auth-green-dark);
+}
+
+.profile-card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.profile-delete-form {
+  padding-top: 16px;
+  border-top: 1px solid var(--auth-border);
+}
+
+.profile-feedback {
+  margin: 0;
+  color: var(--auth-green-dark);
+  font-size: 0.9rem;
+}
+
+.profile-feedback.is-error {
+  color: #a23d32;
 }
 
 .auth-check-card {

@@ -103,9 +103,10 @@ export function getPokerRandomIndex(count, random = Math.random) {
 
 /**
  * 使用 Fisher–Yates 算法返回洗过的牌组副本。
- * @param {readonly string[]} deck 原牌组。
+ * @template Tile
+ * @param {readonly Tile[]} deck 原牌组。
  * @param {() => number} [random=Math.random] 返回 [0, 1) 内数值的随机源。
- * @returns {string[]} 洗牌后的独立牌组。
+ * @returns {Tile[]} 洗牌后的独立牌组。
  */
 export function shufflePokerDeck(deck, random = Math.random) {
   const shuffled = [...deck];

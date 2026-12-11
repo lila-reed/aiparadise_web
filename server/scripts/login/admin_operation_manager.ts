@@ -25,6 +25,7 @@ class AdminOperationManager {
     logManager.warn(LOG_SOURCE_FILE, '管理员已发起数据库重置');
     try {
       this.sqliteManager.resetDatabase();
+      this.loginManager.ensureConfiguredSuperAdministrators();
       return this.loginManager.createAdminOperationResponse({ success: true });
     } catch (error) {
       logManager.error(LOG_SOURCE_FILE, '管理员重置数据库失败', { error });

@@ -131,8 +131,9 @@ export class PokerGameRuntime {
 
   /**
    * 洗牌并提交使用自定义牌组的发牌操作。
-   * @param {readonly string[]} cards 完整的未洗牌组。
-   * @param {(deck: string[]) => Action} createAction 构造玩法的发牌操作。
+   * @template Tile
+   * @param {readonly Tile[]} cards 完整的未洗牌组。
+   * @param {(deck: Tile[]) => Action} createAction 构造玩法的发牌操作。
    */
   dealDeck(cards, createAction) {
     if (this.#isDealing) {

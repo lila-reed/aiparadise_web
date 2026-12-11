@@ -1,4 +1,5 @@
 import { HOME_PAGE_PATH, LOGIN_PAGE_PATH, verifyLogin } from './session.js';
+import { bindPageShare } from '../page_share.js';
 
 const USER_BAR_HOST_ID = 'user-bar-host';
 const DEFAULT_AVATAR_PATH = '/image/auth/head.png';
@@ -7,6 +8,18 @@ const BRAND_NAME = 'AI Paradise';
 const BRAND_MARK = '✦';
 const PROFILE_LINK_CLASS_NAME = 'profile-link';
 const NICKNAME_CLASS_NAME = 'user-greeting';
+/** 为启用分享的页面添加分享按钮与复制反馈。 */
+function appendShareButton(host) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'site-topbar-share';
+  button.textContent = '分享';
+  const status = document.createElement('span');
+  status.className = 'page-share-status';
+  status.setAttribute('role', 'status');
+  bindPageShare(button, status);
+  host.append(button, status);
+}
 
 /** 在页首建立品牌、当前页面名称和账户入口。 */
 function createTopbar(host) {
@@ -30,6 +43,7 @@ function createTopbar(host) {
   nickname.className = NICKNAME_CLASS_NAME;
   profileLink.append(avatar, nickname);
   host.replaceChildren(brand, page, profileLink);
+  if (host.hasAttribute('data-share-page')) appendShareButton(host);
   return profileLink;
 }
 

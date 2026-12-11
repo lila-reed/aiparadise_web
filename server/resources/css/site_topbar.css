@@ -14,7 +14,8 @@
   font-family: "Inter", "Microsoft YaHei UI", system-ui, sans-serif;
 }
 
-.site-topbar a:focus-visible {
+.site-topbar a:focus-visible,
+.site-topbar-share:focus-visible {
   outline: 2px solid var(--topbar-accent);
   outline-offset: 3px;
 }
@@ -79,6 +80,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.site-topbar-share {
+  flex: none;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--topbar-line);
+  border-radius: 8px;
+  color: var(--topbar-accent);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.site-topbar-share:hover {
+  border-color: var(--topbar-accent);
+}
+
+.page-share-status {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 15px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: #fff;
+  background: #203733;
+  font-size: 13px;
+}
+
+.page-share-status:empty { padding: 0; }
 
 @media (max-width: 780px) {
   .site-topbar { height: 52px; gap: 10px; padding-inline: 15px; }

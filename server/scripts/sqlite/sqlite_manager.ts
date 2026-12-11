@@ -106,6 +106,7 @@ const CREATE_USERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
+    password_hash TEXT,
     role TEXT NOT NULL DEFAULT '${EUserRole.OrdinaryUser}',
     nickname TEXT NOT NULL,
     gender TEXT NOT NULL DEFAULT '女',
@@ -116,6 +117,7 @@ const CREATE_USERS_TABLE_SQL = `
 `;
 const CHECK_USER_COLUMNS_SQL = 'PRAGMA table_info(users)';
 const ADD_USER_ROLE_COLUMN_SQL = `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT '${EUserRole.OrdinaryUser}'`;
+const ADD_USER_PASSWORD_HASH_COLUMN_SQL = 'ALTER TABLE users ADD COLUMN password_hash TEXT';
 const ADD_USER_NICKNAME_COLUMN_SQL = "ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''";
 const ADD_USER_GENDER_COLUMN_SQL = "ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT '女'";
 const ADD_USER_BIO_COLUMN_SQL = "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''";
@@ -142,13 +144,22 @@ const CREATE_USER_SQL = `
   INSERT INTO users (username, role, nickname, gender, bio, avatar_path, ai_base_id) VALUES (?, ?, ?, ?, '', ?, ?)
   RETURNING ${USER_FIELDS}
 `;
-const PROMOTE_USER_SQL = 'UPDATE users SET role = ? WHERE id = ?';
+const FIND_USER_PASSWORD_HASH_SQL = 'SELECT password_hash FROM users WHERE id = ?';
+const CREATE_USER_WITH_PASSWORD_SQL = `
+  INSERT INTO users (username, password_hash, role, nickname, gender, bio, avatar_path, ai_base_id)
+  VALUES (?, ?, ?, ?, ?, '', NULL, NULL)
+  ON CONFLICT(username) DO NOTHING
+  RETURNING ${USER_FIELDS}
+`;
+const INITIALIZE_USER_PASSWORD_SQL = "UPDATE users SET password_hash = ? WHERE id = ? AND (password_hash IS NULL OR password_hash = '')";
+const UPDATE_USER_PASSWORD_SQL = 'UPDATE users SET password_hash = ? WHERE id = ?';
+const UPDATE_USER_ROLE_SQL = 'UPDATE users SET role = ? WHERE id = ?';
+const DELETE_OTHER_USER_SESSIONS_SQL = 'DELETE FROM login_sessions WHERE user_id = ? AND id <> ?';
 const UPDATE_PROFILE_SQL = 'UPDATE users SET nickname = ?, gender = ?, bio = ? WHERE id = ?';
 const UPDATE_AVATAR_SQL = 'UPDATE users SET avatar_path = ? WHERE id = ?';
 const DELETE_USER_SESSIONS_SQL = 'DELETE FROM login_sessions WHERE user_id = ?';
 const DELETE_USER_SQL = 'DELETE FROM users WHERE id = ?';
 const DELETE_ALL_SESSIONS_SQL = 'DELETE FROM login_sessions';
-const REASSIGN_SESSION_SQL = 'UPDATE login_sessions SET user_id = ? WHERE id = ?';
 const DROP_SESSIONS_TABLE_SQL = 'DROP TABLE IF EXISTS login_sessions';
 const DROP_USERS_TABLE_SQL = 'DROP TABLE IF EXISTS users';
 const CREATE_SESSION_SQL = 'INSERT INTO login_sessions (id, user_id, last_access_at) VALUES (?, ?, CURRENT_TIMESTAMP)';
@@ -244,6 +255,7 @@ class SqliteManager {
     if (!columns.some((column) => column.name === 'role')) {
       this.database.exec(ADD_USER_ROLE_COLUMN_SQL);
     }
+    if (!columns.some((column) => column.name === 'password_hash')) this.database.exec(ADD_USER_PASSWORD_HASH_COLUMN_SQL);
     if (!columns.some((column) => column.name === 'nickname')) {
       this.database.exec(ADD_USER_NICKNAME_COLUMN_SQL);
       this.database.exec(BACKFILL_USER_NICKNAME_SQL);
@@ -284,6 +296,61 @@ class SqliteManager {
     return this.database.prepare(FIND_USER_BY_ID_SQL).get(userId) as UserRow | undefined;
   }
 
+  /** 按用户编号读取密码哈希；用户不存在时返回 undefined，未设置时返回 null。 */
+  public findUserPasswordHash(userId: number): string | null | undefined {
+    const row = this.database.prepare(FIND_USER_PASSWORD_HASH_SQL).get(userId) as { password_hash: string | null } | undefined;
+    return row?.password_hash;
+  }
+
+  /** 创建带密码哈希的普通资料用户；登录名冲突时返回 undefined。 */
+  public createUserWithPassword(username: string, role: EUserRole, passwordHash: string): UserRow | undefined {
+    return this.database.prepare(CREATE_USER_WITH_PASSWORD_SQL).get(
+      username, passwordHash, role, username, DEFAULT_USER_GENDER,
+    ) as UserRow | undefined;
+  }
+
+  /** 仅为尚未设置密码的用户初始化密码哈希，不改变会话。 */
+  public initializeUserPassword(userId: number, passwordHash: string): void {
+    this.database.prepare(INITIALIZE_USER_PASSWORD_SQL).run(passwordHash, userId);
+  }
+
+  /** 原子更新密码并撤销其他会话；用户不存在时返回 false。 */
+  public updateUserPassword(userId: number, passwordHash: string, keepSessionId?: string): boolean {
+    this.database.exec('BEGIN');
+    try {
+      const { changes } = this.database.prepare(UPDATE_USER_PASSWORD_SQL).run(passwordHash, userId);
+      if (changes === 0) {
+        this.database.exec('COMMIT');
+        return false;
+      }
+      if (keepSessionId === undefined) this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+      else this.database.prepare(DELETE_OTHER_USER_SESSIONS_SQL).run(userId, keepSessionId);
+      this.database.exec('COMMIT');
+      return true;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** 更新用户身份；AI Agent 和 Bot 账户会撤销现有登录会话。 */
+  public updateUserRole(userId: number, role: EUserRole): boolean {
+    this.database.exec('BEGIN');
+    try {
+      const { changes } = this.database.prepare(UPDATE_USER_ROLE_SQL).run(role, userId);
+      if (changes === 0) {
+        this.database.exec('COMMIT');
+        return false;
+      }
+      if (role === EUserRole.AIAgent || role === EUserRole.Bot) this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
+      this.database.exec('COMMIT');
+      return true;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** 更新用户可编辑的个人资料。 */
   public updateUserProfile(userId: number, nickname: string, gender: string, bio: string): void {
     this.database.prepare(UPDATE_PROFILE_SQL).run(nickname, gender, bio, userId);
@@ -311,15 +378,19 @@ class SqliteManager {
     return this.database.prepare(LIST_USERS_SQL).all() as UserRow[];
   }
 
-  /** 将用户提升为超级管理员。 */
-  public promoteUser(userId: number): void {
-    this.database.prepare(PROMOTE_USER_SQL).run(EUserRole.SuperAdministrator, userId);
-  }
-
   /** 删除用户及其全部会话。 */
   public deleteUser(userId: number): void {
-    const { changes: removedSessionCount } = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
-    const { changes: removedUserCount } = this.database.prepare(DELETE_USER_SQL).run(userId);
+    this.database.exec('BEGIN');
+    let removedSessionCount = 0;
+    let removedUserCount = 0;
+    try {
+      removedSessionCount = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId).changes;
+      removedUserCount = this.database.prepare(DELETE_USER_SQL).run(userId).changes;
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
     getLogManager().info(LOG_SOURCE_FILE, '用户删除操作已完成', { userId, removedUserCount, removedSessionCount });
   }
 
@@ -327,11 +398,6 @@ class SqliteManager {
   public clearUserSessions(userId: number): void {
     const { changes: removedSessionCount } = this.database.prepare(DELETE_USER_SESSIONS_SQL).run(userId);
     getLogManager().info(LOG_SOURCE_FILE, '用户会话清理操作已完成', { userId, removedSessionCount });
-  }
-
-  /** 将现有 Token 转移给指定用户。 */
-  public reassignLoginSession(sessionId: string, userId: number): void {
-    this.database.prepare(REASSIGN_SESSION_SQL).run(userId, sessionId);
   }
 
   /** 清空并重新创建登录和用户数据表。 */

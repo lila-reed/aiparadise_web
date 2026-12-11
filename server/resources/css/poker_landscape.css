@@ -105,7 +105,13 @@ body:has(.poker-page[data-landscape]) > .site-topbar,
   gap: 4px;
 }
 [data-landscape] #poker-board .board-heading .button { min-height: 40px; padding-inline: 7px; }
-[data-landscape] #poker-board .landscape-button { grid-area: exit; }
+[data-landscape] #poker-board .landscape-view-actions {
+  position: relative;
+  grid-area: exit;
+  gap: 4px;
+  white-space: nowrap;
+}
+.landscape-view-actions .page-share-status { inset-inline-end: 0; z-index: 1; }
 [data-landscape] #poker-board .landscape-device-status {
   display: grid;
   grid-area: device;

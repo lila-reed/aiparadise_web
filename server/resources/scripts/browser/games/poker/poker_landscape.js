@@ -1,87 +1,8 @@
-const CLOCK_REFRESH_MS = 1000;
+import { bindPageShare } from '../../page_share.js';
+import { initializeGameDeviceStatus } from '../game_device_status.js';
+
 const BOARD_FIT_STEPS = 6;
 const BOARD_UI_MIN_SCALE = 0.6;
-const FULL_BATTERY_PERCENT = 100;
-const HIGH_BATTERY_PERCENT = 75;
-const MEDIUM_BATTERY_PERCENT = 35;
-const BATTERY_ICONS = new URL("../../../../image/common/battery_status.svg", import.meta.url);
-
-/** 充电中优先显示闪电图标，其余状态按剩余百分比划分。 */
-function batteryIcon(percent, charging) {
-  if (charging) return "charging";
-  if (percent === FULL_BATTERY_PERCENT) return "full";
-  if (percent >= HIGH_BATTERY_PERCENT) return "high";
-  if (percent >= MEDIUM_BATTERY_PERCENT) return "medium";
-  return percent > 0 ? "low" : "empty";
-}
-
-/** 监听系统电量与浏览器网络状态，并只在横屏时刷新本地时钟。 */
-function initializeDeviceStatus() {
-  const batteryStatus = document.getElementById("poker-battery-status");
-  const batteryValue = document.getElementById("poker-battery-value");
-  const batteryGraphic = batteryStatus.querySelector("svg");
-  const batterySymbol = batteryGraphic.querySelector("use");
-  const clock = document.getElementById("poker-local-time");
-  const networkStatus = document.getElementById("poker-network-status");
-  const clockFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  let timer;
-
-  /** 按浏览器报告的在线状态更新标签。 */
-  function updateNetwork() {
-    const online = navigator.onLine;
-    networkStatus.textContent = online ? "在线" : "离线";
-    networkStatus.toggleAttribute("data-offline", !online);
-  }
-
-  /** 以设备时区显示当前时间。 */
-  function updateClock() {
-    const time = clockFormat.format(new Date());
-    if (clock.dateTime === time) return;
-    clock.dateTime = time;
-    clock.textContent = time;
-  }
-
-  /** 电量接口被拒绝或不可用时提供明确状态。 */
-  async function watchBattery() {
-    try {
-      const battery = await navigator.getBattery?.();
-      if (battery) {
-        /** 同步当前电量和充电状态。 */
-        function updateBattery() {
-          const percent = Math.round(battery.level * FULL_BATTERY_PERCENT);
-          const charging = battery.charging && battery.level < 1;
-          const label = charging ? "充电中" : battery.charging ? "已充满" : "未充电";
-          batterySymbol.setAttribute("href", `${BATTERY_ICONS.href}#${batteryIcon(percent, charging)}`);
-          batteryGraphic.removeAttribute("hidden");
-          batteryValue.textContent = `${percent}%`;
-          batteryStatus.setAttribute("aria-label", `电量 ${percent}%，${label}`);
-          batteryStatus.title = batteryStatus.getAttribute("aria-label");
-        }
-        battery.addEventListener("levelchange", updateBattery);
-        battery.addEventListener("chargingchange", updateBattery);
-        updateBattery();
-        return;
-      }
-    } catch {
-      // 浏览器可能限制页面读取电量。
-    }
-    batteryValue.textContent = "电量不可用";
-    batteryStatus.setAttribute("aria-label", batteryValue.textContent);
-  }
-
-  window.addEventListener("online", updateNetwork);
-  window.addEventListener("offline", updateNetwork);
-  updateNetwork();
-  void watchBattery();
-  return (visible) => {
-    clearInterval(timer);
-    if (visible) {
-      updateClock();
-      timer = setInterval(updateClock, CLOCK_REFRESH_MS);
-    }
-  };
-}
-
 /** 手牌或操作区占用高度变化时，调整牌桌信息和出牌区布局。 */
 function initializeBoardFit(page) {
   const viewport = page.querySelector(".board-play-area");
@@ -151,10 +72,13 @@ function initializeBoardFit(page) {
  */
 export function initializePokerLandscape(updateGamePanels) {
   const button = document.getElementById("toggle-landscape");
+  const shareButton = document.getElementById("landscape-share");
+  const shareStatus = document.getElementById("landscape-share-status");
+  bindPageShare(shareButton, shareStatus);
   const page = button.closest("main");
   const touchDevice = matchMedia("(pointer: coarse)");
   const orientation = screen.orientation;
-  const updateDeviceClock = initializeDeviceStatus();
+  const updateDeviceClock = initializeGameDeviceStatus("poker");
   const fitBoard = initializeBoardFit(page);
   let requestingFullscreen = false;
   let ownsFullscreen = false;
@@ -167,6 +91,8 @@ export function initializePokerLandscape(updateGamePanels) {
     updateGamePanels?.();
     updateDeviceClock(enabled);
     fitBoard();
+    shareButton.hidden = !enabled;
+    if (!enabled) shareStatus.textContent = "";
     button.textContent = enabled ? "退出横屏" : "横屏模式";
     button.setAttribute("aria-pressed", String(enabled));
   }
@@ -217,7 +143,7 @@ export function initializePokerLandscape(updateGamePanels) {
     }
   });
   page.addEventListener("click", (event) => {
-    if (!event.isTrusted || button.contains(event.target) || event.target.closest("dialog")) return;
+    if (!event.isTrusted || button.contains(event.target) || shareButton.contains(event.target) || event.target.closest("dialog")) return;
     const keepPanel = !event.target.closest('button[type="submit"], [popovertargetaction]');
     const panel = keepPanel ? event.target.closest(":popover-open") : null;
     void requestLandscapeFullscreen(panel);

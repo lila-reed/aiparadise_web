@@ -1,6 +1,8 @@
 const VERIFY_ENDPOINT = '/api/login/verify';
 const LOGOUT_ENDPOINT = '/api/login/logout';
 const LOGIN_ENDPOINT = '/api/login';
+const REGISTER_ENDPOINT = '/api/register';
+const MANAGER_LOGIN_ENDPOINT = '/api/manager/login';
 const REPLAY_NICKNAMES_ENDPOINT = '/api/profile/replay-nicknames';
 const LOGIN_PAGE_PATH = '/html/login.html';
 const HOME_PAGE_PATH = '/index.html';
@@ -44,19 +46,34 @@ async function verifyLogin({ notifyExpired = true } = {}) {
   return response.json();
 }
 
-/** 使用用户名创建登录，并让浏览器保存服务器返回的 HttpOnly Cookie。 */
-async function login(username) {
-  const response = await fetch(LOGIN_ENDPOINT, {
+/** 提交身份凭据并读取接口返回的错误或结果。 */
+async function submitCredentials(endpoint, credentials, fallbackError) {
+  const response = await fetch(endpoint, {
     method: POST_METHOD,
     credentials: 'same-origin',
     headers: { 'Content-Type': JSON_CONTENT_TYPE },
-    body: JSON.stringify({ username }),
+    body: JSON.stringify(credentials),
   });
-  const result = await response.json();
+  const result = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(result.error || '登录失败，请稍后重试。');
+    throw new Error(result?.error || fallbackError);
   }
   return result;
+}
+
+/** 使用用户名和密码登录，并保存服务器返回的 HttpOnly Cookie。 */
+async function login(username, password) {
+  return submitCredentials(LOGIN_ENDPOINT, { username, password }, '登录失败，请稍后重试。');
+}
+
+/** 创建普通账户，随后可以在登录页登录。 */
+async function register(username, password, confirmPassword) {
+  return submitCredentials(REGISTER_ENDPOINT, { username, password, confirmPassword }, '注册失败，请稍后重试。');
+}
+
+/** 使用已有超级管理员账户登录管理界面。 */
+async function loginAsManager(username, password) {
+  return submitCredentials(MANAGER_LOGIN_ENDPOINT, { username, password }, '管理员登录失败，请稍后重试。');
 }
 
 /** 请求服务器撤销当前临时 ID，并删除浏览器登录 Cookie。 */
@@ -75,7 +92,9 @@ export {
   LOGIN_PAGE_PATH,
   SNAKE_PAGE_PATH,
   login,
+  loginAsManager,
   logout,
   lookupReplayNicknames,
+  register,
   verifyLogin,
 };

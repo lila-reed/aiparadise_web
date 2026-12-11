@@ -8,15 +8,19 @@
 
 ### `POST /api/login`
 
-以用户名登录。用户不存在时会创建普通用户。登录时会清理该用户名下已经过期的 Token，再签发新的 Token，并通过 `Set-Cookie` 设置浏览器 Cookie。
+使用用户名和非空密码登录。用户名不存在时返回 HTTP 404，密码错误时返回 HTTP 403。旧的无密码普通用户和超级管理员首次使用 `aiparadise` 登录时，数据库会保存该密码的 MD5 摘要。登录成功后会清理该账户的过期 Token，再通过 `Set-Cookie` 签发新的 Cookie。
 
 请求体：
 
 ```json
-{"username":"alice"}
+{"username":"alice","password":"example-password"}
 ```
 
 成功响应包含 `userId` 和 `username`。Token 放在 HttpOnly Cookie 中，不会写入 JSON 响应体。
+
+### `POST /api/register`
+
+提交 `username`、`password` 和 `confirmPassword` 创建普通用户。密码不能为空，两次输入必须一致。注册成功后返回 `userId` 和 `username`，随后可通过登录接口获取会话。
 
 ### `POST /api/login/verify`
 
@@ -28,7 +32,9 @@
 
 ### `POST /api/manager/login`
 
-登录管理界面。请求体与普通登录相同。若请求携带有效 Token，则复用该 Token；没有 Token 或 Token 已过期时签发新 Token。指定用户名会被提升为超级管理员。
+使用已有的超级管理员账户登录管理界面。请求体与普通登录相同。认证成功后签发新 Token，并返回 `userId`、`username` 和 `role`。
+
+在 `server/config/auth.json` 的 `superAdministrators` 数组中配置初始管理员，每项包含 `username` 和 `password`。服务器启动时创建缺失的账户，已存在账户继续使用数据库中保存的身份和密码。
 
 ## 个人资料
 
@@ -52,6 +58,14 @@
 
 使用 `multipart/form-data` 上传头像，文件字段名为 `avatar`。支持 JPEG、PNG、WebP，上传请求总大小上限为 5 MB。服务端按用户名保存文件，更新数据库中的头像路径，并删除旧头像文件。
 
+### `PATCH /api/profile/password`
+
+提交 `currentPassword`、`newPassword` 和 `confirmPassword` 修改密码。成功后保留当前会话，撤销该账户的其他会话。
+
+### `DELETE /api/profile`
+
+提交 `password` 确认身份后删除当前账户、关联对话和任务记录以及全部会话。成功响应会清除浏览器 Cookie。
+
 ## 管理员 API
 
 除管理员登录外，下列接口均要求当前 Token 对应身份为超级管理员。身份不足时返回 HTTP 403；Token 过期或无效时返回 HTTP 401。
@@ -68,13 +82,21 @@
 
 删除指定用户及其全部登录 Token。
 
+### `PATCH /api/manager/users/{userId}/role`
+
+提交 `role` 修改任意用户的身份。可用值为 `super_administrator`、`ordinary_user`、`ai_agent`、`bot` 和 `other`。改为 `ai_agent` 或 `bot` 时撤销该用户的全部会话。
+
+### `POST /api/manager/users/{userId}/reset-password`
+
+将指定用户的密码重置为 `aiparadise` 并撤销该用户的全部会话。
+
 ### `POST /api/manager/users/{userId}/clear-tokens`
 
 撤销指定用户的全部 Token，但保留用户资料。
 
 ### `POST /api/manager/reset-database`
 
-清空并重新初始化用户和登录会话数据库。此操作会移除所有用户及 Token。
+清空并重新初始化用户和登录会话数据库，随后按 `superAdministrators` 重新建立初始管理员。
 
 ### `POST /api/manager/shutdown`
 

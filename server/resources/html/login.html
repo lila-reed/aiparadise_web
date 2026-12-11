@@ -13,8 +13,7 @@
       <div class="login-brand" aria-hidden="true">A</div>
       <p class="login-eyebrow">AI PARADISE</p>
       <h1>欢迎回来</h1>
-      <p class="login-description">输入用户名，继续你的游戏。</p>
-      <form id="login-form" class="login-form">
+      <form id="login-form" class="login-form" method="post">
         <label for="username">用户名</label>
         <input
           id="username"
@@ -26,9 +25,13 @@
           required
           autofocus
         >
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button id="login-submit" class="auth-button" type="submit">登录</button>
+        <p id="login-status" class="auth-status" role="status" hidden></p>
         <p id="login-message" class="form-message" role="alert" aria-live="polite"></p>
       </form>
+      <a class="auth-secondary-button" href="register.html">注册账户</a>
     </main>
   </body>
 </html>

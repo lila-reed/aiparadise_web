@@ -31,7 +31,7 @@ const HTTP_HEADER_LOCATION = 'Location';
 const HTTP_HEADER_SET_COOKIE = 'Set-Cookie';
 const HTTP_HEADER_ACCEPT = 'accept';
 const NO_STORE_CACHE_CONTROL = 'no-store';
-const NO_STORE_EXTENSIONS = new Set(['.js', '.css']);
+const NO_STORE_EXTENSIONS = new Set(['.js', '.css', '.html', '.htm']);
 
 const FILE_SYSTEM_ERROR_NOT_FOUND = 'ENOENT';
 const FILE_SYSTEM_ERROR_NOT_DIRECTORY = 'ENOTDIR';
@@ -307,6 +307,29 @@ async function startServer(startup) {
 
   startup.stage = HTTP_LISTEN_STAGE;
   startup.details = { host: HTTP_LISTEN_HOST, port };
+  const loginManager = getLoginManager();
+  const authPagePaths = new Set([authConfig.loginPagePath, authConfig.registerPagePath, authConfig.managerLoginPagePath]);
+  const authPostHandlers = {
+    [authConfig.loginPath]: (request) => loginManager.handleLoginRequest(request),
+    [authConfig.registerPath]: (request) => loginManager.handleRegisterRequest(request),
+    [authConfig.verifyPath]: (request) => loginManager.handleVerifyRequest(request),
+    [authConfig.logoutPath]: (request) => loginManager.handleLogoutRequest(request),
+    [authConfig.replayNicknamesPath]: (request) => loginManager.handleReplayNicknamesRequest(request),
+    [authConfig.managerLoginPath]: (request) => loginManager.handleManagerLoginRequest(request),
+  };
+  const profileHandlers = {
+    [authConfig.profilePath]: {
+      [HTTP_METHOD_GET]: (request) => loginManager.handleGetProfileRequest(request),
+      [HTTP_METHOD_PATCH]: (request) => loginManager.handleUpdateProfileRequest(request),
+      [authConfig.deleteMethod]: (request) => loginManager.handleDeleteAccountRequest(request),
+    },
+    [authConfig.avatarPath]: { [authConfig.requestMethod]: (request) => loginManager.handleAvatarUploadRequest(request) },
+    [authConfig.profilePasswordPath]: { [HTTP_METHOD_PATCH]: (request) => loginManager.handleChangePasswordRequest(request) },
+  };
+  const managerUserActions = [authConfig.clearTokensAction, authConfig.viewUserProfileAction,
+    authConfig.userAvatarAction, authConfig.userRoleAction, authConfig.resetPasswordAction];
+  const managerUserPattern = new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${managerUserActions.join('|')}))?$`);
+
   /** 按已解析的路径分发 HTTP 请求。 */
   function handleRequest(request, response, requestUrl) {
     const requestPath = requestUrl.pathname;
@@ -330,41 +353,18 @@ async function startServer(startup) {
       return;
     }
 
-    if ([authConfig.loginPath, authConfig.verifyPath, authConfig.logoutPath, authConfig.replayNicknamesPath].includes(requestPath)) {
+    if (Object.hasOwn(authPostHandlers, requestPath)) {
       if (request.method !== authConfig.requestMethod) {
         response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
         return;
       }
-      Promise.resolve().then(() => {
-        if (requestPath === authConfig.loginPath) {
-          return getLoginManager().handleLoginRequest(request);
-        }
-        if (requestPath === authConfig.verifyPath) {
-          return getLoginManager().handleVerifyRequest(request);
-        }
-        if (requestPath === authConfig.replayNicknamesPath) {
-          return getLoginManager().handleReplayNicknamesRequest(request);
-        }
-        return getLoginManager().handleLogoutRequest(request);
-      }).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
+      Promise.resolve().then(() => authPostHandlers[requestPath](request)).then((loginResponse) => sendLoginResponse(response, loginResponse)).catch((error) => {
         logManager.error(LOG_SOURCE_FILE, '处理登录请求失败', { ...requestDetails, error });
         if (!response.headersSent) {
           response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
         } else {
           response.destroy(error);
         }
-      });
-      return;
-    }
-
-    if (requestPath === authConfig.managerLoginPath) {
-      if (request.method !== authConfig.requestMethod) {
-        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: authConfig.requestMethod }).end(mainConfig.methodNotAllowedError);
-        return;
-      }
-      getLoginManager().handleManagerLoginRequest(request).then((result) => sendLoginResponse(response, result)).catch((error) => {
-        logManager.error(LOG_SOURCE_FILE, '处理管理员登录请求失败', { ...requestDetails, error });
-        response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
       return;
     }
@@ -380,6 +380,7 @@ async function startServer(startup) {
         logManager.info(LOG_SOURCE_FILE, 'HTTP 服务器开始停机');
         pokerRooms.close();
         deductionRooms.close();
+        mahjongRooms.close();
         interactionRooms.close();
         server.close(bindLogRequestId((closeError) => {
           if (closeError) logManager.error(LOG_SOURCE_FILE, '关闭 HTTP 服务器失败', { error: closeError });
@@ -394,19 +395,13 @@ async function startServer(startup) {
       return;
     }
 
-    if (requestPath === authConfig.profilePath || requestPath === authConfig.avatarPath) {
-      let profileResponse;
-      if (requestPath === authConfig.avatarPath && request.method === authConfig.requestMethod) {
-        profileResponse = getLoginManager().handleAvatarUploadRequest(request);
-      } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_GET) {
-        profileResponse = getLoginManager().handleGetProfileRequest(request);
-      } else if (requestPath === authConfig.profilePath && request.method === HTTP_METHOD_PATCH) {
-        profileResponse = getLoginManager().handleUpdateProfileRequest(request);
-      } else {
-        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: 'GET, PATCH, POST' }).end(mainConfig.methodNotAllowedError);
+    if (Object.hasOwn(profileHandlers, requestPath)) {
+      const methods = profileHandlers[requestPath];
+      if (!Object.hasOwn(methods, request.method)) {
+        response.writeHead(mainConfig.methodNotAllowedStatusCode, { [HTTP_HEADER_ALLOW]: Object.keys(methods).join(', ') }).end(mainConfig.methodNotAllowedError);
         return;
       }
-      Promise.resolve(profileResponse).then((result) => sendLoginResponse(response, result)).catch((error) => {
+      Promise.resolve().then(() => methods[request.method](request)).then((result) => sendLoginResponse(response, result)).catch((error) => {
         logManager.error(LOG_SOURCE_FILE, '处理用户资料请求失败', { ...requestDetails, error });
         response.writeHead(mainConfig.serverErrorStatusCode).end(mainConfig.internalServerError);
       });
@@ -434,7 +429,7 @@ async function startServer(startup) {
         managerResponse = getAIUserManager().handleGetAIUserResourcesRequest(request, aiUserId, action);
       }
     }
-    const userPathMatch = requestPath.match(new RegExp(`^${authConfig.managerUsersPath}/(\\d+)(?:/(${authConfig.clearTokensAction}|${authConfig.viewUserProfileAction}|${authConfig.userAvatarAction}))?$`));
+    const userPathMatch = requestPath.match(managerUserPattern);
     if (managerResponse === undefined && requestPath === authConfig.managerUsersPath && request.method === HTTP_METHOD_GET) {
       managerResponse = getLoginManager().handleListUsersRequest(request);
     } else if (userPathMatch !== null && request.method === authConfig.deleteMethod && userPathMatch[2] === undefined) {
@@ -447,6 +442,10 @@ async function startServer(startup) {
       managerResponse = getLoginManager().handleUpdateUserProfileRequest(request, Number(userPathMatch[1]));
     } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] === authConfig.userAvatarAction) {
       managerResponse = getLoginManager().handleUploadUserAvatarRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === HTTP_METHOD_PATCH && userPathMatch[2] === authConfig.userRoleAction) {
+      managerResponse = getLoginManager().handleUpdateUserRoleRequest(request, Number(userPathMatch[1]));
+    } else if (userPathMatch !== null && request.method === authConfig.requestMethod && userPathMatch[2] === authConfig.resetPasswordAction) {
+      managerResponse = getLoginManager().handleResetUserPasswordRequest(request, Number(userPathMatch[1]));
     } else if (requestPath === authConfig.managerResetDatabasePath && request.method === authConfig.requestMethod) {
       managerResponse = getAdminOperationManager().handleResetDatabaseRequest(request);
     }
@@ -466,11 +465,11 @@ async function startServer(startup) {
     const requestedExtension = path.extname(requestPath).toLowerCase();
     const isResourceRequest = Object.hasOwn(mainConfig.contentTypes, requestedExtension) &&
       !mainConfig.pageFileExtensions.includes(requestedExtension);
-    const isLoginPageRequest = requestPath === authConfig.loginPagePath;
+    const isAuthPageRequest = authPagePaths.has(requestPath);
     const isManagerPageRequest = requestPath === authConfig.managerPagePath;
     const isPageRequest = mainConfig.pageFileExtensions.includes(requestedExtension) ||
       (requestedExtension === '' && request.headers[HTTP_HEADER_ACCEPT]?.includes('text/html'));
-    if (expiredResponse !== undefined && isPageRequest && !isLoginPageRequest) {
+    if (expiredResponse !== undefined && isPageRequest && !isAuthPageRequest) {
       response.writeHead(mainConfig.redirectStatusCode, {
         [HTTP_HEADER_LOCATION]: isManagerPageRequest
           ? authConfig.managerLoginExpiredPagePath
@@ -479,7 +478,7 @@ async function startServer(startup) {
       }).end();
       return;
     }
-    if (expiredResponse !== undefined && !isResourceRequest && !isLoginPageRequest) {
+    if (expiredResponse !== undefined && !isResourceRequest && !isAuthPageRequest) {
       sendLoginResponse(response, expiredResponse);
       return;
     }
@@ -526,12 +525,15 @@ async function startServer(startup) {
 
   const { PokerRooms } = require('./game/poker/poker_rooms.ts');
   const { DeductionRooms } = require('./game/deduction/deduction_rooms.ts');
+  const { MahjongRooms } = require('./game/mahjong/mahjong_rooms.ts');
   const { InteractionRooms } = require('./game/interaction/interaction_rooms.ts');
   const pokerRooms = new PokerRooms(server, { attachUpgrade: false });
   const deductionRooms = new DeductionRooms(server, { attachUpgrade: false });
+  const mahjongRooms = new MahjongRooms(server, { attachUpgrade: false });
   const interactionRooms = new InteractionRooms(server, { attachUpgrade: false });
   server.on('upgrade', (request, socket, head) => {
     if (pokerRooms.handleUpgrade(request, socket, head) || deductionRooms.handleUpgrade(request, socket, head)
+      || mahjongRooms.handleUpgrade(request, socket, head)
       || interactionRooms.handleUpgrade(request, socket, head)) {
       return;
     }

@@ -692,6 +692,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-history-entry p { margin: 3px 0; }
 .mj-river-settlement h3 { margin: 0; color: var(--mj-gold); font-size: 14px; }
 .mj-history-win { display: grid; gap: 4px; margin-block: 7px; }
+.mj-river-settlement .mj-history-win { margin-block: 12px; padding: 8px; border: 1px solid transparent; border-radius: 8px; }
+.mj-river-settlement .mj-river-winner { border-color: var(--mj-gold); background: var(--mj-well); }
 .mj-history-win-tiles { display: flex; flex-wrap: wrap; gap: 5px; }
 .mj-history-win-group { display: inline-flex; flex-wrap: wrap; gap: 0; }
 .mj-history-win-fans { display: flex; flex-wrap: wrap; gap: 2px 9px; margin: 0; padding: 0; list-style: none; color: var(--mj-gold); }

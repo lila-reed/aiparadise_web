@@ -505,22 +505,31 @@ function renderRoundRiver(snapshot, names) {
   settlement.className = "mj-history-entry mj-river-settlement";
   const title = document.createElement("h3");
   title.textContent = `第 ${roundNumber} 局 · ${result.wins.length ? "胡牌结算" : "流局"}`;
-  settlement.append(title, renderHistoryScores("本局净分", result.scores));
+  settlement.append(title);
+  const scoredKongs = getScoredKongRecords(result.kongRecords ?? []);
   for (const player of players) {
     const { seat } = player;
     const win = result.wins.find(entry => entry.seat === seat);
-    if (win) {
-      settlement.append(renderHistoryWinner(win, seatNames[seat], wildTile, result.winScores[seat]));
-    } else {
-      const card = document.createElement("section");
+    const card = win ? renderHistoryWinner(win, seatNames[seat], wildTile, result.winScores[seat])
+      : document.createElement("section");
+    if (!win) {
       card.className = "mj-history-win";
       const heading = document.createElement("strong");
       heading.textContent = seatNames[seat];
       card.append(heading, renderHistoryHand(player.hand, player.melds, wildTile));
-      settlement.append(card);
     }
+    card.classList.toggle("mj-river-winner", Boolean(win));
+    const scores = [`本局净分 ${formatScore(result.scores[seat], true)}`];
+    const kongScore = result.kongScores[seat];
+    if (kongScore !== 0) scores.push(`杠分净额 ${formatScore(kongScore, true)}`);
+    for (const record of scoredKongs) {
+      if (record.seat === seat) scores.push(`${KONG_LABELS[record.type] ?? "杠牌"} ${formatScore(record.scores[seat], true)}`);
+    }
+    const detail = document.createElement("small");
+    detail.textContent = scores.join(" · ");
+    card.append(detail);
+    settlement.append(card);
   }
-  settlement.append(renderHistoryKongs(result.kongRecords, names, wildTile, result.kongScores));
   return [settlement, ...rivers];
 }
 
@@ -536,25 +545,22 @@ function formatWinTotal(fan, score) {
   return `${formatScore(fan)} 番 · 胡分 ${formatScore(score, true)}`;
 }
 
-/** 当前局可展示每家的杠分净额和所有杠；比赛历史展示有得分的记录。 */
-function renderHistoryKongs(records, names, wildTile, kongScores = null) {
-  const allRecords = records ?? [];
-  const listedRecords = kongScores ? allRecords : getScoredKongRecords(allRecords);
-  if (!kongScores && !listedRecords.length) return null;
+/** 比赛历史展示有得分的杠牌记录。 */
+function renderHistoryKongs(records, names, wildTile) {
+  const listedRecords = getScoredKongRecords(records ?? []);
+  if (!listedRecords.length) return null;
   const section = document.createElement("section");
   section.className = "mj-history-kongs";
   const title = document.createElement("strong");
   title.textContent = "杠分记录";
-  const summary = kongScores ? renderHistoryScores("杠分净额", kongScores) : document.createElement("p");
+  const summary = document.createElement("p");
   summary.className = "mj-history-kong-summary";
-  if (!kongScores) {
-    const gains = WINDS.map((_, seat) => ({
-      seat,
-      score: listedRecords.reduce((sum, record) => sum + Math.max(record.scores[seat], 0), 0),
-    })).filter(({ score }) => score > 0);
-    summary.textContent = `获分玩家：${gains.map(({ seat, score }) =>
-      `${names[seat] ?? `${WINDS[seat]}位`} +${formatScore(score)}`).join("、")}`;
-  }
+  const gains = WINDS.map((_, seat) => ({
+    seat,
+    score: listedRecords.reduce((sum, record) => sum + Math.max(record.scores[seat], 0), 0),
+  })).filter(({ score }) => score > 0);
+  summary.textContent = `获分玩家：${gains.map(({ seat, score }) =>
+    `${names[seat] ?? `${WINDS[seat]}位`} +${formatScore(score)}`).join("、")}`;
   const list = document.createElement("ul");
   list.className = "mj-history-kong-list";
   for (const record of listedRecords) {
@@ -570,11 +576,11 @@ function renderHistoryKongs(records, names, wildTile, kongScores = null) {
     tiles.append(...record.tiles.map(tile => tileElement(tile, wildTile)));
     const transfers = document.createElement("small");
     transfers.textContent = record.scores.map((score, seat) => score === 0
-      ? null : `${names[seat] ?? `${WINDS[seat]}位`} ${formatScore(score, true)}`).filter(Boolean).join(" · ") || "0 分";
+      ? null : `${names[seat] ?? `${WINDS[seat]}位`} ${formatScore(score, true)}`).filter(Boolean).join(" · ");
     item.append(heading, tiles, transfers);
     list.append(item);
   }
-  section.append(title, summary, listedRecords.length ? list : "本局没有杠牌。");
+  section.append(title, summary, list);
   return section;
 }
 

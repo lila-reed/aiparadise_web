@@ -1,10 +1,6 @@
 [shell_environment_policy]
 inherit = "all"
 
-set = {
-	PATH = "${workspaceFolder}\\tools\\node-v26.13.1-win-x64;${workspaceFolder}\\node_modules\\.bin;${env:PATH}"
-}
-
 [agents]
 enabled = true
 default_subagent_model = "gpt-6-luna"

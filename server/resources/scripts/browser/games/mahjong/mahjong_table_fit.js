@@ -1,12 +1,10 @@
 const TILE_ASPECT = 4 / 3;
 const FIT_PRECISION = 0.1;
-const RIVER_PADDING = 4;
-const DISCARD_ARROW_PADDING = 2;
-const DISCARD_ARROW_HEIGHT = .5;
 const ROUNDING_ALLOWANCE = .5;
 const RIVER_SPARSE_COUNT = 8;
 const RIVER_FULL_COUNT = 22;
 const RIVER_SPARSE_BOOST = .25;
+const RIVER_WRAP_TOLERANCE = .05;
 const MELD_SCALE = 1.3;
 const HUD_CLEARANCE = 4;
 const EXPECTED_MELD_GROUPS = [4, 4];
@@ -36,17 +34,25 @@ function fittedTile(preferred, fits) {
   return low;
 }
 
-/** 自家和对家按行换行，两侧按列换列，牌河顶部都预留最近弃牌的箭头空间。 */
-function riverFits({ count, width, height, gap, side }, tile) {
-  const arrowSpace = DISCARD_ARROW_PADDING + tile * DISCARD_ARROW_HEIGHT;
-  const availableWidth = width - RIVER_PADDING;
-  const availableHeight = height - RIVER_PADDING - arrowSpace;
-  const lineLength = side ? availableHeight : availableWidth;
-  const crossSize = side ? availableWidth : availableHeight;
+/** 自家和对家横向排满后换行，两侧纵向排满后换列。最近弃牌的箭头不参与排版。 */
+function riverFits({ count, lineLength, crossSize, gap }, tile) {
   const perLine = Math.floor((lineLength + gap) / (tile + gap));
   if (perLine < 1) return false;
   const lines = Math.ceil(count / perLine);
   return lines * tile * TILE_ASPECT + (lines - 1) * gap <= crossSize;
+}
+
+/** 接近排满时最多缩小 5%，让差少量空间的下一张留在本行，四家仍共用同一牌宽。 */
+function fitRiverTile(rivers, preferred) {
+  const largest = fittedTile(preferred, size => rivers.every(area => !area.count || riverFits(area, size)));
+  let width = largest;
+  for (const { count, lineLength, gap } of rivers) {
+    const perLine = Math.floor((lineLength + gap) / (largest + gap));
+    if (count <= perLine) continue;
+    const nextWidth = (lineLength + gap) / (perLine + 1) - gap;
+    if (nextWidth >= largest * (1 - RIVER_WRAP_TOLERANCE)) width = Math.min(width, nextWidth);
+  }
+  return width;
 }
 
 /** 按整组换行或换列，三个旋转后的鸣牌框共用相同的组内占位。 */
@@ -66,12 +72,12 @@ function meldFits({ groups, width, height, gap, side }, tile) {
   return lines * tile * TILE_ASPECT + (lines - 1) * gap <= crossSize;
 }
 
-/** 读取固定牌区的未旋转宽度、高度和牌间距。 */
+/** 按未旋转的内容区计算容量，内边距与 CSS 保持一致。 */
 function areaSize(area) {
   const style = getComputedStyle(area);
   return {
-    width: parseFloat(style.width) - ROUNDING_ALLOWANCE,
-    height: parseFloat(style.height) - ROUNDING_ALLOWANCE,
+    width: parseFloat(style.width) - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - ROUNDING_ALLOWANCE,
+    height: parseFloat(style.height) - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - ROUNDING_ALLOWANCE,
     gap: parseFloat(style.columnGap),
   };
 }
@@ -82,21 +88,25 @@ function sharesTableColumns(left, right) {
     && right.offsetLeft < left.offsetLeft + left.offsetWidth;
 }
 
-/** 只移动右侧与操作区相交的牌区，其他牌区可延伸到手牌上方。 */
+/** 只给与操作区相交的牌区留空，窄屏上按钮也可能延伸到本家牌河。 */
 function fitRightSeatHud(table, seats) {
   const leftRiver = seats.find(({ zone }) => zone.dataset.position === "self")?.river;
   const rightSeat = seats.find(({ zone }) => zone.dataset.position === "next");
   if (!leftRiver || !rightSeat) return;
-  const baseline = leftRiver.offsetTop + leftRiver.offsetHeight;
+  const controls = table.querySelector(".mj-play-controls");
+  const baseline = controls.offsetTop + controls.offsetHeight;
   const previousLift = parseFloat(table.style.getPropertyValue("--table-right-meld-lift")) || 0;
   const meldBottom = parseFloat(getComputedStyle(rightSeat.melds).top) + rightSeat.melds.offsetHeight / 2 + previousLift;
   let clearance = 0;
+  let selfClearance = 0;
   let meldLift = 0;
-  for (const hud of table.querySelectorAll(".mj-play-controls, .mj-mini-state")) {
+  for (const hud of [controls, table.querySelector(".mj-mini-state")]) {
     if (!hud.offsetWidth || !hud.offsetHeight) continue;
+    if (sharesTableColumns(leftRiver, hud)) selfClearance = Math.max(selfClearance, baseline - hud.offsetTop + HUD_CLEARANCE);
     if (sharesTableColumns(rightSeat.river, hud)) clearance = Math.max(clearance, baseline - hud.offsetTop + HUD_CLEARANCE);
     if (sharesTableColumns(rightSeat.melds, hud)) meldLift = Math.max(meldLift, meldBottom - hud.offsetTop + HUD_CLEARANCE);
   }
+  table.style.setProperty("--table-self-river-clearance", `${selfClearance}px`);
   table.style.setProperty("--table-right-river-clearance", `${clearance}px`);
   table.style.setProperty("--table-right-meld-lift", `${meldLift}px`);
 }
@@ -104,12 +114,19 @@ function fitRightSeatHud(table, seats) {
 /** 牌区按桌面和操作区定位，同类牌按实际张数共用尺寸。 */
 export function fitMahjongSeatTiles(table, seats) {
   const preferred = preferredTile(table, "--river-tile");
+  const preferredMeld = preferredTile(table, "--meld-tile");
   fitRightSeatHud(table, seats);
   const rivers = [];
   const meldAreas = [];
   for (const { zone, river, melds, meldGroups, revealedHand } of seats) {
     const side = zone.dataset.position === "previous" || zone.dataset.position === "next";
-    rivers.push({ ...areaSize(river), side, count: river.querySelectorAll(".mj-river-cell").length });
+    const { width, height, gap } = areaSize(river);
+    rivers.push({
+      lineLength: side ? height : width,
+      crossSize: side ? width : height,
+      gap,
+      count: river.querySelectorAll(".mj-river-cell").length,
+    });
     if (melds.hidden) continue;
     const groups = [...meldGroups.children].map(group => group.childElementCount);
     if (melds.hasAttribute("data-revealed")) {
@@ -121,9 +138,8 @@ export function fitMahjongSeatTiles(table, seats) {
   }
   const mostDiscards = Math.max(...rivers.map(area => area.count));
   const sparse = Math.max(0, Math.min(1, (RIVER_FULL_COUNT - mostDiscards) / (RIVER_FULL_COUNT - RIVER_SPARSE_COUNT)));
-  const riverTile = fittedTile(preferred * (1 + RIVER_SPARSE_BOOST * sparse),
-    size => rivers.every(area => !area.count || riverFits(area, size)));
-  const meldTile = fittedTile(preferred * MELD_SCALE, size => meldAreas.every(area =>
+  const riverTile = fitRiverTile(rivers, preferred * (1 + RIVER_SPARSE_BOOST * sparse));
+  const meldTile = fittedTile(preferredMeld * MELD_SCALE, size => meldAreas.every(area =>
     (!area.expected || meldFits({ ...area, groups: EXPECTED_MELD_GROUPS }, size)) && meldFits(area, size)));
   table.style.setProperty("--table-river-fit", `${riverTile}px`);
   table.style.setProperty("--table-meld-fit", `${meldTile}px`);

@@ -162,8 +162,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   --seat-size: min(9cqw, 11cqh, 62px);
   --hand-tile: min(5.65cqw, 11cqh, 54px);
   --mj-river-scale: 1.3;
-  --river-tile: calc(clamp(8px, min(2.67cqw, 5cqh), 27px) * var(--mj-river-scale));
-  --meld-tile: var(--river-tile);
+  --river-tile: calc(clamp(16px, min(3.5cqw, 5.25cqh), max(36px, 2.67cqw)) * var(--mj-river-scale));
+  --meld-tile: calc(clamp(8px, min(2.67cqw, 5cqh), 27px) * var(--mj-river-scale));
   --table-edge: clamp(4px, 1.1cqh, 11px);
   --table-gap: clamp(2px, .8cqh, 7px);
   --table-felt-side: 12px;
@@ -177,16 +177,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   --table-actions-gap: clamp(1px, .8cqw, 4px);
   --table-meld-depth: min(10.5cqw, 13.65cqh, 84.5px);
   --table-arrow-size: clamp(19px, min(9cqw, 11cqh), 61px);
-  --table-axis-gap: calc(var(--table-arrow-size) / 2 + 2px);
-  --table-row-gap: min(2cqw, 2cqh, 14px);
+  /* 四家牌河交错拼接，只在桌心给指向箭头留一个方形空位。 */
+  --table-river-gap: clamp(2px, .5cqh, 4px);
+  --table-axis-gap: calc(var(--table-arrow-size) / 2 + var(--table-river-gap));
+  --table-river-edge: calc(var(--table-avatar-col) + var(--table-meld-depth) + var(--table-gap));
   --table-river-top: calc(var(--table-edge) + var(--table-meld-depth) + var(--table-gap));
   --table-river-bottom: var(--table-hand-band);
   --table-center-y: calc((100cqh + var(--table-river-top) - var(--table-river-bottom)) / 2);
-  --table-river-height: max(0px, calc(100cqh - var(--table-river-top) - var(--table-river-bottom) - var(--table-row-gap)));
-  --table-right-river-height: max(0px, calc(var(--table-river-height) - var(--table-right-river-clearance, 0px)));
-  --table-river-width: max(0px, min(86cqh, 640px, calc(50cqw - var(--table-axis-gap) - var(--table-avatar-col) - var(--table-meld-depth) - var(--table-gap))));
-  --table-river-flat-share: .4;
-  --table-river-side-width: calc(var(--table-river-width) * var(--table-river-flat-share) / (1 - var(--table-river-flat-share)));
   --table-meld-length: max(0px, min(49cqw, 53cqh, 420px, calc(100cqh - var(--table-river-top) - var(--table-river-bottom))));
   position: relative;
   isolation: isolate;
@@ -295,41 +292,40 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 /* 本家从左下铺牌；其他三家按座位设置行列方向和对齐角。 */
 .mj-river {
   --tile: var(--table-river-fit, var(--river-tile));
-  width: var(--table-river-width);
-  height: calc(var(--table-river-height) * var(--table-river-flat-share));
-  flex-flow: row wrap-reverse;
   justify-content: flex-start;
   align-content: flex-start;
   align-items: flex-start;
-  gap: clamp(.35px, .25cqh, 1px);
-  padding: calc(4px + var(--tile) * .5) 2px 2px;
+  gap: 0;
+  padding: 2px;
   border-radius: 5px;
   background: #102e2235;
 }
-.mj-seat:is([data-position=self], [data-position=previous]) .mj-river {
-  right: calc(50% + var(--table-axis-gap));
-}
-.mj-seat:is([data-position=next], [data-position=opposite]) .mj-river {
-  left: calc(50% + var(--table-axis-gap));
-}
-.mj-seat:is([data-position=previous], [data-position=opposite]) .mj-river { top: var(--table-river-top); }
-.mj-seat:is([data-position=self], [data-position=next]) .mj-river { bottom: var(--table-river-bottom); }
-.mj-seat:is([data-position=previous], [data-position=next]) .mj-river {
-  width: var(--table-river-side-width);
-  height: calc(var(--table-river-height) * (1 - var(--table-river-flat-share)));
+.mj-seat[data-position=self] .mj-river {
+  left: var(--table-river-edge);
+  right: calc(50% - var(--table-arrow-size) / 2);
+  top: calc(var(--table-center-y) + var(--table-axis-gap));
+  bottom: calc(var(--table-river-bottom) + var(--table-self-river-clearance, 0px));
+  flex-flow: row wrap-reverse;
 }
 .mj-seat[data-position=previous] .mj-river {
-  right: calc(50% + var(--table-axis-gap) + var(--table-river-width) - var(--table-river-side-width));
+  left: var(--table-river-edge);
+  right: calc(50% + var(--table-axis-gap));
+  top: var(--table-river-top);
+  bottom: calc(100% - var(--table-center-y) - var(--table-arrow-size) / 2);
   flex-flow: column wrap;
 }
 .mj-seat[data-position=next] .mj-river {
-  left: calc(50% + var(--table-axis-gap) + var(--table-river-width) - var(--table-river-side-width));
-  height: calc(var(--table-right-river-height) * (1 - var(--table-river-flat-share)));
+  right: var(--table-river-edge);
+  left: calc(50% + var(--table-axis-gap));
+  top: calc(var(--table-center-y) - var(--table-arrow-size) / 2);
   bottom: calc(var(--table-river-bottom) + var(--table-right-river-clearance, 0px));
   flex-flow: column-reverse wrap-reverse;
 }
 .mj-seat[data-position=opposite] .mj-river {
-  height: calc(var(--table-right-river-height) * var(--table-river-flat-share));
+  right: var(--table-river-edge);
+  left: calc(50% - var(--table-arrow-size) / 2);
+  top: var(--table-river-top);
+  bottom: calc(100% - var(--table-center-y) + var(--table-axis-gap));
   flex-flow: row-reverse wrap-reverse;
   align-content: flex-end;
 }
@@ -380,12 +376,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   transform: translateY(-50%);
 }
 .mj-seat[data-position=previous] .mj-melds {
-  right: calc(50% + var(--table-axis-gap) + var(--table-river-width) + var(--table-gap));
+  left: var(--table-avatar-col);
 }
 .mj-seat[data-position=next] .mj-melds {
   --next-meld-center: calc(var(--table-center-y) - var(--table-right-meld-lift, 0px));
   --next-meld-overflow: max(0px, calc(var(--table-edge) + var(--table-meld-length) / 2 - var(--next-meld-center)));
-  left: calc(50% + var(--table-axis-gap) + var(--table-river-width) + var(--table-gap));
+  right: var(--table-avatar-col);
   top: calc(var(--next-meld-center) + var(--next-meld-overflow));
   height: max(0px, calc(var(--table-meld-length) - 2 * var(--next-meld-overflow)));
 }
@@ -621,9 +617,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .mj-river-cell[data-latest] .mj-tile { outline: 1px solid var(--mj-gold); border-radius: 3px; }
 .mj-river-cell[data-latest]::before {
   position: absolute;
-  bottom: calc(100% + 2px);
+  z-index: 2;
+  bottom: calc(100% - var(--tile) * .12);
   left: 50%;
-  width: calc(var(--tile) * .68);
+  width: calc(var(--tile) * .52);
   aspect-ratio: 1 / .73;
   background: var(--mj-gold);
   clip-path: polygon(26% 0, 74% 0, 74% 49%, 100% 49%, 50% 100%, 0 49%, 26% 49%);

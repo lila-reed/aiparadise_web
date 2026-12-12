@@ -81,6 +81,12 @@ function classify(description, isDeposit) {
   return '信用卡入账';
 }
 
+/** 存入和支出分列在交易描述右侧。 */
+function isAmountColumn(item) {
+  return (item.x >= DEPOSIT_MIN_X && item.x <= DEPOSIT_MAX_X) ||
+    (item.x >= EXPENSE_MIN_X && item.x <= EXPENSE_MAX_X);
+}
+
 /** 从同一基线读取日期、尾号和唯一的金额列，另行拼接折行的商户描述。 */
 function parseTransaction(items, line, anchor, statement, currency, pageNumber) {
   const posted = line.find(item => Math.abs(item.x - POSTING_X) <= X_TOLERANCE);
@@ -91,8 +97,7 @@ function parseTransaction(items, line, anchor, statement, currency, pageNumber) 
       (posting.year === statement.year && posting.month > statement.month)) {
     throw new Error(`第 ${pageNumber} 页银行记账日与交易日或账单月份不符`);
   }
-  const amounts = line.filter(item => (item.x >= DEPOSIT_MIN_X && item.x <= DEPOSIT_MAX_X) ||
-    (item.x >= EXPENSE_MIN_X && item.x <= EXPENSE_MAX_X));
+  const amounts = line.filter(isAmountColumn);
   if (amounts.length !== 1) throw new Error(`第 ${pageNumber} 页每笔交易必须且只能有一项存入或支出金额`);
   const amountCents = parseMoney(amounts[0].text, pageNumber);
   const description = cleanDescription(items, anchor.y);
@@ -112,6 +117,11 @@ function parseTransaction(items, line, anchor, statement, currency, pageNumber) 
 /** 用日期列和日期外形定位交易，具体日历值在解析时校验。 */
 function isTradeDate(item) {
   return Math.abs(item.x - TRADE_X) <= X_TOLERANCE && /\d+\s*\/\s*\d+/.test(item.text);
+}
+
+/** 记账日只能辅助定位坏行，不能代替交易日。 */
+function isPostingDate(item) {
+  return Math.abs(item.x - POSTING_X) <= X_TOLERANCE && DATE_RE.test(item.text);
 }
 
 /** 汇总表在明细上方。记录待核金额，待无表头续页全部读完后再核账。 */
@@ -163,11 +173,14 @@ export function parseBocStatement(pages, options = {}) {
         }
       }
       const isTrade = isTradeDate(item);
-      // 交易日列缺失或损坏时，用记账日辅助定位，不能用它替代交易日。
-      const isPosting = options.onIssue && sawTableHeader && Math.abs(item.x - POSTING_X) <= X_TOLERANCE && DATE_RE.test(item.text);
-      if (!isTrade && !isPosting) continue;
+      const diagnose = options.onIssue && sawTableHeader;
+      const isPosting = diagnose && isPostingDate(item);
+      const isCard = diagnose && Math.abs(item.x - CARD_X) <= X_TOLERANCE && /^\d{4}$/.test(item.text);
+      if (!isTrade && !isPosting && !isCard) continue;
       const line = items.filter(candidate => Math.abs(candidate.y - item.y) <= ROW_TOLERANCE);
-      if (isPosting && line.some(isTradeDate)) continue;
+      if (!isTrade && line.some(isTradeDate)) continue;
+      // 两个日期都坏了时，只用卡号列和金额列确认这里有一笔被跳过的交易。
+      if (isCard && (line.some(isPostingDate) || !line.some(isAmountColumn))) continue;
       const location = `第 ${pageNumber} 页第 ${++transactionNumber} 笔`;
       let row;
       try {

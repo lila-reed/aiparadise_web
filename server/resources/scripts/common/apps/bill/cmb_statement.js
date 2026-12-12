@@ -114,9 +114,18 @@ export function parseCmbStatement(pages, options = {}) {
     if (!options.onIssue && (!dateItems.length || currencies.length !== dateItems.length)) {
       throw new Error(`第 ${pageNumber} 页存在没有有效日期或币种的记录`);
     }
-    // 日期列下方还可能有页脚说明。只用同一基线上的币种补定位损坏日期的行。
+    // 用币种补定位损坏日期的行。日期和币种均损坏时，检查同一基线的金额与余额，避免把页脚作为交易。
     const orphanCurrencies = currencies.filter(item => !dateItems.some(date => Math.abs(date.y - item.y) <= ROW_TOLERANCE));
-    const rows = [...dateItems, ...orphanCurrencies].map(item => ({ y: item.y, cells: HEADERS.map(() => []) }))
+    const rowAnchors = [...dateItems, ...orphanCurrencies];
+    if (options.onIssue) {
+      const balances = body.filter(item => columnFor(item.x, anchors) === 3 && /\d/.test(item.text));
+      for (const item of body) {
+        if (columnFor(item.x, anchors) !== 2 || !/\d/.test(item.text)) continue;
+        if (rowAnchors.some(anchor => Math.abs(item.y - anchor.y) <= ROW_TOLERANCE)) continue;
+        if (balances.some(balance => Math.abs(item.y - balance.y) <= ROW_TOLERANCE)) rowAnchors.push(item);
+      }
+    }
+    const rows = rowAnchors.map(item => ({ y: item.y, cells: HEADERS.map(() => []) }))
       .sort((a, b) => b.y - a.y);
     if (!rows.length) {
       reportIssue(options, `第 ${pageNumber} 页`, new Error('没有可识别的交易行'));

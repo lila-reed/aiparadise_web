@@ -1,5 +1,7 @@
 import { guideImages } from './bill_config.js';
 
+const DRAG_THRESHOLD_PX = 40;
+
 /** 六个入口共用一个模态框，原生横向滚动负责触屏、触控板和吸附翻页。 */
 export function createBillGuide() {
   const dialog = document.getElementById('guide-dialog');
@@ -31,7 +33,29 @@ export function createBillGuide() {
     track.scrollTo({ left: index * track.clientWidth });
   }
 
+  // 触屏仍由浏览器原生滚动。鼠标按住时跟随指针，释放后最多移动一页。
+  let drag = null;
+  track.onpointerdown = event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    track.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX };
+    track.classList.add('dragging');
+  };
+  track.onpointermove = event => {
+    if (drag?.id !== event.pointerId) return;
+    track.scrollLeft = current * track.clientWidth + drag.x - event.clientX;
+  };
+  /** 中断拖动时恢复当前页，防止滚动吸附一直处于关闭状态。 */
+  function finishDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    const distance = event.type === 'pointerup' ? drag.x - event.clientX : 0;
+    drag = null;
+    track.classList.remove('dragging');
+    turn(Math.abs(distance) >= DRAG_THRESHOLD_PX ? Math.sign(distance) : 0);
+  }
+  track.onpointerup = track.onpointercancel = track.onlostpointercapture = finishDrag;
   track.onscroll = () => {
+    if (drag) return;
     if (!dialog.open || !track.clientWidth) return;
     const index = Math.round(track.scrollLeft / track.clientWidth);
     if (index !== current) update(index);

@@ -93,12 +93,21 @@ assert.equal(summarizeBill(prepareBill(mergeBills([sources[0]]).rows)).totals.ne
 
 钱包的时间格式为 `YYYY-MM-DD HH:mm:ss`，空分类替换为“未分类”。钱包原始行不增加尾号字段，合并时再读取。所有 `*Cents` 金额均为整数分，按十进制文本拆分元和分，超出安全整数范围时报错。日期按账单本地日历比较，不进行时区转换。银行日期缺少时分秒时保留日期精度，补成零点会改变匹配结果。
 
+### 部分导入与诊断
+
+页面调用解析器时通过第二个参数传入 `{ onIssue }`。省略回调时，原有严格接口遇到无效记录仍会抛错。回调接收 `{ location, reason, raw, kept }`，分别表示原文件位置、原因、可供核查的字段，以及是否保留数据。
+
+- 文件无法识别、缺少必要表头或没有一条可用交易时，页面弹出“账单解析失败”。同批的有效文件和已导入的账单继续保留。
+- 部分记录有问题时，保留可用交易。点击“查看解析详情”可按文件名、行号、页码或总账单来源定位，展开查看相关字段。金额、日期或收支方向无效时跳过该笔。支付宝和微信缺少分类值时，按“未分类”保留并提示核对。
+- 银行流水只根据可靠字段记账。招行的日期和币种均损坏时，用金额与余额两列辅助定位。中行的两个日期均损坏时，用卡号列及金额列辅助定位。这些线索只用于提示漏行，不推测日期或币种。无法从 PDF 中提取的内容可能无法逐笔定位。
+- 部分导入的诊断按本次页面会话累计，追加导入不会覆盖。清除账单或刷新页面后清空。跳过的数据与诊断信息不会写入导出的总账单 JSON。
+
 ### 2.1 支付宝 CSV
 
 - 接受 `string`、`Uint8Array`（包括 Node Buffer）或 `ArrayBuffer`。字节先严格解码 UTF-8，失败再试 GB18030。支持 BOM。浏览器建议传原始字节，避免提前按错误编码解码。
 - 跳过前置说明，按列名找表头。必需列为“交易时间”“交易分类”“收/支”和金额列。金额列支持 `金额`、`金额(元)`、`金额（元）`。其他列可缺省，缺省值为空字符串。
 - 支持双引号包裹、连续双引号转义、字段内逗号和换行、尾空列及空行。字段去首尾空白，订单号作为字符串保留前导零。日期允许 `-` 或 `/`，日期与时间间允许空格或 `T`，必须有秒。
-- 金额非负，最多两位小数，可有规范千分位。收支类型仅允许“收入”“支出”“不计收支”。表头缺失、无交易、非法日期或金额、非空超宽列、引号损坏等会使该文件解析失败。行级异常含源行号。文件开头的汇总数字不参与计算。
+- 金额非负，最多两位小数，可有规范千分位。收支类型仅允许“收入”“支出”“不计收支”。页面跳过非法日期或金额、非空超宽列等坏行。CSV 引号损坏时尝试按物理行恢复后续完整记录，再逐笔校验。文件开头的汇总数字不参与计算。
 
 ### 2.2 招商银行 PDF
 
@@ -113,7 +122,7 @@ assert.equal(summarizeBill(prepareBill(mergeBills([sources[0]]).rows)).totals.ne
 - 选择微信支付导出包解压后的 `.xlsx`，不直接导入 ZIP、旧版 XLS 或带打开密码的工作簿。页面首次导入时加载本地 [SheetJS](../server/resources/scripts/vendor/sheetjs/)（`@e965/xlsx@0.20.3` 的 `xlsx.mjs` 以 `xlsx.js` 提供，附 Apache-2.0 许可）。不请求远程脚本。
 - `parseWeChatXlsx(await file.arrayBuffer())` 将首表按 `sheet_to_json(sheet, { header: 1, raw: true, defval: '' })` 读取，连同工作簿的 1904 日期标志传给纯逻辑层。也可直接传入含表头的二维数组调用 `parseWeChatStatement`。
 - 按上表微信列对应的 11 个标题定位表头，跳过前置说明、统计和空行。不要写死表头行号。Excel 日期序号按工作簿的 1900 或 1904 日期系统转换到最接近的整秒，文本时间沿用支付宝校验。支持数值金额及带 `¥`、`￥` 的文本金额，文本单号去首尾空白并保留前导零，普通字段中的 `/` 视为空。
-- 收支只接受“收入”“支出”和 `/`。按导出方向分别统计原消费和退款，例如支出行显示“已全额退款”且另有退款收入时，各计一次，避免再抵扣支出。缺表头、无流水、非法金额、日期或收支会报错。核对原文件汇总时只选择该文件，在跨平台归并前比较三组笔数及金额。
+- 收支只接受“收入”“支出”和 `/`。按导出方向分别统计原消费和退款，例如支出行显示“已全额退款”且另有退款收入时，各计一次，避免再抵扣支出。缺表头或无有效流水时解析失败。页面跳过金额、日期或收支方向非法的行。核对原文件汇总时只选择该文件，在跨平台归并前比较三组笔数及金额。
 
 ### 2.4 美团钱包 CSV
 
@@ -127,7 +136,7 @@ assert.equal(summarizeBill(prepareBill(mergeBills([sources[0]]).rows)).totals.ne
 
 - 读取带文字层的“中国银行信用卡账单（年、月）”。根据人民币账户交易明细或美元账户交易明细标题确定 `currency`，在新标题出现前沿用当前币种。允许单独一个账户、标题在上一页末尾和无表头续页。不把未知币种默认当作人民币。
 - 按交易日、银行记账日、卡号后四位、交易描述、存入、支出六列定位。以 `MM/DD` 交易日为锚点，结合账单年月补全年份。交易月大于账单月时使用上一年。以交易日 `time` 做统计和匹配，银行记账日单独保存在 `postingDate`。按阅读顺序拼接折行描述，保留 `description` 原文；对象名去除末尾 CHN、GBR。只保留 `accountLast4`，不存完整卡号。
-- 支出列归入信用卡消费或年费。存入列中的 BOCNET、明确还款归入内部转账；标明退款、撤销等的归为信用卡退款，其余为信用卡入账，后两类按收入计。读取各币种本期支出、存入合计，所有续页解析完成后分别核对，发现不一致会报错。还款在核对银行存入时计入，在页面收支结余中排除。
+- 支出列归入信用卡消费或年费。存入列中的 BOCNET、明确还款归入内部转账；标明退款、撤销等的归为信用卡退款，其余为信用卡入账，后两类按收入计。读取各币种本期支出、存入合计，所有续页解析完成后分别核对。合计不符时页面保留已通过校验的明细并警告，严格模式下抛错。还款在核对银行存入时计入，在页面收支结余中排除。
 - 分、美元分均为整数。无币种的历史明细按 CNY 处理。按勾选文件重新合并后，页面按币种展示独立的汇总、图表、对象和明细。含美元时显示币种按钮，切换时重置三组筛选。
 
 ### 2.6 总账单 JSON（版本 1）
@@ -147,7 +156,7 @@ const reportByCurrency = summarizeByCurrency(prepareBill(mergeBills(selected).ro
 const savedAgain = exportBillJson(combined);
 ```
 
-上述片段可以追加到第 1 节的示例后运行。输入为字符串、UTF-8 `Uint8Array` 或 `ArrayBuffer`。导入时检查格式版本、来源、字段、时间、金额和引用，损坏的 JSON 整份跳过，不影响同批有效文件。不要把已合并的明细传给导出函数。
+上述片段可以追加到第 1 节的示例后运行。输入为字符串、UTF-8 `Uint8Array` 或 `ArrayBuffer`。语法损坏或版本不兼容时整份跳过。页面可跳过无效来源、错误行及其引用，保留有效来源和交易。所有引用按原始位置解析，避免跳过一行后引用错位。不要把已合并的明细传给导出函数。
 
 #### 文件布局与分析口径
 
@@ -241,11 +250,12 @@ const savedAgain = exportBillJson(combined);
 在仓库根目录的 PowerShell 中运行以下命令。测试使用虚构数据，不依赖用户原件。
 
 ```powershell
-& .\tools\node-v26.13.1-win-x64\node.exe --test server/scripts/test/bill_guide.test.js server/scripts/test/bill_pdf_pages.test.js server/scripts/test/alipay_csv.test.js server/scripts/test/meituan_csv.test.js server/scripts/test/bill_four_files.test.js server/scripts/test/wechat_statement.test.js server/scripts/test/cmb_statement.test.js server/scripts/test/boc_statement.test.js server/scripts/test/boc_match.test.js server/scripts/test/bill_merge.test.js server/scripts/test/bill_summary.test.js server/scripts/test/bill_archive.test.js server/scripts/test/bill_archive_combinations.test.js
+& .\tools\node-v26.13.1-win-x64\node.exe --test server/scripts/test/bill_bank_partial.test.js server/scripts/test/bill_wallet_partial.test.js server/scripts/test/bill_partial_import.test.js server/scripts/test/bill_guide.test.js server/scripts/test/bill_pdf_pages.test.js server/scripts/test/alipay_csv.test.js server/scripts/test/meituan_csv.test.js server/scripts/test/bill_four_files.test.js server/scripts/test/wechat_statement.test.js server/scripts/test/cmb_statement.test.js server/scripts/test/boc_statement.test.js server/scripts/test/boc_match.test.js server/scripts/test/bill_merge.test.js server/scripts/test/bill_summary.test.js server/scripts/test/bill_archive.test.js server/scripts/test/bill_archive_combinations.test.js
 ```
 
 | 修改位置 | 优先检查 |
 | --- | --- |
+| 部分导入 | [bill_partial_import.test.js](../server/scripts/test/bill_partial_import.test.js)、[bill_bank_partial.test.js](../server/scripts/test/bill_bank_partial.test.js)、[bill_wallet_partial.test.js](../server/scripts/test/bill_wallet_partial.test.js) 覆盖连续坏行、引号损坏、空分类、错误引用及有效交易去重 |
 | CSV 解码与表头 | [alipay_csv.test.js](../server/scripts/test/alipay_csv.test.js) 中的编码、引号、跨行、千分位、错误行号 |
 | 美团和四种文件联测 | [meituan_csv.test.js](../server/scripts/test/meituan_csv.test.js) 和 [bill_four_files.test.js](../server/scripts/test/bill_four_files.test.js) 检查标题提取、三方混付、花呗还款和退款。运行 `node server/scripts/test/bill_fixture_files.js` 可在 `.bin/bill_four_files/` 生成四份虚构文件 |
 | 微信工作簿 | [wechat_statement.test.js](../server/scripts/test/wechat_statement.test.js) 中的 XLSX 文件读取、表头、日期系统、金额、长单号和占位符 |

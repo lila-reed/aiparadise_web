@@ -167,6 +167,9 @@ h2 { font-size: 17px; gap: 9px; }
 #guide-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 #guide-dialog .panel-heading { padding: 6px 16px; }
 #guide-dialog h2 { font-size: 16px; }
+#guide-dialog small { color: var(--muted); }
+#guide-pages { cursor: grab; user-select: none; }
+#guide-pages.dragging { cursor: grabbing; scroll-snap-type: none; scroll-behavior: auto; }
 #close-guide { min-height: 38px; }
 #guide-pages {
   display: flex;

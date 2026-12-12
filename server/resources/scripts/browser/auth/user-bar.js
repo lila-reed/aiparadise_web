@@ -50,6 +50,7 @@ function createTopbar(host) {
   profileLink.append(avatar, nickname);
   host.replaceChildren(brand, page, profileLink);
   if (host.hasAttribute('data-share-page')) appendShareButton(host);
+  if (host.dataset.sharePage === 'before-profile') host.append(profileLink);
   return profileLink;
 }
 

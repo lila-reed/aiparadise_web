@@ -96,6 +96,12 @@
   cursor: pointer;
 }
 
+.site-topbar[data-share-page="before-profile"] .site-topbar-share { margin-left: auto; }
+.site-topbar[data-share-page="before-profile"] .profile-link { margin-left: 0; }
+@media (max-width: 410px) {
+  .site-topbar[data-share-page="before-profile"] .site-topbar-page { display: none; }
+}
+
 .site-topbar-share:hover {
   border-color: var(--topbar-accent);
 }

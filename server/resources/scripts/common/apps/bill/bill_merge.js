@@ -1,18 +1,13 @@
-import { DIRECTION } from './bill_summary.js';
-
-/** 文件类型同时用作分类和来源标签。 */
-export const BILL_SOURCE = Object.freeze({
-  /** 支付宝交易明细 CSV。 */
-  ALIPAY: '支付宝',
-  /** 微信支付交易明细 XLSX。 */
-  WECHAT: '微信',
-  /** 招商银行交易流水 PDF。 */
-  CMB: '招商银行',
-});
+import { DIRECTION, accountingDirection } from './bill_summary.js';
+import { isBocRepayment, matchesBocTransaction } from './boc_match.js';
+import { BILL_SOURCE, CURRENCY, MEITUAN_PAYMENT, MEITUAN_TRANSACTION } from './bill_sources.js';
+export { BILL_SOURCE };
 
 const INVALID_ORDER_ID_VALUES = new Set(['', '/', '-', '--', '---', '无', '暂无', '无订单号', 'null', 'undefined', 'n/a', 'na']);
 const DATE_LENGTH = 10;
-const CARD_PATTERN = /([\u4e00-\u9fa5]+银行|招行)(?:储蓄卡|借记卡|信用卡|银行卡)?\s*[（(]?\s*(?:尾号)?\s*(\d{4})(?!\d)/g;
+const MEITUAN_TIME_LAG_MS = 5000;
+const MEITUAN_BANK_PARTY = /^(?:[（(]特约[）)])?美团$/;
+const CARD_PATTERN = /([\u4e00-\u9fa5]+银行|招行|中行)(?:储蓄卡|借记卡|信用卡|贷记卡|银行卡)?\s*[（(]?\s*(?:尾号)?\s*(\d{4})(?!\d)/g;
 const INACTIVE_STATUS = /失败|关闭|撤销|取消|处理中/;
 const WITHDRAWAL_FEE = /^服务费\s*[:：]?\s*[¥￥]?\s*(\d+)(?:\.(\d{1,2}))?\s*元?$/;
 const CENTS_PER_YUAN = 100;
@@ -26,7 +21,7 @@ function normalizeField(value) {
 function getMergeKey(row, kind) {
   const orderId = normalizeField(row.orderId);
   if (!INVALID_ORDER_ID_VALUES.has(orderId.toLowerCase())) {
-    return JSON.stringify([kind, 'order', orderId, normalizeField(row.direction)]);
+    return JSON.stringify([kind, 'order', orderId, normalizeField(row.direction), row.transactionType]);
   }
   const fields = Object.keys(row).filter(key => key !== 'pageNumber' && key !== 'orderId').sort();
   return JSON.stringify([kind, 'details', fields.map(key => [key, normalizeField(row[key])])]);
@@ -40,7 +35,7 @@ function cardKey(kind, row) {
   const cards = [...(row.paymentMethod ?? '').matchAll(CARD_PATTERN)];
   if (cards.length !== 1) return '';
   const [, bank, tail] = cards[0];
-  return (bank === '招行' ? BILL_SOURCE.CMB : bank) + tail;
+  return (bank === '招行' ? BILL_SOURCE.CMB : bank === '中行' ? '中国银行' : bank) + tail;
 }
 
 /** 明确的钱包存取才可判为内部转账，返回预期的银行卡方向。普通转账、消费和还款沿用原方向。 */
@@ -76,20 +71,13 @@ function remember(matches, entry, candidate) {
   matches.set(entry, matches.has(entry) ? null : candidate);
 }
 
-/** 同卡同日同额内，逐对校验时间和方向，双方互为唯一候选才合并。 */
-function pairUnique(left, right, bank, exact) {
+/** 只连接互为唯一候选的两行。每轮独立计算候选，避免依赖文件或明细的排列顺序。 */
+function pairUnique(left, right, accepts, combine) {
   const matches = new Map();
   for (const primary of left) {
     if (primary.absorbed || primary.matched) continue;
     for (const other of right) {
-      if (other.absorbed) continue;
-      const a = primary.row;
-      const b = other.row;
-      const timed = a.time.length > DATE_LENGTH && b.time.length > DATE_LENGTH;
-      if (timed !== exact || (timed && a.time !== b.time)) continue;
-      if (!bank && primary.transfer && other.transfer && primary.transfer !== other.transfer) continue;
-      const direction = bank && primary.transfer ? primary.transfer : a.direction;
-      if (direction !== b.direction && direction !== DIRECTION.NEUTRAL && b.direction !== DIRECTION.NEUTRAL) continue;
+      if (other.absorbed || !accepts(primary, other)) continue;
       remember(matches, primary, other);
       remember(matches, other, primary);
     }
@@ -97,53 +85,161 @@ function pairUnique(left, right, bank, exact) {
   for (const primary of left) {
     const other = matches.get(primary);
     if (!other || matches.get(other) !== primary) continue;
-    const direction = bank && primary.transfer ? DIRECTION.INTERNAL :
-      primary.row.direction === DIRECTION.NEUTRAL ? other.row.direction : primary.row.direction;
-    primary.row = { ...primary.row, direction };
-    if (!bank) {
-      primary.transfer ||= other.transfer;
-      primary.fee ||= other.fee;
-    } else if (primary.fee) {
-      primary.row.transferFeeCents = primary.fee;
-    }
+    combine?.(primary, other);
     primary.origins.push(...other.origins);
     primary.matched = true;
     other.absorbed = true;
   }
 }
 
-/** 先合并支付宝与微信，再由两种钱包共同参与银行匹配，避免按导入顺序抢占银行流水。 */
-function matchSources(entries) {
+/** 拆分组合支付，支持余额放在银行卡或第三方钱包之前或之后。 */
+function paymentParts(row) {
+  return (row.paymentMethod ?? '').split(/[+＋]/).map(part => part.trim());
+}
+
+/** 美团余额加银行卡只允许指定的还款差额匹配，即使两边恰好等额也不合并。 */
+function matchesCardAmount(primary, other) {
+  const a = primary.row;
+  const b = other.row;
+  if (primary.kind === BILL_SOURCE.MEITUAN && primary.parts.length > 1) {
+    return primary.parts.length === 2 && primary.parts.includes(MEITUAN_PAYMENT.BALANCE) &&
+      a.transactionType === MEITUAN_TRANSACTION.REPAYMENT &&
+      b.direction === DIRECTION.EXPENSE && MEITUAN_BANK_PARTY.test(b.counterparty) &&
+      b.amountCents > 0 && b.amountCents < a.amountCents;
+  }
+  return a.amountCents - primary.fee === b.amountCents;
+}
+
+/** 同卡同日内先匹配到秒，再处理缺失时分秒或按日核对的美团余额混付。 */
+function pairCardGroup({ left, right }, bank) {
+  for (const exact of [true, false]) {
+    pairUnique(left, right, (primary, other) => {
+      const a = primary.row;
+      const b = other.row;
+      const mixedCard = bank && primary.kind === BILL_SOURCE.MEITUAN && primary.parts.length > 1;
+      const timed = !mixedCard && a.time.length > DATE_LENGTH && b.time.length > DATE_LENGTH;
+      if (timed !== exact || (timed && a.time !== b.time)) return false;
+      if (bank ? !matchesCardAmount(primary, other) : a.amountCents !== b.amountCents) return false;
+      if (!bank && primary.transfer && other.transfer && primary.transfer !== other.transfer) return false;
+      const direction = bank && primary.transfer ? primary.transfer : a.direction;
+      return direction === b.direction || direction === DIRECTION.NEUTRAL || b.direction === DIRECTION.NEUTRAL;
+    }, (primary, other) => {
+      const direction = bank && primary.transfer ? DIRECTION.INTERNAL :
+        primary.row.direction === DIRECTION.NEUTRAL ? other.row.direction : primary.row.direction;
+      primary.row = { ...primary.row, direction };
+      if (!bank) {
+        primary.transfer ||= other.transfer;
+        primary.fee ||= other.fee;
+      } else if (primary.fee) {
+        primary.row.transferFeeCents = primary.fee;
+      }
+    });
+  }
+}
+
+/** 仅对明确标有美团的渠道流水允许数秒入账差，不跨日期、不早于订单创建。 */
+function matchesWalletTime(order, wallet) {
+  if (order.time === wallet.time) return true;
+  if (!/美团/.test(wallet.counterparty + wallet.description + wallet.category)) return false;
+  if (order.createdTime && wallet.time < order.createdTime) return false;
+  const lag = Date.parse(order.time.replace(' ', 'T') + 'Z') - Date.parse(wallet.time.replace(' ', 'T') + 'Z');
+  return lag > 0 && lag <= MEITUAN_TIME_LAG_MS;
+}
+
+/** 渠道可能已带有银行来源。以美团原单为主，保留渠道金额和银行金额供追溯。 */
+function matchMeituanWallets(entries) {
+  const days = new Map();
   for (const entry of entries) {
+    if (entry.absorbed || entry.kind === BILL_SOURCE.CMB) continue;
+    const date = entry.row.time.slice(0, DATE_LENGTH);
+    if (!days.has(date)) days.set(date, { orders: [], wallets: [] });
+    const group = days.get(date);
+    if (entry.kind === BILL_SOURCE.MEITUAN) {
+      const channels = entry.parts.filter(part => part !== MEITUAN_PAYMENT.BALANCE);
+      if (channels.length !== 1 || entry.parts.length > 2) continue;
+      if (channels[0] === MEITUAN_PAYMENT.WECHAT) entry.channel = BILL_SOURCE.WECHAT;
+      else if (channels[0] === MEITUAN_PAYMENT.ALIPAY) entry.channel = BILL_SOURCE.ALIPAY;
+      else continue;
+      entry.matched = false;
+      group.orders.push(entry);
+    } else {
+      group.wallets.push(entry);
+    }
+  }
+  for (const { orders, wallets } of days.values()) {
+    pairUnique(orders, wallets, (order, wallet) => {
+      if (wallet.transfer || !wallet.origins.some(origin => origin.kind === order.channel)) return false;
+      const a = order.row;
+      const b = wallet.row;
+      if (a.direction !== b.direction && b.direction !== DIRECTION.NEUTRAL) return false;
+      const amountMatches = order.parts.length === 2
+        ? b.amountCents > 0 && b.amountCents < a.amountCents
+        : b.amountCents === a.amountCents;
+      return amountMatches && matchesWalletTime(a, b);
+    });
+  }
+}
+
+/** 还款可以同时有招行扣款和中行存入。按交易日匹配，保留钱包实付币种及所有原始来源。 */
+function matchBoc(entries, statements) {
+  const days = new Map();
+  for (const entry of statements) {
+    if (!days.has(entry.row.time)) days.set(entry.row.time, { payments: [], cards: [] });
+    days.get(entry.row.time).cards.push(entry);
+  }
+  for (const entry of entries) {
+    if (entry.absorbed || entry.kind === BILL_SOURCE.CMB) continue;
+    if (isBocRepayment(entry)) entry.row = { ...entry.row, direction: DIRECTION.INTERNAL };
+    const group = days.get(entry.row.time.slice(0, DATE_LENGTH));
+    if (!group) continue;
+    entry.matched = false;
+    group.payments.push(entry);
+  }
+  for (const { payments, cards } of days.values()) {
+    pairUnique(payments, cards, matchesBocTransaction, (payment, card) => {
+      const direction = payment.row.direction === DIRECTION.NEUTRAL ? card.row.direction : payment.row.direction;
+      payment.row = { ...payment.row, direction, currency: CURRENCY.CNY };
+    });
+  }
+}
+
+/** 支付宝与微信先按卡匹配，随后银行卡与各支付平台匹配，最后合并美团与代付渠道。 */
+function matchSources(entries) {
+  const active = entries.filter(({ kind, row }) => kind && kind !== BILL_SOURCE.BOC && (!row.currency || row.currency === CURRENCY.CNY) &&
+    !INACTIVE_STATUS.test(row.status));
+  for (const entry of active) {
     entry.transfer = transferDirection(entry);
+    // 花呗还款在支付宝常标为不计收支，只能与银行扣款核对，不能吸收同额收入。
+    if (isBocRepayment(entry) || (entry.kind === BILL_SOURCE.ALIPAY && accountingDirection(entry.row, entry.kind) === DIRECTION.INTERNAL)) {
+      entry.transfer = DIRECTION.EXPENSE;
+    }
     entry.fee = withdrawalFee(entry);
+    entry.card = cardKey(entry.kind, entry.row);
+    if (entry.kind === BILL_SOURCE.MEITUAN) entry.parts = paymentParts(entry.row);
   }
   for (const bank of [false, true]) {
     const groups = new Map();
-    for (const entry of entries) {
-      const { row, kind } = entry;
-      if (entry.absorbed || !kind || (row.currency && row.currency !== 'CNY')) continue;
-      if (INACTIVE_STATUS.test(row.status) || (!bank && kind === BILL_SOURCE.CMB)) continue;
-      const card = cardKey(kind, row);
-      if (!card) continue;
-      const amount = row.amountCents - (bank ? entry.fee : 0);
-      const key = JSON.stringify([row.time.slice(0, DATE_LENGTH), amount, card]);
+    for (const entry of active) {
+      const { row, kind, card } = entry;
+      if (entry.absorbed || !card) continue;
+      if (!bank && kind !== BILL_SOURCE.ALIPAY && kind !== BILL_SOURCE.WECHAT) continue;
+      const key = JSON.stringify([row.time.slice(0, DATE_LENGTH), card]);
       if (!groups.has(key)) groups.set(key, { left: [], right: [] });
       const group = groups.get(key);
       entry.matched = false;
       if (kind === (bank ? BILL_SOURCE.CMB : BILL_SOURCE.WECHAT)) group.right.push(entry);
       else group.left.push(entry);
     }
-    for (const { left, right } of groups.values()) {
-      if (!left.length || !right.length) continue;
-      pairUnique(left, right, bank, true);
-      pairUnique(left, right, bank, false);
+    for (const group of groups.values()) {
+      if (group.left.length && group.right.length) pairCardGroup(group, bank);
     }
   }
+  matchBoc(active, entries.filter(entry => entry.kind === BILL_SOURCE.BOC));
+  if (active.some(entry => entry.kind === BILL_SOURCE.MEITUAN)) matchMeituanWallets(active);
 }
 
 /**
- * 先合并同来源重叠文件，再按支付宝、微信、招行的优先级跨平台匹配。文件内相同记录按出现序号一一对应。
+ * 先合并同来源重叠文件，跨平台保留美团原单，否则按支付宝、微信、招行的优先级匹配。文件内相同记录按出现序号一一对应。
  * @param {Array} sources 已勾选文件，name 为文件名，kind 为 BILL_SOURCE，fileIndex 为导入序号，
  * rows 为原始明细。省略 kind 时沿用单一来源的原始行格式。
  * @returns {object} rows 为合并结果，duplicateCount 为减少的交易数。带来源的行中
@@ -178,7 +274,7 @@ export function mergeBills(sources) {
   const rows = [];
   for (const { row, kind, origins, absorbed } of entries) {
     if (absorbed) continue;
-    rows.push(kind ? { ...row, category: `${row.category} · ${kind}`, origins } : row);
+    rows.push(kind ? { ...row, direction: accountingDirection(row, kind), category: `${row.category} · ${kind}`, origins } : row);
   }
   return { rows, duplicateCount: totalInputCount - rows.length };
 }

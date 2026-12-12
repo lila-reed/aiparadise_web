@@ -20,24 +20,32 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6Z M8.5 12l2.5 2.5 5-5"/></svg>
         仅本地解析<span>，账单不会上传</span>
       </span>
+      <button type="button" class="site-topbar-share" id="share-page" title="分享账单分析器链接，不包含账单数据">分享</button>
+      <span class="page-share-status" id="share-status" role="status"></span>
     </header>
     <main>
       <section class="heading">
         <div>
           <div class="title"><h1>账单分析</h1><span id="source"></span></div>
-          <div class="subtitle" id="file-name" role="status">支持支付宝 CSV、微信 XLSX 和招商银行 PDF，可拖入追加</div>
+          <div class="subtitle" id="file-name" role="status">支持拖入总账单 JSON 或第三方 CSV、XLSX、PDF 账单</div>
         </div>
         <div class="actions">
           <button disabled title="暂未开放">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3q1 9 9 10-8 1-9 9-1-8-9-9 8-1 9-10ZM19 2v6m-3-3h6"/></svg>
             AI 分析建议 <small>即将开放</small>
           </button>
-          <input type="file" id="file" accept=".csv,text/csv" multiple hidden>
-          <input type="file" id="wechat-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
-          <input type="file" id="bank-file" accept=".pdf,application/pdf" multiple hidden>
+          <input type="file" id="json-file" multiple hidden>
+          <button id="import-json" title="追加一份或多份总账单 JSON">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>
+            导入总账单
+          </button>
+          <button id="export-json" disabled title="导出全部已导入文件的明细和勾选状态（JSON）">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>
+            导出总账单
+          </button>
           <button class="primary" id="import" aria-haspopup="dialog" aria-controls="import-dialog">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>
-            导入账单
+            导入第三方账单
           </button>
         </div>
       </section>
@@ -46,35 +54,46 @@
           <h2 id="import-title">选择账单类型</h2>
           <button class="text-button" id="close-import">关闭</button>
         </div>
-        <div class="import-grid">
+        <div class="import-grid"></div>
+        <template id="import-option">
           <div>
-            <button id="import-alipay">支付宝账单<small>CSV</small></button>
-            <button class="text-button" data-guide="alipay" aria-label="如何获取支付宝账单">如何获取</button>
+            <button type="button"><small></small></button>
+            <button type="button" class="text-button" data-guide aria-haspopup="dialog" aria-controls="guide-dialog">如何获取</button>
           </div>
-          <div>
-            <button id="import-wechat">微信账单<small>XLSX</small></button>
-            <button class="text-button" data-guide="wechat" aria-label="如何获取微信账单">如何获取</button>
-          </div>
-          <div>
-            <button id="import-meituan" disabled>美团钱包账单<small>暂未开放</small></button>
-            <button class="text-button" data-guide="meituan" aria-label="如何获取美团钱包账单">如何获取</button>
-          </div>
-          <div>
-            <button id="import-bank">招商银行账单<small>PDF</small></button>
-            <button class="text-button" data-guide="bank" aria-label="如何获取招商银行账单">如何获取</button>
-          </div>
-          <div>
-            <button id="import-boc-credit" disabled>中国银行信用卡账单<small>暂未开放</small></button>
-            <button class="text-button" data-guide="boc-credit" aria-label="如何获取中国银行信用卡账单">如何获取</button>
-          </div>
-          <div>
-            <button id="import-ccb" disabled>中国建设银行账单<small>暂未开放</small></button>
-            <button class="text-button" data-guide="ccb" aria-label="如何获取中国建设银行账单">如何获取</button>
-          </div>
+        </template>
+        <p id="guide-hint">可一次选择多份同类型账单，文件仅在本地解析。</p>
+      </dialog>
+      <dialog id="guide-dialog" aria-labelledby="guide-title">
+        <div class="panel-heading">
+          <h2 id="guide-title"></h2>
+          <button type="button" class="text-button" id="close-guide" autofocus>关闭</button>
         </div>
-        <p id="guide-hint" role="status">可一次选择多份同类型账单，文件仅在本地解析。</p>
+        <div id="guide-pages" aria-label="账单获取步骤" role="group"></div>
+        <div class="guide-controls">
+          <button type="button" id="guide-prev">上一张</button>
+          <span id="guide-count" role="status"></span>
+          <button type="button" id="guide-next">下一张</button>
+        </div>
       </dialog>
       <p role="alert" id="error" hidden></p>
+      <div id="import-warning" role="status" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20ZM12 9v5m0 3v.5"/></svg>
+        <div><strong>部分账单数据需要核对</strong><p id="issue-summary"></p></div>
+        <button type="button" id="show-issues" aria-haspopup="dialog" aria-controls="issue-dialog">查看解析详情</button>
+      </div>
+      <dialog id="issue-dialog" aria-labelledby="issue-title" aria-describedby="issue-note">
+        <div class="panel-heading">
+          <h2 id="issue-title"></h2>
+          <button class="text-button" id="close-issues" type="button" autofocus>关闭</button>
+        </div>
+        <p id="issue-note"></p>
+        <div id="issue-list" tabindex="0" aria-label="解析详情"></div>
+        <div id="issue-pager" hidden>
+          <button type="button" id="issue-prev">上一页</button>
+          <span id="issue-page" role="status"></span>
+          <button type="button" id="issue-next">下一页</button>
+        </div>
+      </dialog>
       <section id="files" class="panel" hidden>
         <div class="panel-heading">
           <h2>账单文件 <span id="file-count"></span></h2>
@@ -85,6 +104,7 @@
         </div>
         <div id="file-list" aria-label="选择参与统计的文件"></div>
         <p id="merged" role="status"></p>
+        <p class="archive-note">总账单 JSON 包含所有已导入文件的原始明细和勾选状态，包括未勾选文件。请妥善保管。</p>
       </section>
       <template id="filter-template">
         <div class="dates">
@@ -118,6 +138,13 @@
         </div>
       </template>
       <div id="workspace" hidden>
+        <div id="currencies" role="group" aria-label="切换统计币种" hidden></div>
+        <form id="pdf-report">
+          <label>PDF 仅列交易额大于 <input id="pdf-min" type="number" min="0" step="0.01" value="0" required aria-label="PDF 交易额门槛"> <span id="pdf-unit">元</span> 的交易对象</label>
+          <span>按交易额取前 100 名 · 不含交易明细</span>
+          <button class="primary" id="export-pdf">导出为 PDF</button>
+        </form>
+        <p id="pdf-error" class="filter-error" role="alert" hidden></p>
         <p id="warning" hidden></p>
         <section class="filters" id="chart-filters" aria-label="图表筛选">
           <strong>图表筛选</strong>
@@ -180,7 +207,7 @@
           <section class="filters" id="party-filters" aria-label="交易对象汇总筛选">
             <strong>对象筛选</strong>
           </section>
-          <p class="hint">分类按该对象的交易额从高到低排列，展开可查看金额。交易额为收入与支出之和，不含内部转账和不计收支流水。</p>
+          <p class="hint">分类按该对象的交易额从高到低排列，展开可查看金额。交易额为收入、抵扣退款后的支出、内部转账和不计收支流水之和。内部转账和不计收支不影响结余。</p>
           <p id="party-error" class="filter-error" role="alert" hidden></p>
           <div class="party-wrap">
             <table aria-label="按交易对象汇总">
@@ -209,7 +236,10 @@
           <div id="rules-text" hidden>
             <p>图表、交易对象汇总和明细共享勾选的文件，各自独立筛选。微信按交易类型、招行按交易摘要分类，同名分类按平台区分。</p>
             <p>同平台按交易订单号和收支类型去重，无订单号时匹配交易明细。招行对手按名称汇总，同名不同账号的交易归入同一对象。</p>
-            <p>跨平台按日期、人民币金额和本方卡号尾四位匹配，双方都有时间时精确到秒。仅合并唯一匹配，分类依次优先采用支付宝、微信、银行。普通交易收支相反时不合并，一方不计收支时采用另一方方向。</p>
+            <p>中行信用卡按交易日归类，人民币和美元分开统计。切换币种会更新全部图表和列表。信用卡还款归入内部转账。跨币种匹配采用支付平台记录的实付金额，来源中保留原币金额。</p>
+            <p>银行卡流水按日期、人民币金额和本方卡号尾四位匹配，双方都有时间时精确到秒。仅合并唯一匹配，分类依次优先采用美团、支付宝、微信、银行。普通交易收支相反时不合并，一方不计收支时采用另一方方向。</p>
+            <p>美团通过微信或支付宝付款时，核对时间和渠道金额。余额混付要求渠道金额小于实付额。余额与银行卡混付仅合并同日、同卡、对方为美团且银行支出较小的还款。合并金额取美团实付额。</p>
+            <p>美团退款按商家单号前缀抵扣原支出。美团月付还款和花呗还款计入内部转账，不重复计入支出。</p>
             <p>本人钱包充值、提现等与对应银行卡流水匹配后归入“内部转账”，按钱包原额统计一次，不影响结余。微信提现按备注中明确的服务费核对实际到账额。</p>
             <p>笔数含内部转账和不计收支流水。微信退款遵循原始收支标记。关闭、失败、取消或撤销的收入和支出按零元计算。仍属不计收支的支付宝退款按交易对方和商家订单号抵扣唯一原单的支出。招行流水按入账正负号统计。</p>
           </div>
@@ -235,6 +265,6 @@
       <p id="origin-note"></p>
       <div id="origins"></div>
     </dialog>
-    <div id="drop" hidden>松开以添加支付宝 CSV、微信 XLSX 或招商银行 PDF</div>
+    <div id="drop" hidden>松开以追加总账单 JSON 或第三方账单</div>
   </body>
 </html>

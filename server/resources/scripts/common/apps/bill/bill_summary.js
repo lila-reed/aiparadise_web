@@ -1,25 +1,49 @@
-/** 合并后的收支方向，内部转账和中性流水均保留原分类。 */
-export const DIRECTION = Object.freeze({
-  /** 实际收入。 */
-  INCOME: '收入',
-  /** 购入商品或服务等支出。 */
-  EXPENSE: '支出',
-  /** 不参与结余计算的流水。 */
-  NEUTRAL: '不计收支',
-  /** 内部账户之间的资金转移。 */
-  INTERNAL: '内部转账',
-});
+import { BILL_SOURCE, CURRENCY, DIRECTION, MEITUAN_TRANSACTION, PERIOD } from './bill_sources.js';
+
+export { DIRECTION };
 
 const REFUNDED = '退款成功';
 const VOID_STATUS = /关闭|失败|已取消|已撤销/;
 const MISSING_ID = /^(?:-+|\/+|无)$/;
 const DATE_LENGTH = 10;
 const MONTH_LENGTH = 7;
+const DEFAULT_CURRENCY = CURRENCY.CNY;
+const SUPPORTED_CURRENCIES = new Set(Object.values(CURRENCY));
 
-/** 按主来源、有效的商家订单号和同一交易对方关联原单。 */
+/** 未声明币种的历史账单按人民币处理。 */
+function currencyOf(row) {
+  return row.currency ?? DEFAULT_CURRENCY;
+}
+
+/** 汇总金额必须来自同一币种，避免把不同币种的分值直接相加。 */
+function assertSingleCurrency(rows) {
+  const currencies = new Set(rows.map(currencyOf));
+  if (currencies.size > 1) {
+    throw new RangeError(`不能直接汇总混合币种账单: ${[...currencies].join(', ')}`);
+  }
+}
+
+/** 先用原方向跨平台匹配，最后归类。即使未导入银行卡，也不重复统计已消费的信用账款。 */
+export function accountingDirection(row, kind = row.origins?.[0]?.kind) {
+  if (row.transactionType === MEITUAN_TRANSACTION.REFUND) return DIRECTION.NEUTRAL;
+  if (/失败|关闭|撤销|取消|处理中/.test(row.status)) return row.direction;
+  if (row.transactionType === MEITUAN_TRANSACTION.REPAYMENT && /美团月付/.test(row.description)) return DIRECTION.INTERNAL;
+  if ((!kind || kind === BILL_SOURCE.ALIPAY) && row.direction !== DIRECTION.INCOME &&
+      /花呗/.test([row.description, row.counterparty, row.category].join(' ')) &&
+      /还款/.test([row.description, row.status, row.category].join(' '))) return DIRECTION.INTERNAL;
+  return row.direction;
+}
+
+/** 美团支付和退款使用同一商家单号前缀，其他平台仍需商家单号与交易对方完全一致。 */
 function merchantKey(row) {
-  if (!row.merchantOrderId || MISSING_ID.test(row.merchantOrderId) || !row.counterparty) return null;
-  return JSON.stringify([row.counterparty, row.merchantOrderId, row.origins?.[0]?.kind]);
+  if (!row.merchantOrderId || MISSING_ID.test(row.merchantOrderId)) return null;
+  if (row.transactionType) {
+    if (![MEITUAN_TRANSACTION.PAYMENT, MEITUAN_TRANSACTION.REFUND].includes(row.transactionType)) return null;
+    const prefix = row.merchantOrderId.split('-', 1)[0].trim();
+    return prefix && !MISSING_ID.test(prefix) ? JSON.stringify([currencyOf(row), BILL_SOURCE.MEITUAN, prefix]) : null;
+  }
+  if (!row.counterparty) return null;
+  return JSON.stringify([currencyOf(row), row.counterparty, row.merchantOrderId, row.origins?.[0]?.kind]);
 }
 
 /** 金额全程以分计算，超出安全整数范围时报错，避免输出近似值。 */
@@ -36,8 +60,8 @@ function addCents(left, right) {
  */
 export function prepareBill(rows) {
   const entries = rows.map(row => ({
-    ...row, netCents: row.amountCents, refundCents: 0,
-    unmatchedRefund: row.direction === DIRECTION.NEUTRAL && row.status === REFUNDED,
+    ...row, direction: accountingDirection(row), netCents: row.amountCents, refundCents: 0,
+    unmatchedRefund: row.transactionType === MEITUAN_TRANSACTION.REFUND || (row.direction === DIRECTION.NEUTRAL && row.status === REFUNDED),
   }));
   const expenses = new Map();
   const refunds = new Map();
@@ -122,9 +146,10 @@ function groupFor(groups, key) {
 /** 按共用的账单筛选条件提取明细，数组条件内为 OR、不同字段之间为 AND。 */
 export function filterBill(entries, filters = {}) {
   const {
-    startDate, endDate, category, categories, counterparties, direction,
+    startDate, endDate, category, categories, counterparties, direction, currency,
   } = filters;
   if (startDate && endDate && startDate > endDate) throw new RangeError('开始日期不能晚于结束日期');
+  if (currency !== undefined && !SUPPORTED_CURRENCIES.has(currency)) throw new RangeError(`不支持的币种: ${currency}`);
   const selectedCategories = new Set(Array.isArray(categories) ? categories : []);
   const selectedCounterparties = new Set(Array.isArray(counterparties) ? counterparties : []);
   if (category) selectedCategories.add(category);
@@ -132,6 +157,7 @@ export function filterBill(entries, filters = {}) {
     const date = row.time.slice(0, DATE_LENGTH);
     return (!startDate || date >= startDate) && (!endDate || date <= endDate) &&
       (!direction || direction === row.direction) &&
+      (currency === undefined || currency === currencyOf(row)) &&
       (!selectedCategories.size || selectedCategories.has(row.category)) &&
       (!selectedCounterparties.size || selectedCounterparties.has(row.counterparty ?? ''));
   });
@@ -162,6 +188,7 @@ export function sortCounterparties(groups, field = 'totalCents', order = 'desc')
 
 /** 对已筛选的明细按交易对象汇总，分类金额使用与对象交易额相同的口径。 */
 export function summarizeCounterparties(rows) {
+  assertSingleCurrency(rows);
   const groups = new Map();
   for (const row of rows) {
     const group = groupFor(groups, row.counterparty ?? '');
@@ -169,14 +196,14 @@ export function summarizeCounterparties(rows) {
     // 最近交易时间包含内部转账和不计收支流水，其分类也保留在列表中。
     if (!group.lastTime || row.time > group.lastTime) group.lastTime = row.time;
     group.categoryAmounts ??= new Map();
-    const amount = row.direction === DIRECTION.INCOME || row.direction === DIRECTION.EXPENSE ? row.netCents : 0;
+    // 退款在原支出中抵扣后，以不计收支流水参与交易额。内部转账也只按合并后的金额计一次。
     const previous = group.categoryAmounts.get(row.category) ?? 0;
-    group.categoryAmounts.set(row.category, addCents(previous, amount));
+    group.categoryAmounts.set(row.category, addCents(previous, row.netCents));
   }
   return [...groups.values()].map(({ categoryAmounts, ...group }) => ({
     ...group,
-    /** 收入与抵扣关联退款后的支出之和，不包含内部转账和中性流水。 */
-    totalCents: addCents(group.incomeCents, group.expenseCents),
+    /** 四个方向的计入金额之和，仅用于交易额展示、筛选和排行。 */
+    totalCents: addCents(addCents(group.incomeCents, group.expenseCents), addCents(group.internalCents, group.neutralCents)),
     /** 分类名和交易额（分），金额相同按分类名排序。 */
     byCategory: Array.from(categoryAmounts, ([key, totalCents]) => ({ key, totalCents }))
       .sort((a, b) => b.totalCents - a.totalCents || a.key.localeCompare(b.key, 'zh-CN')),
@@ -193,6 +220,7 @@ export function summarizeCounterparties(rows) {
  * @param {string[]} [filters.categories] 多选交易分类。
  * @param {string[]} [filters.counterparties] 多选交易对方，空字符串匹配空名。
  * @param {string} [filters.direction] 收入、支出、不计收支或内部转账。
+ * @param {'CNY'|'USD'} [filters.currency] 币种，未标记币种的流水按 CNY 筛选。
  * @param {'month'|'day'} [filters.granularity] 趋势分组粒度。
  * @returns {object} rows 为筛选明细，totals 为合计，byCategory / byCounterparty 为分组汇总，trend 按时间升序。
  */
@@ -201,10 +229,21 @@ export function summarizeBill(entries, filters = {}) {
   return { ...overview, byCounterparty: summarizeCounterparties(overview.rows) };
 }
 
+/** 分币种汇总筛选后的账单，只返回实际存在明细的币种。 */
+export function summarizeByCurrency(entries, filters = {}) {
+  const filtered = filterBill(entries, filters);
+  const currencies = [...new Set(filtered.map(currencyOf))].sort();
+  return Object.fromEntries(currencies.map(currency => [
+    currency,
+    summarizeBill(entries, { ...filters, currency }),
+  ]));
+}
+
 /** 单独计算概览和图表，避免重算使用独立条件的交易对象列表。 */
 export function summarizeOverview(entries, filters = {}) {
-  const { granularity = 'month' } = filters;
+  const { granularity = PERIOD.MONTH } = filters;
   const rows = filterBill(entries, filters);
+  assertSingleCurrency(rows);
   const totals = emptyTotals();
   const categories = new Map();
   const periods = new Map();
@@ -212,7 +251,7 @@ export function summarizeOverview(entries, filters = {}) {
     const date = row.time.slice(0, DATE_LENGTH);
     accumulate(totals, row);
     accumulate(groupFor(categories, row.category), row);
-    accumulate(groupFor(periods, granularity === 'day' ? date : date.slice(0, MONTH_LENGTH)), row);
+    accumulate(groupFor(periods, granularity === PERIOD.DAY ? date : date.slice(0, MONTH_LENGTH)), row);
   }
   const trend = [...periods.values()].sort((a, b) => a.key.localeCompare(b.key));
   return { rows, totals, byCategory: [...categories.values()], trend };

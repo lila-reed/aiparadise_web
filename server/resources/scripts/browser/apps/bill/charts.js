@@ -1,6 +1,15 @@
+import { CURRENCY, PERIOD } from '../../../common/apps/bill/bill_sources.js';
 import { DIRECTION } from '../../../common/apps/bill/bill_summary.js';
 
-const CURRENCY = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
+const FORMATTERS = Object.fromEntries(Object.values(CURRENCY).map(currency => [
+  currency, new Intl.NumberFormat('zh-CN', { style: 'currency', currency }),
+]));
+let displayCurrency = CURRENCY.CNY;
+
+/** 切换当前视图的货币符号和图表单位，不做汇率换算。 */
+export function setDisplayCurrency(currency) {
+  displayCurrency = currency;
+}
 const CENTS_PER_YUAN = 100;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DAY_MS = 86400000;
@@ -16,9 +25,14 @@ export const SERIES = {
   [DIRECTION.INTERNAL]: 'internal',
 };
 
+/** 仅补充显示提示，保留有明确记录的零点时间。 */
+export function formatTradeTime(time) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(time) ? time + ' 时间不详' : time;
+}
+
 /** 将分转换为本地化货币文本。 */
-export function money(cents) {
-  return CURRENCY.format(cents / CENTS_PER_YUAN);
+export function money(cents, currency = displayCurrency) {
+  return FORMATTERS[currency].format(cents / CENTS_PER_YUAN);
 }
 
 /** 创建图表标签，分类文本只写入 textContent。 */
@@ -30,14 +44,20 @@ function label(parent, text, className = '') {
   return node;
 }
 
-/** 横向柱长相对最大分类，百分比为该类型下所有分类的金额占比。 */
-export function renderBars(categories, direction, onSelect) {
-  const host = document.getElementById('bars');
-  host.replaceChildren();
+/** 返回当前方向全部有金额的分类。 */
+export function categoryRanking(categories, direction) {
   const series = SERIES[direction];
   const field = series + 'Cents';
   const rows = categories.filter(row => row[field] > 0).sort((a, b) => b[field] - a[field]);
   const sum = rows.reduce((total, row) => total + row[field], 0);
+  return { series, field, rows, sum };
+}
+
+/** 横向柱长相对最大分类，百分比为该类型下所有分类的金额占比。 */
+export function renderBars(categories, direction, onSelect) {
+  const host = document.getElementById('bars');
+  host.replaceChildren();
+  const { series, field, rows, sum } = categoryRanking(categories, direction);
   if (!sum) label(host, '暂无' + direction + '金额', 'empty');
   for (const row of rows) {
     const button = document.createElement('button');
@@ -89,15 +109,8 @@ function gridStep(max) {
   return Math.ceil(rough / unit) * unit;
 }
 
-/** 绘制等距自然日或月折线，空档回到零。 */
-function drawTrend(rows, series, daily) {
-  trend.replaceChildren();
-  if (!rows.length) {
-    label(trend, '暂无交易记录', 'empty');
-    return;
-  }
-  const width = trend.clientWidth;
-  const height = trend.clientHeight;
+/** 屏幕与 PDF 共用日历轴、空档补零和金额刻度。 */
+export function trendLayout(rows, series, daily, width, height, gap = LABEL_GAP) {
   const amounts = new Map(rows.map(row => [periodNumber(row.key, daily), row]));
   const first = periodNumber(rows[0].key, daily);
   const last = periodNumber(rows.at(-1).key, daily);
@@ -110,22 +123,15 @@ function drawTrend(rows, series, daily) {
   const span = last - first;
   const x = index => left + (right - left) * (span ? (index - first) / span : 0.5);
   const y = cents => bottom - (bottom - top) * cents / (step * GRID_COUNT);
-  const plot = svg(trend, 'svg', { width, height, role: 'img', 'aria-label': '收支走势，单位为元' });
-  for (let i = 0; i <= GRID_COUNT; i++) {
-    const value = i * step;
-    const dy = y(value);
-    svg(plot, 'line', { x1: left, y1: dy, x2: right, y2: dy });
-    svg(plot, 'text', { x: left - 9, y: dy + 4, 'text-anchor': 'end' }, value / CENTS_PER_YUAN);
-  }
-  const ticks = Math.min(span, Math.max(1, Math.floor((right - left) / LABEL_GAP)));
+  const labels = [];
+  const ticks = Math.min(span, Math.max(1, Math.floor((right - left) / gap)));
   const sameYear = rows[0].key.slice(0, 4) === rows.at(-1).key.slice(0, 4);
   for (let i = 0; i <= ticks; i++) {
     const index = first + Math.round(span * i / (ticks || 1));
     const date = periodLabel(index, daily);
     const text = daily ? date.slice(5).replace('-', '/') : sameYear ? Number(date.slice(5)) + '月' : date.slice(2).replace('-', '/');
-    svg(plot, 'text', { x: x(index), y: height - 4, 'text-anchor': 'middle' }, text);
+    labels.push({ index, text });
   }
-
   // 长时间无交易时只画空档的首尾两个零点，避免为每个空白日创建节点。
   const indices = new Set();
   for (const index of amounts.keys()) {
@@ -133,6 +139,31 @@ function drawTrend(rows, series, daily) {
     indices.add(index);
     if (index < last) indices.add(index + 1);
   }
+  return { left, right, top, bottom, step, x, y, span, amounts, first, last, indices, labels };
+}
+
+/** 绘制等距自然日或月折线，空档回到零。 */
+function drawTrend(rows, series, daily) {
+  trend.replaceChildren();
+  if (!rows.length) {
+    label(trend, '暂无交易记录', 'empty');
+    return;
+  }
+  const width = trend.clientWidth;
+  const height = trend.clientHeight;
+  const { left, right, top, bottom, step, x, y, span, amounts, first, last, indices, labels } =
+    trendLayout(rows, series, daily, width, height);
+  const plot = svg(trend, 'svg', { width, height, role: 'img', 'aria-label': '收支走势，单位为' + displayCurrency });
+  for (let i = 0; i <= GRID_COUNT; i++) {
+    const value = i * step;
+    const dy = y(value);
+    svg(plot, 'line', { x1: left, y1: dy, x2: right, y2: dy });
+    svg(plot, 'text', { x: left - 9, y: dy + 4, 'text-anchor': 'end' }, value / CENTS_PER_YUAN);
+  }
+  for (const { index, text } of labels) {
+    svg(plot, 'text', { x: x(index), y: height - 4, 'text-anchor': 'middle' }, text);
+  }
+
   const defs = svg(plot, 'defs', {});
   for (const name of series) {
     const key = SERIES[name];
@@ -195,8 +226,8 @@ export function renderTrend(rows, granularity, direction) {
   const legend = document.getElementById('legend');
   legend.replaceChildren();
   for (const name of series) label(legend, name, SERIES[name]);
-  label(legend, '单位：元');
+  label(legend, displayCurrency === CURRENCY.USD ? '单位：美元' : '单位：人民币元');
   resizeObserver?.disconnect();
-  resizeObserver = new ResizeObserver(() => drawTrend(rows, series, granularity === 'day'));
+  resizeObserver = new ResizeObserver(() => drawTrend(rows, series, granularity === PERIOD.DAY));
   resizeObserver.observe(trend);
 }

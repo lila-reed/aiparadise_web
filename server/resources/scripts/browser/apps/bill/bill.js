@@ -1,19 +1,21 @@
+import { CURRENCY, PERIOD } from '../../../common/apps/bill/bill_sources.js';
+import { DATE_LOCALE, FORMAT } from './bill_config.js';
 import {
   DIRECTION, filterBill, sortBillRows, sortCounterparties, summarizeCounterparties, summarizeOverview,
 } from '../../../common/apps/bill/bill_summary.js';
-import { SERIES, renderBars, renderTrend, money } from './charts.js';
-import { bindBillFiles } from './bill_files.js';
+import { bindPageShare } from '../../page_share.js';
+import { SERIES, formatTradeTime, renderBars, renderTrend, money, setDisplayCurrency } from './charts.js';
+import { bindBillFiles, downloadFile } from './bill_files.js';
 import { createFilters, filterOptions, UNKNOWN_PARTY } from './bill_filters.js';
 
 const DETAIL_PAGE_SIZE = 15;
 const PARTY_PAGE_SIZE = 8;
 const CATEGORY_PREVIEW_SIZE = 3;
-const DEFAULT_PERIOD = 'month';
 /** 读取页面控件。 */
 const get = id => document.getElementById(id);
 let entries = [];
 let summary;
-let granularity = DEFAULT_PERIOD;
+let granularity = PERIOD.MONTH;
 
 /** 仅用文本节点显示外部文件内容。 */
 function cell(row, content, className = '') {
@@ -72,8 +74,10 @@ function showOrigins({ origins, category, direction, transferFeeCents }) {
   const list = get('origins');
   list.replaceChildren();
   const crossPlatform = new Set(origins.map(origin => origin.kind)).size > 1;
+  const crossCurrency = new Set(origins.map(origin => origin.row.currency || CURRENCY.CNY)).size > 1;
   get('origin-note').textContent = crossPlatform
     ? `合并为一笔「${category}」，计入「${direction}」。` +
+      (crossCurrency ? '按支付平台人民币实付额统计，美元原额仅供核对。' : '') +
       (transferFeeCents ? `微信原额含服务费 ${money(transferFeeCents)}，按扣费后到账额匹配。` : '')
     : origins.length > 1 ? '多份账单有相同交易，已去重。' : '此交易来自以下账单。';
   for (const { kind, name, fileIndex, row } of origins) {
@@ -84,7 +88,8 @@ function showOrigins({ origins, category, direction, transferFeeCents }) {
     file.textContent = `${fileIndex}. ${name}`;
     const data = document.createElement('dl');
     for (const [label, value] of [
-      ['交易时间', row.time], ['原始金额', row.direction + ' ' + money(row.amountCents)],
+      ['交易时间', formatTradeTime(row.time)], ['原始金额', row.direction + ' ' + money(row.amountCents, row.currency || CURRENCY.CNY)],
+      ...(row.postingDate ? [['银行记账日', row.postingDate], ['交易描述', row.description]] : []),
       ['原始分类', row.category], ['交易对方', row.counterparty || UNKNOWN_PARTY],
       ['收付款方式', row.paymentMethod], ['交易状态', row.status],
     ]) {
@@ -106,7 +111,7 @@ get('origin-dialog').onclose = () => get('origins').replaceChildren();
 
 /** 保留原始金额，并列展示本次计入该组的数值。 */
 function renderTransaction(row, item) {
-  cell(row, item.time);
+  cell(row, formatTradeTime(item.time), 'trade-time');
   const merchant = cell(row, item.counterparty || UNKNOWN_PARTY, 'merchant');
   const description = document.createElement('small');
   description.textContent = item.description;
@@ -153,18 +158,21 @@ function renderCategories(host, categories) {
 function renderParty(row, item) {
   const name = item.key || UNKNOWN_PARTY;
   const party = cell(row, name, 'party-name');
-  if (item.internalCount) {
-    const transfers = document.createElement('small');
-    transfers.className = 'internal';
-    transfers.textContent = `内部转账 ${item.internalCount} 笔 · ${money(item.internalCents)}`;
-    party.append(transfers);
+  for (const direction of [DIRECTION.INTERNAL, DIRECTION.NEUTRAL]) {
+    const key = SERIES[direction];
+    const count = item[key + 'Count'];
+    if (!count) continue;
+    const line = document.createElement('small');
+    line.className = key;
+    line.textContent = `${direction} ${count} 笔 · ${money(item[key + 'Cents'])}`;
+    party.append(line);
   }
   renderCategories(party, item.byCategory);
   cell(row, String(item.count));
   cell(row, money(item.incomeCents), 'income');
   cell(row, money(item.expenseCents), 'expense');
   cell(row, money(item.totalCents), 'total');
-  cell(row, item.lastTime);
+  cell(row, formatTradeTime(item.lastTime));
   const button = document.createElement('button');
   button.className = 'text-button';
   button.textContent = '查看明细';
@@ -251,13 +259,20 @@ function refreshCharts() {
 /** 按月和按日切换不重置其他图表或表格。 */
 function drawTrend() {
   const { totals, trend } = summary;
+  renderTrend(trend, granularity, trendDirection(totals));
+}
+
+/** PDF 与页面使用相同的收支系列。 */
+function trendDirection(totals) {
   const onlyTransfers = totals.count > 0 && !totals.incomeCount && !totals.expenseCount;
-  renderTrend(trend, granularity, get('direction').value || (onlyTransfers ? get('ranking').value : ''));
+  return get('direction').value || (onlyTransfers ? get('ranking').value : '');
 }
 
 /** 三个视图共享文件范围，各自保留筛选条件。 */
 function displayBill(prepared, reset) {
   entries = prepared;
+  get('pdf-unit').textContent = selectedCurrency === CURRENCY.USD ? '美元' : '元';
+  get('pdf-error').hidden = true;
   const missing = entries.filter(row => row.unmatchedRefund).length;
   get('warning').hidden = !missing;
   get('warning').textContent = missing ? `所选账单有 ${missing} 笔退款无法匹配唯一原支出，未抵扣。请核对文件范围。` : '';
@@ -283,4 +298,69 @@ get('rules').onclick = event => {
   rules.hidden = !rules.hidden;
   event.currentTarget.setAttribute('aria-expanded', !rules.hidden);
 };
-bindBillFiles(displayBill);
+const CURRENCY_NAMES = { [CURRENCY.CNY]: '人民币', [CURRENCY.USD]: '美元' };
+let selectedCurrency = CURRENCY.CNY;
+
+/** 文件范围变更时按结算币种分组，保证排序、图表、金额和筛选器始终对应同一币种。 */
+function displayCurrencies(prepared, reset) {
+  const host = get('currencies');
+  const groups = Object.groupBy(prepared, row => row.currency || CURRENCY.CNY);
+  const currencies = Object.keys(CURRENCY_NAMES).filter(code => groups[code]);
+  host.replaceChildren();
+  host.hidden = !groups[CURRENCY.USD];
+  if (!currencies.length) {
+    displayBill([], true);
+    return;
+  }
+
+  /** 币种改变时清除上一币种的日期、分类和对象限制。 */
+  function select(code) {
+    const changed = selectedCurrency !== code;
+    selectedCurrency = code;
+    setDisplayCurrency(code);
+    for (const button of host.children) button.setAttribute('aria-pressed', String(button.value === code));
+    displayBill(groups[code], changed || reset);
+  }
+  for (const code of currencies) {
+    const button = document.createElement('button');
+    button.value = code;
+    button.textContent = `${CURRENCY_NAMES[code]} ${code} · ${groups[code].length} 笔`;
+    button.onclick = () => select(code);
+    host.append(button);
+  }
+  select(!reset && groups[selectedCurrency] ? selectedCurrency : currencies[0]);
+}
+
+/** 提交时固定当前两个统计范围，导出过程中切换筛选不改变本次报告。 */
+get('pdf-report').onsubmit = async event => {
+  event.preventDefault();
+  const button = get('export-pdf');
+  const error = get('pdf-error');
+  error.hidden = true;
+  button.disabled = true;
+  button.textContent = '生成中…';
+  try {
+    const charts = chartFilters.read();
+    const parties = partyFilters.read();
+    const overview = summarizeOverview(entries, { ...charts, granularity });
+    const currency = selectedCurrency;
+    const report = {
+      charts, parties, currency, granularity,
+      direction: trendDirection(overview.totals), ranking: get('ranking').value,
+      minimum: Math.round(get('pdf-min').valueAsNumber * 100),
+      totals: overview.totals, trend: overview.trend, categories: overview.byCategory,
+      groups: summarizeCounterparties(filterBill(entries, parties)),
+    };
+    const { renderReport } = await import('./bill_report.js');
+    downloadFile(await renderReport(report), '账单分析-' + currency + '-' + new Date().toLocaleDateString(DATE_LOCALE) + '.' + FORMAT.PDF);
+  } catch (reason) {
+    error.textContent = 'PDF 导出失败，' + reason.message;
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
+    button.textContent = '导出为 PDF';
+  }
+};
+
+bindPageShare(get('share-page'), get('share-status'));
+bindBillFiles(displayCurrencies);

@@ -1,4 +1,6 @@
 /** 招商银行 PDF 交易流水解析器，不依赖 PDF.js。 */
+import { BANK_TITLE, CURRENCY, DIRECTION, POSTED_STATUS } from './bill_sources.js';
+import { reportIssue } from './bill_issues.js';
 
 /** 招行六列表格的列名与标准起始横坐标，单位为 PDF 点。 */
 const HEADERS = [
@@ -81,33 +83,53 @@ function parseCounterparty(value) {
 }
 
 /** 解析招商银行 PDF.js 每页 textContent.items，返回规范化账单记录。 */
-export function parseCmbStatement(pages) {
+export function parseCmbStatement(pages, options = {}) {
   if (!Array.isArray(pages) || pages.length === 0) throw new Error('无效的招商银行流水：没有页面');
   const result = [];
   let accountLast4 = '';
 
   pages.forEach((page, pageIndex) => {
     const pageNumber = pageIndex + 1;
-    const items = prepareItems(page);
-    const { anchors, headerY } = validateHeader(items, pageNumber);
+    let items;
+    let header;
+    try {
+      items = prepareItems(page);
+      header = validateHeader(items, pageNumber);
+    } catch (error) {
+      if (pageIndex === 0 || !options.onIssue) throw error;
+      reportIssue(options, `第 ${pageNumber} 页`, error, '', false);
+      return;
+    }
+    const { anchors, headerY } = header;
     if (pageIndex === 0) {
       const text = items.filter(item => item.y > headerY).map(item => item.text).join('').replace(/\s+/g, '');
-      if (!text.includes('招商银行交易流水')) throw new Error('首页缺少招商银行交易流水标题');
+      if (!text.includes(BANK_TITLE.CMB)) throw new Error('首页缺少招商银行交易流水标题');
       const account = /账号[:：]?[\d*]{6,15}(\d{4})(?!\d)/.exec(text);
       if (account) accountLast4 = account[1];
     }
 
     const body = items.filter(item => item.y < headerY);
     const dateItems = body.filter(item => Math.abs(item.x - anchors[0]) <= COLUMN_TOLERANCE && /^\d{4}[-/]/.test(item.text));
-    const rows = dateItems.map(item => ({ y: item.y, cells: HEADERS.map(() => []) }))
-      .sort((a, b) => b.y - a.y);
-    // 用币种列交叉检查，避免日期损坏时漏掉首行或末行。
     const currencies = body.filter(item => Math.abs(item.x - anchors[1]) <= COLUMN_TOLERANCE && /^[A-Z]{3}$/.test(item.text));
-    if (!rows.length || currencies.length !== rows.length) throw new Error(`第 ${pageNumber} 页存在没有有效日期或币种的记录`);
+    if (!options.onIssue && (!dateItems.length || currencies.length !== dateItems.length)) {
+      throw new Error(`第 ${pageNumber} 页存在没有有效日期或币种的记录`);
+    }
+    // 日期列下方还可能有页脚说明。只用同一基线上的币种补定位损坏日期的行。
+    const orphanCurrencies = currencies.filter(item => !dateItems.some(date => Math.abs(date.y - item.y) <= ROW_TOLERANCE));
+    const rows = [...dateItems, ...orphanCurrencies].map(item => ({ y: item.y, cells: HEADERS.map(() => []) }))
+      .sort((a, b) => b.y - a.y);
+    if (!rows.length) {
+      reportIssue(options, `第 ${pageNumber} 页`, new Error('没有可识别的交易行'));
+      return;
+    }
 
     for (let index = 1; index < rows.length; index += 1) {
       const gap = rows[index - 1].y - rows[index].y;
-      if (gap < 18 || gap > 34) throw new Error(`第 ${pageNumber} 页交易行间距异常，可能有缺失或损坏的记录`);
+      if (gap < 18 || gap > 34) {
+        const issue = new Error(`第 ${pageNumber} 页交易行间距异常，可能有缺失或损坏的记录`);
+        if (!options.onIssue) throw issue;
+        reportIssue(options, `第 ${pageNumber} 页第 ${index + 1} 笔附近`, issue, '', true);
+      }
     }
 
     for (const item of body) {
@@ -117,33 +139,38 @@ export function parseCmbStatement(pages) {
       row.cells[column].push(item);
     }
 
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       const cellText = row.cells.map(cell => cell.sort((a, b) => b.y - a.y || a.x - b.x).map(item => item.text).join(' ').trim());
       const [dateText, currency, amountText, balanceText, description, counterpartyText] = cellText;
-      const time = parseTime(dateText, pageNumber);
-      if (currency !== 'CNY') throw new Error(`第 ${pageNumber} 页 ${time} 货币必须为 CNY`);
-      if (!amountText || !balanceText || !description) throw new Error(`第 ${pageNumber} 页 ${time} 交易行字段缺失`);
-      const amount = parseMoney(amountText, pageNumber, '交易金额');
-      const balance = parseMoney(balanceText, pageNumber, '联机余额');
-      const signedAmount = amount.cents * amount.sign;
-      const direction = signedAmount > 0 ? '收入' : signedAmount < 0 ? '支出' : '不计收支';
-      result.push({
-        time,
-        category: description,
-        description,
-        direction,
-        amountCents: amount.cents,
-        balanceCents: balance.cents * balance.sign,
-        currency,
-        ...parseCounterparty(counterpartyText),
-        accountLast4,
-        paymentMethod: accountLast4 ? `招商银行（尾号${accountLast4}）` : '招商银行',
-        status: '已记账',
-        orderId: '',
-        merchantOrderId: '',
-        note: '',
-        pageNumber,
-      });
+      try {
+        const time = parseTime(dateText, pageNumber);
+        if (currency !== CURRENCY.CNY) throw new Error(`货币必须为 ${CURRENCY.CNY}`);
+        if (!amountText || !balanceText || !description) throw new Error('交易行字段缺失');
+        const amount = parseMoney(amountText, pageNumber, '交易金额');
+        const balance = parseMoney(balanceText, pageNumber, '联机余额');
+        const signedAmount = amount.cents * amount.sign;
+        const direction = signedAmount > 0 ? DIRECTION.INCOME : signedAmount < 0 ? DIRECTION.EXPENSE : DIRECTION.NEUTRAL;
+        result.push({
+          time,
+          category: description,
+          description,
+          direction,
+          amountCents: amount.cents,
+          balanceCents: balance.cents * balance.sign,
+          currency,
+          ...parseCounterparty(counterpartyText),
+          accountLast4,
+          paymentMethod: accountLast4 ? `招商银行（尾号${accountLast4}）` : '招商银行',
+          status: POSTED_STATUS,
+          orderId: '',
+          merchantOrderId: '',
+          note: '',
+          pageNumber,
+        });
+      } catch (error) {
+        const safeFields = [dateText, currency, amountText, balanceText, description, parseCounterparty(counterpartyText).counterparty];
+        reportIssue(options, `第 ${pageNumber} 页第 ${index + 1} 笔`, error, safeFields);
+      }
     }
   });
   if (result.length === 0) throw new Error('无效的招商银行流水：没有交易记录');

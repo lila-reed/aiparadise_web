@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
   DIRECTION, filterBill, prepareBill, sortBillRows, sortCounterparties, summarizeBill,
+  summarizeByCurrency, summarizeCounterparties, summarizeOverview,
 } = require('../../resources/scripts/common/apps/bill/bill_summary.js');
 const { parseAlipayCsv } = require('../../resources/scripts/common/apps/bill/alipay_csv.js');
 
@@ -105,7 +106,7 @@ test('summarizeBill 空结果返回零汇总和空聚合数组', () => {
   assert.deepEqual(empty.trend, []);
 });
 
-test('内部转账单独汇总，保留笔数和时间但不计入收支及对象交易额', () => {
+test('内部转账单独汇总，保留收支口径并计入对象交易额', () => {
   const entries = prepareBill([
     row({ direction: DIRECTION.INTERNAL, amountCents: 2500, counterparty: '甲', category: '账户划转' }),
     row({ direction: DIRECTION.INCOME, amountCents: 1000, counterparty: '甲', category: '工资' }),
@@ -125,13 +126,41 @@ test('内部转账单独汇总，保留笔数和时间但不计入收支及对�
   assert.equal(merchant.count, 3);
   assert.equal(merchant.internalCount, 1);
   assert.equal(merchant.internalCents, 2500);
-  assert.equal(merchant.totalCents, 1300);
-  assert.deepEqual(merchant.byCategory.find(item => item.key === '账户划转'), { key: '账户划转', totalCents: 0 });
+  assert.equal(merchant.totalCents, 3800);
+  assert.deepEqual(merchant.byCategory.find(item => item.key === '账户划转'), { key: '账户划转', totalCents: 2500 });
   assert.equal(merchant.lastTime, '2026-01-15 12:00:00');
   assert.equal(transferOnly.rows.length, 1);
   assert.equal(transferOnly.totals.internalCents, 2500);
   assert.equal(transferOnly.totals.balanceCents, 0);
-  assert.equal(transferOnly.byCounterparty[0].totalCents, 0);
+  assert.equal(transferOnly.byCounterparty[0].totalCents, 2500);
+});
+
+test('交易对象交易额纳入净支出、收入、中性退款及内部转账，收支结余口径不变', () => {
+  const entries = prepareBill([
+    row({ counterparty: '综合对象', category: '消费', merchantOrderId: 'PART', amountCents: 1000 }),
+    row({ counterparty: '综合对象', category: '退款', direction: DIRECTION.NEUTRAL,
+      status: '退款成功', merchantOrderId: 'PART', amountCents: 200 }),
+    row({ counterparty: '综合对象', category: '消费', merchantOrderId: 'FULL', amountCents: 300 }),
+    row({ counterparty: '综合对象', category: '退款', direction: DIRECTION.NEUTRAL,
+      status: '退款成功', merchantOrderId: 'FULL', amountCents: 300 }),
+    row({ counterparty: '综合对象', category: '收入', direction: DIRECTION.INCOME, amountCents: 500 }),
+    row({ counterparty: '综合对象', category: '划转', direction: DIRECTION.INTERNAL, amountCents: 700 }),
+    row({ counterparty: '仅内部', category: '划转', direction: DIRECTION.INTERNAL, amountCents: 900 }),
+    row({ counterparty: '仅中性', category: '其他', direction: DIRECTION.NEUTRAL, amountCents: 400 }),
+    row({ counterparty: '零金额', category: '关闭', status: '交易关闭', amountCents: 600 }),
+  ]);
+  const summary = summarizeBill(entries);
+  const byKey = new Map(summary.byCounterparty.map(group => [group.key, group]));
+  assert.deepEqual([summary.totals.incomeCents, summary.totals.expenseCents, summary.totals.balanceCents], [500, 800, -300]);
+  assert.deepEqual([byKey.get('综合对象').incomeCents, byKey.get('综合对象').expenseCents,
+    byKey.get('综合对象').neutralCents, byKey.get('综合对象').internalCents,
+    byKey.get('综合对象').totalCents], [500, 800, 500, 700, 2500]);
+  assert.equal(byKey.get('综合对象').byCategory.find(item => item.key === '退款').totalCents, 500);
+  assert.equal(byKey.get('仅内部').totalCents, 900);
+  assert.equal(byKey.get('仅中性').totalCents, 400);
+  assert.equal(byKey.get('零金额').totalCents, 0);
+  assert.deepEqual(sortCounterparties(summary.byCounterparty).map(group => group.key),
+    ['综合对象', '仅内部', '仅中性', '零金额']);
 });
 
 test('merchantKey 按来源平台隔离相同商户订单号的退款匹配', () => {
@@ -171,9 +200,9 @@ test('summarizeBill 返回按交易对方汇总，退款按抵扣后支出计算
 
   assert.deepEqual(
     [merchant.incomeCents, merchant.expenseCents, merchant.neutralCents, merchant.totalCents, merchant.lastTime],
-    [500, 700, 300, 1200, '2026-01-15 09:00:00'],
+    [500, 700, 300, 1500, '2026-01-15 09:00:00'],
   );
-  assert.deepEqual([unnamed.totalCents, unnamed.lastTime], [0, '2026-01-20 09:00:00']);
+  assert.deepEqual([unnamed.totalCents, unnamed.lastTime], [80, '2026-01-20 09:00:00']);
 });
 
 test('对象内按分类合计降序，跨月退款抵扣原分类，筛选后重新排名', () => {
@@ -188,7 +217,7 @@ test('对象内按分类合计降序，跨月退款抵扣原分类，筛选后�
   ]);
   const { byCounterparty } = summarizeBill(entries);
   assert.deepEqual(byCounterparty[0].byCategory, [
-    { key: '交通', totalCents: 800 }, { key: '餐饮', totalCents: 750 }, { key: '退款', totalCents: 0 },
+    { key: '交通', totalCents: 800 }, { key: '餐饮', totalCents: 750 }, { key: '退款', totalCents: 300 },
   ]);
   const january = summarizeBill(entries, { endDate: '2026-01-31', categories: ['餐饮', '交通'] });
   assert.deepEqual(january.byCounterparty[0].byCategory, [
@@ -234,4 +263,43 @@ test('倒序 CSV 的关闭订单只归零一次，部分退款计入原分类，
   assert.equal(byCategory.find(group => group.key === '餐饮').expenseCents, 110);
   assert.deepEqual(trend.map(group => [group.key, group.expenseCents]), [['2025-01', 110], ['2025-02', 0]]);
   assert.throws(() => summarizeBill(entries, { startDate: '2025-02-03', endDate: '2025-01-03' }), /开始日期/);
+});
+
+test('账单按币种筛选和汇总，未标币种视为 CNY', () => {
+  const entries = prepareBill([
+    row({ amountCents: 1000 }),
+    row({ currency: 'CNY', direction: DIRECTION.INCOME, amountCents: 2000 }),
+    row({ currency: 'USD', amountCents: 300 }),
+  ]);
+
+  assert.deepEqual(filterBill(entries, { currency: 'CNY' }), entries.slice(0, 2));
+  assert.deepEqual(filterBill(entries, { currency: 'USD' }), entries.slice(2));
+  const summaries = summarizeByCurrency(entries);
+  assert.deepEqual(Object.keys(summaries), ['CNY', 'USD']);
+  assert.equal(summaries.CNY.totals.count, 2);
+  assert.equal(summaries.CNY.totals.balanceCents, 1000);
+  assert.equal(summaries.USD.totals.expenseCents, 300);
+  assert.deepEqual(Object.keys(summarizeByCurrency(entries, { currency: 'USD' })), ['USD']);
+  assert.deepEqual(summarizeByCurrency(entries, { category: 'missing' }), {});
+  assert.throws(() => filterBill(entries, { currency: 'EUR' }), RangeError);
+});
+
+test('单币种汇总接口拒绝混币，prepareBill 不跨币种关联退款', () => {
+  const mixed = prepareBill([
+    row({ merchantOrderId: 'SAME', currency: 'USD', amountCents: 1000 }),
+    row({ merchantOrderId: 'SAME', currency: 'CNY', direction: DIRECTION.NEUTRAL,
+      status: '退款成功', amountCents: 400 }),
+    row({ currency: 'USD', direction: DIRECTION.INTERNAL, amountCents: 200 }),
+    row({ currency: 'CNY', direction: DIRECTION.INCOME, amountCents: 500 }),
+  ]);
+
+  assert.equal(mixed[0].refundCents, 0);
+  assert.equal(mixed[1].unmatchedRefund, true);
+  assert.throws(() => summarizeBill(mixed), /混合币种/);
+  assert.throws(() => summarizeOverview(mixed), /混合币种/);
+  assert.throws(() => summarizeCounterparties(mixed), /混合币种/);
+  const usdSummary = summarizeByCurrency(mixed).USD;
+  assert.equal(usdSummary.totals.internalCents, 200);
+  assert.equal(usdSummary.totals.balanceCents, -1000);
+  assert.equal(usdSummary.byCounterparty[0].balanceCents, -1000);
 });

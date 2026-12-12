@@ -223,7 +223,7 @@ test('重叠账单先去重再关联跨文件退款，切换文件范围可恢�
   const report = summarizeBill(prepareBill(merged.rows));
   assert.equal(report.totals.count, 3);
   assert.equal(report.totals.expenseCents, 4500);
-  assert.equal(report.byCounterparty[0].totalCents, 4500);
+  assert.equal(report.byCounterparty[0].totalCents, 6500);
   assert.equal(report.byCounterparty[0].lastTime, refund.time);
   assert.equal(summarizeBill(prepareBill(mergeBills([april]).rows)).totals.expenseCents, 6500);
   const mayOnly = prepareBill(mergeBills([may]).rows);
@@ -309,14 +309,14 @@ test('银行卡向本人微信、支付宝充值支持两侧方向相反，失�
   }
 });
 
-test('余额宝转出到银行卡属于内部转账，普通转账、商户充值、信用还款不属于内部转账', () => {
+test('余额宝转出到银行卡属于内部转账，普通转账、商户充值、信用卡还款不属于内部转账', () => {
   const [a, b] = statements();
   Object.assign(a.rows[0], { category: '投资理财', description: '余额宝-转出到银行卡', direction: '不计收支' });
   b.rows[0].direction = '收入';
   assert.equal(mergeBills([a, b]).rows[0].direction, '内部转账');
   b.rows[0].direction = '支出';
   for (const change of [
-    { category: '信用借还', description: '花呗自动还款' },
+    { category: '信用借还', description: '信用卡还款' },
     { category: '充值缴费', description: '游戏余额充值' },
   ]) {
     Object.assign(a.rows[0], change);
@@ -326,4 +326,126 @@ test('余额宝转出到银行卡属于内部转账，普通转账、商户充�
   assert.equal(mergeBills([b, transfer]).rows[0].direction, '支出');
   transfer.rows[0].direction = '收入';
   assert.equal(mergeBills([b, transfer]).rows.length, 2);
+});
+
+/** 美团原单。明细里保留实付额，支付渠道可能只承担其中一部分。 */
+function meituan(overrides = {}) {
+  const payment = row({
+    category: '美团还款', transactionType: '还款', description: '【美团月付】自动还款',
+    counterparty: '美团月付', status: '还款', amountCents: 2000, orderId: 'mt-1',
+    paymentMethod: '美团余额+招商银行储蓄卡(0031)', createdTime: '2026-04-05 10:10:00', ...overrides,
+  });
+  return { name: '美团.csv', kind: BILL_SOURCE.MEITUAN, rows: [payment] };
+}
+
+test('混合银行卡还款限同日同卡、银行对方为美团、支出较小且互为唯一', () => {
+  const [, bank] = statements();
+  const debit = { ...bank.rows[0], counterparty: '（特约）美团' };
+  bank.rows = [debit];
+  for (const paymentMethod of ['美团余额+招商银行储蓄卡(0031)', '招商银行储蓄卡(0031)+美团余额']) {
+    const order = meituan({ paymentMethod });
+    const [merged] = mergeBills([bank, order]).rows;
+    assert.equal(merged.direction, '内部转账');
+    assert.equal(merged.amountCents, 2000);
+    assert.deepEqual(merged.origins.map(o => o.row.amountCents), [2000, 1234]);
+    assert.equal(mergeBills([order]).rows[0].direction, '内部转账');
+    for (const change of [
+      { time: '2026-04-06' }, { accountLast4: '0032' }, { accountLast4: '' },
+      { counterparty: '美团以外的商户' }, { direction: '收入' }, { amountCents: 2000 },
+      { amountCents: 2001 }, { amountCents: 0 },
+    ]) {
+      assert.equal(mergeBills([order, { ...bank, rows: [{ ...debit, ...change }] }]).rows.length, 2);
+    }
+    const timed = { ...bank, rows: [{ ...debit, time: '2026-04-05 10:12:30', counterparty: '美团' }] };
+    assert.equal(mergeBills([timed, order]).rows.length, 1);
+    const multiple = { ...bank, rows: [debit, { ...debit, amountCents: 800 }] };
+    assert.equal(mergeBills([order, multiple]).rows.length, 3);
+    assert.equal(mergeBills([meituan({ transactionType: '支付', paymentMethod }), bank]).rows.length, 2);
+  }
+  const plain = meituan({ paymentMethod: '招商银行储蓄卡(0031)' });
+  assert.equal(mergeBills([plain, bank]).rows.length, 2);
+});
+
+test('微信和支付宝的混付及全额支付均可再关联合适的银行卡，按美团金额计一次', () => {
+  const [alipay, bank] = statements();
+  for (const wallet of [alipay, wechat({ paymentMethod: '招商银行储蓄卡(0031)' })]) {
+    const channel = wallet.kind + '支付';
+    for (const paymentMethod of [channel, '美团余额+' + channel, channel + '+美团余额']) {
+      const amountCents = paymentMethod === channel ? 1234 : 2000;
+      const mt = meituan({ paymentMethod, amountCents });
+      for (const sources of [[wallet, bank, mt], [mt, bank, wallet], [bank, mt, wallet]]) {
+        const result = mergeBills(sources);
+        assert.equal(result.rows.length, 1);
+        assert.equal(result.rows[0].amountCents, amountCents);
+        assert.equal(result.rows[0].category, '美团还款 · 美团');
+        assert.deepEqual(result.rows[0].origins.map(o => o.kind), ['美团', wallet.kind, '招商银行']);
+        const { totals } = summarizeBill(prepareBill(result.rows));
+        assert.equal(totals.internalCents, amountCents);
+        assert.equal(totals.expenseCents, 0);
+      }
+      assert.equal(mergeBills([wallet, meituan({ paymentMethod, amountCents: 1000 })]).rows.length, 2);
+      const wrongAmount = paymentMethod === channel ? 2000 : 1234;
+      assert.equal(mergeBills([wallet, meituan({ paymentMethod, amountCents: wrongAmount })]).rows.length, 2);
+    }
+  }
+});
+
+test('渠道时间仅接受同秒或带美团标识且成功前五秒内的唯一交易', () => {
+  const mt = meituan({ paymentMethod: '微信支付', amountCents: 1234 });
+  const early = { time: '2026-04-05 10:11:08', counterparty: '美团' };
+  assert.equal(mergeBills([mt, wechat(early)]).rows.length, 1);
+  for (const change of [
+    { counterparty: '其他' }, { time: '2026-04-05 10:11:06' }, { time: '2026-04-05 10:11:13' },
+    { time: '2026-04-06 10:11:12' }, { direction: '收入' }, { status: '支付失败' },
+  ]) {
+    assert.equal(mergeBills([mt, wechat({ ...early, ...change })]).rows.length, 2);
+  }
+  const two = wechat(early);
+  two.rows.push({ ...two.rows[0], orderId: 'wx-2' });
+  assert.equal(mergeBills([two, mt]).rows.length, 3);
+  assert.equal(mergeBills([mt, statements()[0]]).rows.length, 2);
+});
+
+test('花呗成功还款无论是否匹配银行都归为内部转账，失败和普通花呗消费不转类', () => {
+  const [a, b] = statements();
+  const item = a.rows[0];
+  Object.assign(item, { description: '花呗自动还款', category: '信用借还', direction: '不计收支', status: '还款成功' });
+  for (const files of [[a], [a, b]]) {
+    const { rows } = mergeBills(files);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].direction, '内部转账');
+    assert.equal(rows[0].origins[0].row.direction, '不计收支');
+  }
+  const income = { ...b, rows: [{ ...b.rows[0], direction: '收入' }] };
+  assert.equal(mergeBills([a, income]).rows.length, 2);
+  item.status = '还款失败';
+  assert.equal(mergeBills([a, b]).rows.length, 2);
+  assert.equal(mergeBills([a]).rows[0].direction, '不计收支');
+  Object.assign(item, { description: '餐饮', status: '交易成功', direction: '支出', paymentMethod: '花呗' });
+  assert.equal(mergeBills([a]).rows[0].direction, '支出');
+});
+
+test('跨文件多次美团退款按商家单号前缀抵扣，超额、歧义和跨平台不能误抵', () => {
+  const purchase = meituan({ transactionType: '支付', category: '美团支出', description: '商户',
+    paymentMethod: '美团月付', merchantOrderId: '12345678-PAY', amountCents: 2000 });
+  const refund = meituan({ transactionType: '退款', category: '美团支出', direction: '收入',
+    time: '2026-05-01 12:30:00', counterparty: '退款方', merchantOrderId: '12345678-A', amountCents: 450 });
+  refund.rows.push({ ...refund.rows[0], orderId: 'mt-3', merchantOrderId: '12345678-B', amountCents: 200 });
+  const prepared = prepareBill(mergeBills([purchase, refund, refund]).rows);
+  assert.equal(prepared.length, 3);
+  const report = summarizeBill(prepared, { endDate: '2026-04-30' });
+  assert.equal(report.totals.expenseCents, 1350);
+  assert.equal(report.totals.refundCents, 650);
+  assert.equal(summarizeBill(prepared).totals.incomeCents, 0);
+  assert.equal(prepared[1].origins[0].row.direction, '收入');
+  for (const other of [
+    { ...purchase, rows: [...purchase.rows, ...purchase.rows] },
+    { ...purchase, rows: [{ ...purchase.rows[0], amountCents: 600 }] },
+    { ...purchase, rows: [{ ...purchase.rows[0], merchantOrderId: '123456789-PAY' }] },
+    wechat({ merchantOrderId: '12345678-A', counterparty: '退款方' }),
+  ]) {
+    const entries = prepareBill(mergeBills([other, refund]).rows);
+    assert.equal(entries.filter(r => r.unmatchedRefund).length, 2);
+    assert.equal(entries[0].refundCents, 0);
+  }
 });
